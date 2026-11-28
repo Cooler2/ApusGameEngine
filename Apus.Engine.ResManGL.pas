@@ -1648,7 +1648,8 @@ procedure TGLResourceManager.AllocRenderTarget(tex:TGLTexture;flags:cardinal);
 var
  format,SubFormat,internalFormat:cardinal;
  status:cardinal;
- prevFramebuffer:GLint;
+ previousDraw,previousRead:GLint;
+ drawBuffer:GLenum;
  renderBuffer:GLUint;
  lab:String8;
 begin
@@ -1658,50 +1659,13 @@ begin
    else
     Log.Msg(sysUtils.Format('AllocImage RT %dx%d %d (%s)',[tex.width,tex.height,flags,tex.name]));
   if Max(tex.width,tex.height)>maxRTsize then raise EWarning.Create('AI: RT texture too large');
-  {$IFDEF GLES}
-  // Rewritten from scratch during the ES 3.0 cleanup (2026-07-03): the previous GLES11
-  // branch here referenced an undeclared `zTex` and bare `width`/`height` locals that
-  // don't exist in this signature - it never actually compiled for any real target.
-  // This path mirrors the desktop branch below but is UNTESTED on real GLES hardware/ANGLE
-  // (only compile-checked, per the GLES cleanup task's code-only scope). Needs runtime
-  // sign-off once R-24/R-30 bring up an actual mobile/ANGLE target.
-  glGenFramebuffers(1,@tex.fbo);
-  glBindFramebuffer(GL_FRAMEBUFFER,tex.fbo);
-  lab:='FBO:'+tex.name;
-  if lab='FBO:' then lab:='FBO#'+IntToStr(tex.fbo);
-  SetGLObjectLabel(GL_FRAMEBUFFER,tex.fbo,lab);
-  glGenTextures(1,@tex.texname);
-  tex.BindScratch;
-  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-  tex.filter:=fltBilinear;
-  if Bits.HasAll(flags,aiClampUV) then begin
-   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-   Bits.SetFlag(tex.caps,tfClamped);
-  end;
-  GetGLFormat(tex.pixelFormat,format,subFormat,internalFormat);
-  glTexImage2D(GL_TEXTURE_2D,0,internalFormat,tex.width,tex.height,0,format,subFormat,nil);
-  glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,tex.texname,0);
-  if Bits.HasAll(flags,aiDepthBuffer) then begin
-   glGenRenderbuffers(1,@renderBuffer);
-   glBindRenderbuffer(GL_RENDERBUFFER,renderBuffer);
-   glRenderbufferStorage(GL_RENDERBUFFER,DEPTH_RB_FORMAT,tex.width,tex.height);
-   glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,renderBuffer);
-   tex.rbo:=renderBuffer;
-  end;
-  status:=glCheckFramebufferStatus(GL_FRAMEBUFFER);
-  if status<>GL_FRAMEBUFFER_COMPLETE then
-   raise EError.Create('FBO status: '+inttostr(status));
-  {$ENDIF GLES}
-
-  {$IFNDEF GLES}
   // Standard way: use FBO
   glGenFramebuffers(1,@tex.fbo);
   CheckForGLError('1'); // validate FBO creation itself
-  // Save current framebuffer
-  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@prevFramebuffer);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@previousDraw);
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,@previousRead);
   glBindFramebuffer(GL_FRAMEBUFFER,tex.fbo);
+  try
   lab:='FBO:'+tex.name;
   // Keep useful label even for unnamed temporary render targets.
   if lab='FBO:' then lab:='FBO#'+IntToStr(tex.fbo);
@@ -1725,44 +1689,44 @@ begin
     glGenRenderbuffers(1,@renderBuffer);
     glBindRenderbuffer(GL_RENDERBUFFER, renderBuffer);
     glRenderbufferStorage(GL_RENDERBUFFER, DEPTH_RB_FORMAT, tex.width, tex.height);
-    glFramebufferRenderBuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, renderBuffer);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, renderBuffer);
     tex.rbo:=renderBuffer;
    end else begin
     // Allocate texture storage
-    glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT,tex.width,tex.height,0,GL_DEPTH_COMPONENT,GL_FLOAT,nil);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,tex.width,tex.height,0,GL_DEPTH_COMPONENT,GL_FLOAT,nil);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE); // enable comparison mode
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_COMPARE_FUNC,GL_LESS); // enable comparison mode
 
-    glFramebufferTexture(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,tex.texname,0);
-    glDrawBuffer(GL_NONE);
-    glReadBuffer(GL_NONE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,tex.texname,0);
    end;
+   drawBuffer:=GL_NONE;
   end else begin
    GetGLFormat(tex.pixelFormat,format,subFormat,internalFormat);
    glTexImage2D(GL_TEXTURE_2D,0,internalFormat,tex.width,tex.height,0,format,subFormat,nil);
    CheckForGLError('4');
-   glFramebufferTexture(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,tex.texname,0);
+   glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,tex.texname,0);
 
    if Bits.HasAll(flags,aiDepthBuffer) then begin
     glGenRenderbuffers(1,@renderBuffer);
     glBindRenderbuffer(GL_RENDERBUFFER, renderBuffer);
     glRenderbufferStorage(GL_RENDERBUFFER, DEPTH_RB_FORMAT, tex.width, tex.height);
-    glFramebufferRenderBuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, renderBuffer);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, renderBuffer);
     tex.rbo:=renderBuffer;
    end;
-   glDrawBuffer(GL_COLOR_ATTACHMENT0);
+   drawBuffer:=GL_COLOR_ATTACHMENT0;
   end;
 
+  glDrawBuffers(1,@drawBuffer);
+  glReadBuffer(drawBuffer);
   status:=glCheckFramebufferStatus(GL_FRAMEBUFFER);
-  // Restore previous framebuffer binding
-  glBindFramebuffer(GL_FRAMEBUFFER,prevFramebuffer);
-
   if status<>GL_FRAMEBUFFER_COMPLETE then
    raise EError.Create('FBO status: '+inttostr(status));
-
-  {$ENDIF}
+  finally
+   glBindFramebuffer(GL_DRAW_FRAMEBUFFER,previousDraw);
+   glBindFramebuffer(GL_READ_FRAMEBUFFER,previousRead);
+  end;
   Bits.SetFlag(tex.caps,tfRenderTarget+tfNoRead+tfNoWrite);
   tex.online:=true; Bits.Clear(tex.caps,tfDirty);
  end;
