@@ -36,6 +36,7 @@ interface
   tfDirty          = $4000; // Texture is "dirty" - internal storage was modified
   tfThreadLocal    = $8000; // Texture is owned by a single thread/window, must not be shared
   tfImmutable      = $10000; // Texture content is immutable after initial upload
+  tfSRGB           = $20000; // RGB samples are decoded from sRGB, alpha stays linear
   // Flags of the texture object itself, not of its storage: they stay with the object
   // when the storage is exchanged (TTexture.ExchangeContent)
   HANDLE_CAPS = tfImmutable or tfCloned or tfThreadLocal or tfRenderTarget;

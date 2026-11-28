@@ -26,6 +26,7 @@ const
  aiTexture3D      = $0200; // allocate a 3D texture instead of 2D texture array
  aiThreadLocal    = $0400; // texture is owned by a single thread/window, never shared across threads
  aiPixelated      = $2000; // disable tri/bilinear filtering for this image
+ aiSRGB           = $4000; // decode RGB on sampling. Requires a standalone ipfARGB texture.
 
  // Buffer allocation policy flags
  abThreadLocal = Apus.Engine.Resources.abThreadLocal;
@@ -60,6 +61,7 @@ const
  liffTexture = aiTexture; // Image will be allocated as a whole texture (wrap UV enabled, otherwise - disabled!)
  liffPow2    = aiPow2; // Image dimensions will be increased to the nearest pow2
  liffMipMaps = aiAutoMipmap; // Image will be loaded with mip-maps (auto-generated if no mips in the file)
+ liffSRGB    = aiSRGB; // Load an uncompressed image as a standalone sRGB RGBA texture
  liffAllowChange = $100;    // Ensure that image won't be read-only
  liffNoFail  = $40000000;   // Don't raise exception if file not loaded, return nil instead
  liffDefault = $FFFFFFFF;   // Use defaultLoadImageFlags for default flag values
@@ -512,9 +514,11 @@ type
   // Lighting and material
   // ----
   // Ambient color is added to any pixels (set 0 to disable), RGB value, alpha component ignored
-  procedure AmbientLight(color:cardinal);
+  procedure AmbientLight(color:cardinal); overload;
+  procedure AmbientLight(const color:TVec3); overload; // linear RGB
   // Set direction TO the light source (sun) (set power<=0 to disable)
-  procedure DirectLight(direction:TVec3;power:single;color:cardinal=$FFFFFF);
+  procedure DirectLight(direction:TVec3;power:single;color:cardinal=$FFFFFF); overload;
+  procedure DirectLight(direction:TVec3;power:single;const color:TVec3); overload; // linear RGB
   // Set point light source (set power<=0 to disable)
   procedure PointLight(position:TVec3d;power:single;color:cardinal=$FFFFFF);
   // Disable lighting
@@ -524,8 +528,16 @@ type
   // tex=nil is equivalent to NormalMapOff. strength=1.0 is full intensity.
   procedure NormalMap(tex:TTexture;strength:single=1.0);
   procedure NormalMapOff;
-  // Define material properties
-  procedure Material(color:cardinal;shininess:single);
+  // Select a stock shader for subsequent GPU mesh draws.
+  procedure UsePBR;
+  procedure UseSimple;
+  function IsPBR:boolean;
+  // Simple mesh tint. The legacy shininess argument is ignored.
+  procedure Material(color:cardinal); overload;
+  procedure Material(color:cardinal;shininess:single); overload;
+  // PBR material and borrowed textures. Nil clears the corresponding map.
+  procedure Material(const material:Apus.Engine.Model.TModelMaterial;
+    colorMap:TTexture=nil;normalMap:TTexture=nil;normalStrength:single=1.0); overload;
   // Shadow mapping. shadowMainPass uses the light camera captured in the last depth pass.
   procedure Shadow(mode:TShadowMapMode;shadowMap:TTexture=nil;depthBias:single=0.002);
   // Bind a pre-rendered depth texture for the main pass. Pass the light camera's
@@ -633,6 +645,7 @@ type
  TModelInstance=Apus.Engine.Model.TModelInstance;
  TModelDrawPart=Apus.Engine.Model.TModelDrawPart;
  TModelMaterialBinder=Apus.Engine.Model.TModelMaterialBinder;
+ TModelStockMaterials=Apus.Engine.Model.TModelStockMaterials;
  TModelMaterial=Apus.Engine.Model.TModelMaterial;
  TModelAlphaMode=Apus.Engine.Model.TModelAlphaMode;
 

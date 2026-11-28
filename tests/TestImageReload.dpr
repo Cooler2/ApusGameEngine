@@ -6,7 +6,7 @@ uses
  {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
  SysUtils,Types,Apus.Core,Apus.Types,Apus.Images,Apus.Files,Apus.GfxFormats,Apus.EventMan,
  Apus.Engine.API,Apus.Engine.Types,Apus.Engine.Resources,Apus.Engine.ImageTools,Apus.Engine.GameApp,
- Apus.Engine.Scene,Apus.Engine.ResManGL;
+ Apus.Engine.Scene,Apus.Engine.ResManGL,Apus.Engine.Graphics;
 {$I ..\Base\tests\Test.inc}
 type
  TTestApp=class(TGameApplication)
@@ -108,14 +108,18 @@ begin
 end;
 // What the GPU actually samples: the texture stretched over a render target, read back
 function Drawn(tex:TTexture):cardinal;
+var oldBlend:TBlendingMode;
 begin
  gfx.BeginPaint(rt);
+ oldBlend:=renderTargetAPI.CurrentBlendMode;
  try
+  gfx.target.BlendMode(blMove);
   gfx.target.Clear($FF000000,-1,-1);
   draw.Scaled(0,0,RT_SIZE,RT_SIZE,tex);
   gfx.CopyFromBackbuffer(0,0,img);
   result:=PCardinal(img.ScanLine(RT_SIZE div 2))^;
  finally
+  gfx.target.BlendMode(oldBlend);
   gfx.EndPaint;
  end;
 end;
@@ -224,6 +228,44 @@ begin
  EndTest;
 end;
 
+procedure TestSRGBLoadAndReload;
+var
+ colorMap,plainMap:TTexture;
+ path:String8;
+ i:integer;
+begin
+ StartTest('sRGB and ordinary loads preserve sampling and alpha after reload');
+ for i:=0 to 1 do begin
+  path:=dir+'color-space-'+String8(IntToStr(i))+'.png';
+  WriteImage(path,4,4,$FF808080);
+  colorMap:=nil;
+  plainMap:=nil;
+  try
+   if i=0 then begin
+    plainMap:=LoadImageFromFile(path,liffTexture or liffMipMaps);
+    colorMap:=LoadImageFromFile(path,liffTexture or liffMipMaps or liffSRGB);
+   end else begin
+    colorMap:=LoadImageFromFile(path,liffTexture or liffMipMaps or liffSRGB);
+    plainMap:=LoadImageFromFile(path,liffTexture or liffMipMaps);
+   end;
+   Check((plainMap<>colorMap) and colorMap.HasFlag(tfSRGB) and not plainMap.HasFlag(tfSRGB),
+     'different storage for the same source');
+   Check((Drawn(plainMap) and $FFFFFF)=$808080,'ordinary image preserves encoded RGB');
+   Check(Abs(integer(Drawn(colorMap) and $FF)-55)<=1,'sRGB samples are linear');
+   WriteImage(path,4,4,$C0404040);
+   Check(ReloadFileImages(path)=2,'both images reloaded');
+   Check(colorMap.HasFlag(tfSRGB) and not plainMap.HasFlag(tfSRGB),'color space survives reload');
+   Check(Pixel(colorMap)=$C0404040,'sRGB storage preserves encoded bytes and alpha');
+   Check(Abs(integer(Drawn(colorMap) and $FF)-13)<=1,'reloaded sRGB samples are linear');
+   Check(Drawn(colorMap) shr 24=$C0,'GPU sampling preserves alpha');
+  finally
+   FreeImage(colorMap);
+   FreeImage(plainMap);
+  end;
+ end;
+ EndTest;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
  inherited;appSetup.title:='TestImageReload';requestBackend.graphicsAPI:=gaOpenGL2;
@@ -246,7 +288,9 @@ begin
  provider:=TLayerProvider.Create;provider.next:=Files.GetProvider;
  Files.SetProvider(provider);
  try
-  try TestReload;
+  try
+   TestReload;
+   TestSRGBLoadAndReload;
   finally
    FreeImage(cornerView);FreeImage(partView);FreeImage(fullView);FreeImage(shared);FreeImage(root);
    FreeImage(privateCopy);FreeImage(badImage);FreeImage(other);

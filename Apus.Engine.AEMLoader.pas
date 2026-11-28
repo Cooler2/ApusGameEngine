@@ -25,6 +25,7 @@ type
     alphaMode:TModelAlphaMode;
     vertexColor:boolean; // mesh colors tint this part
     doubleSided:boolean; // hint: the part is meant to be seen from both sides
+    class function Default:TModelMaterial; static;
     function Emission:TVec3; // emissionColor*emissionStrength
   end;
 
@@ -187,7 +188,7 @@ begin
 end;
 
 // Values a version 0.0 binding implies, as listed in aem_format.md.
-function DefaultMaterial:TModelMaterial;
+class function TModelMaterial.Default:TModelMaterial;
 begin
   result.baseColor:=Vec4(1,1,1,1);
   result.emissionColor:=Vec3(0,0,0);
@@ -274,7 +275,7 @@ begin
           if model.bindings[i].hints[k].role=role then r.Invalid('duplicate texture role');
       end;
     if paramsSize>0 then ReadMaterialParams(r,i,model.bindings[i].material)
-      else model.bindings[i].material:=DefaultMaterial;
+      else model.bindings[i].material:=TModelMaterial.Default;
   end;
   r.Finish;
 end;

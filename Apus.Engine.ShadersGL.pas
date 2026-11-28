@@ -46,6 +46,8 @@ type
   uTex:array[0..15] of integer; // texture samplers (named "tex0".."texN")
   uLightDir,uLightColor,uAmbientColor:integer;
   uMaterialColor:integer; // material tint (named "materialColor", mesh shaders only)
+  uModelColorMap,uBaseColor,uPBRParams,uEmission,uCameraPos,uUseCoverage:integer;
+  pbr:boolean;
   uNormalMap:integer;      // normalMap sampler (TEX_UNIT_NORMALMAP, mesh shaders with LIGHT_NORMALMAP)
   uNormalStrength:integer; // normalStrength float (scales XY of the sampled tangent-space normal)
   uAlphaCut:integer; // discard threshold (named "alphaCut"): fragments with lower alpha are dropped
@@ -105,9 +107,11 @@ type
   procedure ForgetTexture(tex:TTexture);
 
   // Set ambient light
-  procedure AmbientLight(color:cardinal);
+  procedure AmbientLight(color:cardinal); overload;
+  procedure AmbientLight(const color:TVec3); overload;
   // Set directional light (set power<=0 to disable)
-  procedure DirectLight(direction:TVec3;power:single;color:cardinal);
+  procedure DirectLight(direction:TVec3;power:single;color:cardinal); overload;
+  procedure DirectLight(direction:TVec3;power:single;const color:TVec3); overload;
   // Set point light source (set power<=0 to disable)
   procedure PointLight(position:TVec3d;power:single;color:cardinal);
   // Disable lighting
@@ -117,7 +121,13 @@ type
   procedure NormalMapOff;
 
   // Define material properties
-  procedure Material(color:cardinal;shininess:single);
+  procedure UsePBR;
+  procedure UseSimple;
+  function IsPBR:boolean;
+  procedure Material(color:cardinal); overload;
+  procedure Material(color:cardinal;shininess:single); overload;
+  procedure Material(const material:TModelMaterial; colorMap:TTexture=nil;
+    normalMap:TTexture=nil;normalStrength:single=1.0); overload;
 
   procedure Shadow(mode:TShadowMapMode;shadowMap:TTexture=nil;depthBias:single=0.002);
   procedure UseShadowMap(shadowMap:TTexture;const lightViewProjection:TMat4d;
@@ -125,6 +135,8 @@ type
 
  procedure Apply(vertexLayout:TVertexLayout);
   procedure ApplyMeshLayout(layout:TGpuLayout);
+  procedure BeginDebugDraw;
+  procedure EndDebugDraw;
  private
   class threadvar
    curTextures:array[0..TEX_UNIT_SCRATCH-1] of TTexture; // user stages, then engine units (see ResManGL)
@@ -132,17 +144,20 @@ type
    texEpoch:integer; // textureEpoch the bound part of curTextures is valid for
 
    curTexMode:TTexMode; // encoded shader mode requested by the client code
+   stockTexMode:TTexMode; // saved while a customized program owns the mode word
    actualTexMode:TTexMode; // actual shader mode
    actualVertexLayout:cardinal; // vertex layout for the current shader
 
    // Ambient light
    ambientLightColor:cardinal;
    ambientLightModified:boolean;
+   pbrAmbientColor:TVec3;
 
    // Current direct light
    directLightDir:TVec3; //< direction * power
    directLightColor:cardinal;
    directLightModified:boolean;
+   pbrLightDir,pbrLightColor:TVec3;
 
    // Current point light
    pointLightPos:TVec3;
@@ -152,6 +167,11 @@ type
    // Current material tint (mesh shaders only)
    materialColor:cardinal;
    materialModified:boolean;
+   meshPBR:boolean;
+   pbrMaterial:TModelMaterial;
+   pbrMaterialModified:boolean;
+   pbrColorMap,pbrNormalMap:TTexture;
+   pbrNormalStrength:single;
 
    // Normal map state (mesh shaders with LIGHT_NORMALMAP)
    normalMapTex:TTexture;
@@ -173,6 +193,16 @@ type
    shaderCacheReady:boolean;
    meshShaderCache:TSimpleHash; // R-19: stock mesh shaders keyed by (layout.id,texMode)
    meshShaderCacheReady:boolean;
+   debugState:record
+    active:boolean;
+    mode:TTexMode;
+    textures:array[0..TEX_UNIT_SCRATCH-1] of TTexture;
+    customShader:TGLShader;
+    uniforms:Strings8;
+    meshPBR:boolean;
+    ambientColor,directColor,tint:cardinal;
+    directDir,linearAmbient,linearDir,linearDirect:TVec3;
+   end;
 
   customized:Strings8;
 
@@ -183,6 +213,8 @@ type
   function CreateShaderFor:TGLShader;
   function GetMeshShaderFor(layout:TGpuLayout):TGLShader;
   function CreateMeshShaderFor(layout:TGpuLayout):TGLShader;
+  function PBRVariant(layout:TGpuLayout):cardinal;
+  function CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLShader;
   // Upload matrices/textures/lights to the active shader (shared Apply tail)
   procedure ApplyShaderState(shaderChanged:boolean);
   // Request a texture for a unit (user stage or engine unit); bound by ApplyShaderState
@@ -190,6 +222,7 @@ type
   // Sampler uniform of the active shader that reads the unit, -1 if none
   function SamplerLocation(texUnit:integer):integer;
   function IsCustomized:boolean;
+  procedure SetLightFlags(flags:byte;enabled:boolean);
   procedure EnsureThreadState;
   procedure CustomizedUniform(name:string8;valueType:AnsiChar;const value);
   procedure ApplyCustomizedUniforms;
@@ -202,6 +235,7 @@ implementation
 uses
   SysUtils,
   StrUtils,
+  Apus.Colors,
   Apus.Geom3D,
   Apus.Engine.OpenGL,
   Apus.Engine.Window
@@ -218,6 +252,14 @@ const
  LIGHT_SHADOWMAP  = 32; // use shadowmap for light calculations (use ambient light only for pixels in shadow)
  LIGHT_DEPTHPASS  = 64; // use empty shader for rendering into a depth texture
  LIGHT_CUSTOMIZED = 128; // customized color calculation (low 4 bits contain index of customized shader code)
+ PBR_COLOR_MAP = 1;
+ PBR_VERTEX_COLOR = 2;
+ PBR_NORMAL_MAP = 4;
+ PBR_CUTOUT = 8;
+ PBR_DOUBLE_SIDED = 16;
+ PBR_DIRECT = 32;
+ PBR_SHADOW = 64;
+ PBR_DEPTH = 128;
 
  // Values of the stock shader "alphaCut" uniform
  ALPHA_CUT_DEFAULT = 0.01; // drop transparent fragments: they must not dirty the depth buffer
@@ -396,6 +438,12 @@ constructor TGLShader.Create(h:TGLShaderHandle);
   end;
   uTexShadowMap:=glGetUniformLocation(h,'texShadowMap'); // used for shadowmap
   uLightDir:=glGetUniformLocation(h,'lightDir');
+  uModelColorMap:=glGetUniformLocation(h,'modelColorMap');
+  uBaseColor:=glGetUniformLocation(h,'baseColor');
+  uPBRParams:=glGetUniformLocation(h,'pbrParams');
+  uEmission:=glGetUniformLocation(h,'emission');
+  uCameraPos:=glGetUniformLocation(h,'cameraPos');
+  uUseCoverage:=glGetUniformLocation(h,'useCoverage');
   uLightColor:=glGetUniformLocation(h,'lightColor');
   uAmbientColor:=glGetUniformLocation(h,'ambientColor');
   uMaterialColor:=glGetUniformLocation(h,'materialColor');
@@ -442,7 +490,8 @@ procedure AddShaderPreamble(var st:String8;fragment:boolean);
 // (MeshSemanticLocation), so they are SPARSE and stable regardless of which
 // attributes are present; the binder (BindMeshLayout) enables exactly those.
 function BuildVertexShader(notes:String8;hasColor,hasNormal,hasUV:boolean;lighting:cardinal;
-   useTable:boolean=false;hasTangent:boolean=false;hasUV2:boolean=false):String8;
+   useTable:boolean=false;hasTangent:boolean=false;hasUV2:boolean=false;
+   pbr:boolean=false;worldPosition:boolean=false):String8;
  var
   ch:AnsiChar;
   depthPass,shadowMap:boolean;
@@ -461,7 +510,7 @@ function BuildVertexShader(notes:String8;hasColor,hasNormal,hasUV:boolean;lighti
   AddShaderPreamble(result,false);
   AddLine(result,'// '+notes);
   AddLine(result,'uniform mat4 MVP;');
-  AddLine(result,'uniform mat4 ModelMatrix;',shadowMap or hasTangent);
+  AddLine(result,'uniform mat4 ModelMatrix;',shadowMap or hasTangent or worldPosition);
   AddLine(result,'uniform mat3 NormalMatrix;',hasNormal);
   AddLine(result,'uniform mat4 ShadowMapMatrix;',shadowMap);
   AddLine(result,'layout (location='+Loc('0',LOC_POSITION)+') in vec3 position;');
@@ -491,18 +540,36 @@ function BuildVertexShader(notes:String8;hasColor,hasNormal,hasUV:boolean;lighti
    AddLine(result,'out vec4 vTangent;');
   end;
   AddLine(result,'out vec3 vLightPos;',shadowMap);
+  AddLine(result,'out vec3 vWorldPos;',worldPosition);
+  if pbr and hasColor then begin
+   AddLine(result,'vec3 DecodeSRGB(vec3 c) {');
+   AddLine(result,'  return mix(pow((c+0.055)/1.055,vec3(2.4)),c/12.92,step(c,vec3(0.04045)));');
+   AddLine(result,'}');
+  end;
 
   AddLine(result);
   AddLine(result,'void main(void)');
   AddLine(result,' {');
   AddLine(result,'   gl_Position = MVP*vec4(position,1.0);');
   AddLine(result,'   vNormal = NormalMatrix*normal;',hasNormal); // inverse-transpose model 3x3 (not mat3(ModelMatrix)) - correct under non-uniform scale; see UpdateMatrices
-  AddLine(result,'   vColor = color;',hasColor);
+  AddLine(result,'   vColor = color;',hasColor and not pbr);
+  AddLine(result,'   vColor = vec4(DecodeSRGB(color.bgr),color.a);',hasColor and pbr);
   AddLine(result,'   vTexCoord = texCoord;',hasUV);
   AddLine(result,'   vTexCoord2 = texCoord2;',hasUV2);
   AddLine(result,'   vTangent = vec4(mat3(ModelMatrix)*tangent.xyz,tangent.w);',hasTangent); // tangents are real directions: transform by M, not M^-T
   AddLine(result,'   vLightPos = vec3(ShadowMapMatrix * ModelMatrix * vec4(position,1.0));',shadowMap);
+  AddLine(result,'   vWorldPos = vec3(ModelMatrix*vec4(position,1.0));',worldPosition);
   AddLine(result,'}');
+ end;
+
+procedure AddNormalMapping(var source:String8);
+ begin
+  // T follows +U, B=cross(T,N)*handedness follows +V.
+  AddLine(source,'   vec3 nmT = normalize(vTangent.xyz-normal*dot(normal,vTangent.xyz));');
+  AddLine(source,'   vec3 nmB = cross(nmT,normal)*vTangent.w;');
+  AddLine(source,'   vec3 nmS = texture(normalMap,vTexCoord).rgb*2.0-1.0;');
+  AddLine(source,'   nmS.xy *= normalStrength;');
+  AddLine(source,'   normal = normalize(nmT*nmS.x+nmB*nmS.y+normal*nmS.z);');
  end;
 
 function BuildFragmentShader(notes:String8;hasColor,hasNormal,hasUV,hasMaterial:boolean;texMode:TTexMode;hasNormalMap:boolean=false;hasUV2:boolean=false):String8;
@@ -574,17 +641,10 @@ function BuildFragmentShader(notes:String8;hasColor,hasNormal,hasUV,hasMaterial:
   AddLine(result,'  vec4 t;');
   if lighting then begin
    AddLine(result,'  float diff = 0.0;');
-   AddLine(result,'  if (shadow>0) {',shadowMap);
+   AddLine(result,'  if (shadow>0.0) {',shadowMap);
    AddLine(result,'   vec3 normal = normalize(vNormal);',hasNormal); // use attribute normal if present
    AddLine(result,'   vec3 normal = vec3(0.0,0.0,-1.0);',not hasNormal); // default normal in 2D mode (if no attribute)
-   if hasNormalMap then begin
-    AddLine(result,'   // tangent convention: T along +U (world space), w=handedness, B=cross(T,N)*w points along +V');
-    AddLine(result,'   vec3 nmT = normalize(vTangent.xyz-normal*dot(normal,vTangent.xyz));'); // Gram-Schmidt re-orthogonalize
-    AddLine(result,'   vec3 nmB = cross(nmT,normal)*vTangent.w;'); // bitangent (+V direction)
-    AddLine(result,'   vec3 nmS = texture(normalMap,vTexCoord).rgb*2.0-1.0;');
-    AddLine(result,'   nmS.xy *= normalStrength;');
-    AddLine(result,'   normal = normalize(nmT*nmS.x+nmB*nmS.y+normal*nmS.z);'); // tangent-space → world-space
-   end;
+   if hasNormalMap then AddNormalMapping(result);
    AddLine(result,'   diff = '+IfThen(shadowMap,'shadow*','')+'max(dot(normal,lightDir),0.0);');
    AddLine(result,'   vec3 ambientColor = vec3(0,0,0);',not Bits.HasAll(texMode.lighting,LIGHT_AMBIENT_ON));
    AddLine(result,'  }',shadowMap);
@@ -628,6 +688,121 @@ function BuildFragmentShader(notes:String8;hasColor,hasNormal,hasUV,hasMaterial:
   AddLine(result,'  fragColor = vec4(c.r, c.g, c.b, a);');
 //  AddLine(result,'  fragColor = vec4(vLightPos.xyz, vColor.a);',shadowMap); // for debug output
   AddLine(result,'}');
+ end;
+
+function TGLShadersAPI.PBRVariant(layout:TGpuLayout):cardinal;
+ var
+  depth,cutout,hasUV,direct:boolean;
+ begin
+  depth:=Bits.HasAll(curTexMode.lighting,LIGHT_DEPTHPASS);
+  cutout:=pbrMaterial.alphaMode=TModelAlphaMode.Cutout;
+  hasUV:=layout.Find(TMeshSemantic.TexCoord)>=0;
+  direct:=not depth and Bits.HasAll(curTexMode.lighting,LIGHT_DIRECT_ON);
+  result:=0;
+  Bits.Modify(result,PBR_DEPTH,depth);
+  Bits.Modify(result,PBR_CUTOUT,cutout);
+  Bits.Modify(result,PBR_COLOR_MAP,(not depth or cutout) and hasUV and (pbrColorMap<>nil));
+  Bits.Modify(result,PBR_VERTEX_COLOR,(not depth or cutout) and pbrMaterial.vertexColor and
+    (layout.Find(TMeshSemantic.Color)>=0));
+  Bits.Modify(result,PBR_NORMAL_MAP,not depth and hasUV and (pbrNormalMap<>nil) and
+    (layout.Find(TMeshSemantic.Normal)>=0) and (layout.Find(TMeshSemantic.Tangent)>=0));
+  Bits.Modify(result,PBR_DOUBLE_SIDED,not depth and pbrMaterial.doubleSided);
+  Bits.Modify(result,PBR_DIRECT,direct);
+  Bits.Modify(result,PBR_SHADOW,direct and Bits.HasAll(curTexMode.lighting,LIGHT_SHADOWMAP));
+ end;
+
+function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLShader;
+ var
+  vSrc,fSrc,notes:String8;
+  depth,cutout,vertexColor,colorMap,normalMap,hasNormal,direct,shadow:boolean;
+  vertexLighting:cardinal;
+ begin
+  depth:=Bits.HasAll(variant,PBR_DEPTH);
+  cutout:=Bits.HasAll(variant,PBR_CUTOUT);
+  vertexColor:=Bits.HasAll(variant,PBR_VERTEX_COLOR);
+  colorMap:=Bits.HasAll(variant,PBR_COLOR_MAP);
+  normalMap:=Bits.HasAll(variant,PBR_NORMAL_MAP);
+  hasNormal:=not depth and (layout.Find(TMeshSemantic.Normal)>=0);
+  direct:=Bits.HasAll(variant,PBR_DIRECT);
+  shadow:=Bits.HasAll(variant,PBR_SHADOW);
+  vertexLighting:=0;
+  Bits.Modify(vertexLighting,LIGHT_SHADOWMAP,shadow);
+  notes:='PBR mesh shader '+Conv.ToHex(variant)+' '+layout.Describe;
+  vSrc:=BuildVertexShader(notes,vertexColor,hasNormal,colorMap or normalMap,
+    vertexLighting,true,normalMap,false,not depth,not depth);
+  AddShaderPreamble(fSrc,true);
+  AddLine(fSrc,'// '+notes);
+  if not depth or cutout then begin
+   AddLine(fSrc,'uniform vec4 baseColor;');
+   AddLine(fSrc,'uniform vec4 pbrParams;'); // roughness, metallic, specular, alpha cutoff
+   AddLine(fSrc,'uniform sampler2D modelColorMap;',colorMap);
+   AddLine(fSrc,'in vec2 vTexCoord;',colorMap or normalMap);
+   AddLine(fSrc,'in vec4 vColor;',vertexColor);
+  end;
+  if not depth then begin
+   AddLine(fSrc,'uniform vec3 ambientColor, emission, cameraPos;');
+   AddLine(fSrc,'uniform vec3 lightDir, lightColor;',direct);
+   AddLine(fSrc,'uniform sampler2DShadow texShadowMap;',shadow);
+   AddLine(fSrc,'uniform sampler2D normalMap;',normalMap);
+   AddLine(fSrc,'uniform float normalStrength;',normalMap);
+   AddLine(fSrc,'uniform bool useCoverage;');
+   AddLine(fSrc,'in vec3 vWorldPos;');
+   AddLine(fSrc,'in vec3 vLightPos;',shadow);
+   AddLine(fSrc,'in vec3 vNormal;',hasNormal);
+   AddLine(fSrc,'in vec4 vTangent;',normalMap);
+   AddLine(fSrc,'out vec4 fragColor;');
+   AddLine(fSrc,'vec3 EncodeSRGB(vec3 c) {');
+   AddLine(fSrc,'  c = clamp(c,0.0,1.0);');
+   AddLine(fSrc,'  return mix(1.055*pow(c,vec3(1.0/2.4))-0.055,c*12.92,step(c,vec3(0.0031308)));');
+   AddLine(fSrc,'}');
+   AddLine(fSrc,'vec3 EnvBRDF(vec3 f0, float roughness, float nv) {');
+   AddLine(fSrc,'  vec4 r = roughness*vec4(-1.0,-0.0275,-0.572,0.022)+vec4(1.0,0.0425,1.04,-0.04);');
+   AddLine(fSrc,'  vec2 ab = vec2(-1.04,1.04)*(min(r.x*r.x,exp2(-9.28*nv))*r.x+r.y)+r.zw;');
+   AddLine(fSrc,'  return max(f0*ab.x+ab.y,vec3(0.0));');
+   AddLine(fSrc,'}');
+  end;
+  AddLine(fSrc,'void main() {');
+  if not depth or cutout then begin
+   AddLine(fSrc,'  vec4 base = baseColor;');
+   AddLine(fSrc,'  base *= texture(modelColorMap,vTexCoord);',colorMap);
+   AddLine(fSrc,'  base *= vColor;',vertexColor);
+   AddLine(fSrc,'  if (base.a < pbrParams.w) discard;',cutout);
+  end;
+  if not depth then begin
+   AddLine(fSrc,'  vec3 normal = normalize(vNormal);',hasNormal);
+   AddLine(fSrc,'  vec3 normal = vec3(0.0,0.0,1.0);',not hasNormal);
+   AddLine(fSrc,'  if (!gl_FrontFacing) normal = -normal;',Bits.HasAll(variant,PBR_DOUBLE_SIDED));
+   if normalMap then AddNormalMapping(fSrc);
+   AddLine(fSrc,'  vec3 V = normalize(cameraPos-vWorldPos);');
+   AddLine(fSrc,'  float nv = max(dot(normal,V),0.0);');
+   AddLine(fSrc,'  float r = pbrParams.x, m = pbrParams.y;');
+   AddLine(fSrc,'  vec3 f0 = mix(vec3(0.08*pbrParams.z),base.rgb,m);');
+   AddLine(fSrc,'  vec3 diffuse = base.rgb*(1.0-m);');
+   AddLine(fSrc,'  vec3 c = ambientColor*(diffuse+EnvBRDF(f0,r,nv))+emission;');
+   if direct then begin
+    AddLine(fSrc,'  float nl = max(dot(normal,lightDir),0.0);');
+    AddLine(fSrc,'  if (nl > 0.0) {');
+    AddLine(fSrc,'    vec3 h = V+lightDir;');
+    AddLine(fSrc,'    vec3 H = h*inversesqrt(max(dot(h,h),1e-8));');
+    AddLine(fSrc,'    float nh = clamp(dot(normal,H),0.0,1.0), vh = clamp(dot(V,H),0.0,1.0);');
+    AddLine(fSrc,'    float a = max(r*r,0.0025), a2 = a*a;');
+    AddLine(fSrc,'    float d = (1.0-nh*nh)+nh*nh*a2;');
+    AddLine(fSrc,'    float vis = 0.5/max(nl*sqrt(nv*nv*(1.0-a2)+a2)+nv*sqrt(nl*nl*(1.0-a2)+a2),1e-6);');
+    AddLine(fSrc,'    vec3 F = f0+(1.0-f0)*pow(1.0-vh,5.0);');
+    // The pi from sun power cancels the pi in the GGX distribution.
+    AddLine(fSrc,'    vec3 incoming = lightColor*nl;');
+    AddLine(fSrc,'    incoming *= texture(texShadowMap,vLightPos);',shadow);
+    AddLine(fSrc,'    c += incoming*(diffuse+F*(a2/(d*d))*vis);');
+    AddLine(fSrc,'  }');
+   end;
+   AddLine(fSrc,'  fragColor = vec4(EncodeSRGB(c),useCoverage ? base.a : 1.0);');
+  end;
+  AddLine(fSrc,'}');
+  Log.Msg('Building: '+notes);
+  result:=Build(vSrc,fSrc) as TGLShader;
+  result.name:=notes+' h'+Conv.ToHex(result.handle);
+  result.pbr:=true;
+  UpdateShaderProgramLabel(result);
  end;
 
 // Build shader for the current TexMode and current vertex layout
@@ -688,6 +863,7 @@ function TGLShadersAPI.GetMeshShaderFor(layout:TGpuLayout):TGLShader;
  var
   key:int64;
   v:int64;
+  variant:cardinal;
  begin
   EnsureThreadState;
   if not meshShaderCacheReady then begin
@@ -695,9 +871,15 @@ function TGLShadersAPI.GetMeshShaderFor(layout:TGpuLayout):TGLShader;
    meshShaderCacheReady:=true;
   end;
   key:=(int64(layout.id) shl 32) or curTexMode.mode;
+  variant:=0;
+  if IsPBR then begin
+   variant:=PBRVariant(layout);
+   key:=(int64(layout.id) shl 32) or Low(Int64) or variant;
+  end;
   v:=meshShaderCache.Get(key);
   if v<>-1 then exit(TGLShader(v));
-  result:=CreateMeshShaderFor(layout);
+  if IsPBR then result:=CreatePBRShader(layout,variant)
+   else result:=CreateMeshShaderFor(layout);
   meshShaderCache.Put(key,UIntPtr(result));
  end;
 
@@ -732,6 +914,8 @@ procedure TGLShadersAPI.EnsureThreadState;
   curTexChanged:=0;
   Bits.SetBit(curTexChanged,0); // invalidate primary texture binding
   materialColor:=$FFFFFF; // neutral tint by default
+  pbrMaterial:=TModelMaterial.Default;
+  pbrNormalStrength:=1.0;
   normalStrength:=1.0;
   threadStateReady:=true;
  end;
@@ -766,31 +950,100 @@ destructor TGLShadersAPI.Destroy;
   inherited;
  end;
 
+procedure TGLShadersAPI.SetLightFlags(flags:byte;enabled:boolean);
+ begin
+  // The low bits of a customized mode identify its code, not its lights.
+  if Bits.HasAll(curTexMode.lighting,LIGHT_CUSTOMIZED) then
+   Bits.Modify(stockTexMode.lighting,flags,enabled)
+  else
+   Bits.Modify(curTexMode.lighting,flags,enabled);
+ end;
+
 procedure TGLShadersAPI.DirectLight(direction:TVec3; power:single; color:cardinal);
  begin
   EnsureThreadState;
   directLightDir:=direction;
   directLightDir.Normalize;
+  pbrLightDir:=directLightDir;
+  pbrLightColor:=Vec3(Apus.Colors.Color.ToLinear(color))*power;
   directLightDir.Multiply(power);
   directLightColor:=color;
-  Bits.Modify(curTexMode.lighting,LIGHT_DIRECT_ON,power>0);
+  SetLightFlags(LIGHT_DIRECT_ON,power>0);
   directLightModified:=true;
+ end;
+
+procedure TGLShadersAPI.DirectLight(direction:TVec3;power:single;const color:TVec3);
+ begin
+  DirectLight(direction,power,Apus.Colors.Color.FromLinear(color) and $FFFFFF);
+  pbrLightColor:=color*power;
  end;
 
 procedure TGLShadersAPI.AmbientLight(color:cardinal);
  begin
   EnsureThreadState;
   ambientLightColor:=color;
-  Bits.Modify(curTexMode.lighting,LIGHT_AMBIENT_ON,color<>0);
+  pbrAmbientColor:=Vec3(Apus.Colors.Color.ToLinear(color));
+  SetLightFlags(LIGHT_AMBIENT_ON,color<>0);
   ambientLightModified:=true;
+ end;
+
+procedure TGLShadersAPI.AmbientLight(const color:TVec3);
+ begin
+  AmbientLight(Apus.Colors.Color.FromLinear(color) and $FFFFFF);
+  pbrAmbientColor:=color;
+ end;
+
+procedure TGLShadersAPI.UseSimple;
+ begin
+  EnsureThreadState;
+  isCustom:=false;
+  meshPBR:=false;
+  actualVertexLayout:=cardinal(-1);
+  if IsCustomized then begin
+   curTexMode:=stockTexMode;
+   SetLength(custUniforms,0);
+  end;
+ end;
+
+procedure TGLShadersAPI.UsePBR;
+ begin
+  UseSimple;
+  meshPBR:=true;
+ end;
+
+function TGLShadersAPI.IsPBR:boolean;
+ begin
+  result:=meshPBR and not isCustom and not IsCustomized;
+ end;
+
+procedure TGLShadersAPI.Material(color:cardinal);
+ begin
+  EnsureThreadState;
+  if IsPBR or isCustom or IsCustomized then begin
+   Assert(false,'This Material overload requires UseSimple');
+   exit;
+  end;
+  materialColor:=color;
+  materialModified:=true;
  end;
 
 procedure TGLShadersAPI.Material(color:cardinal;shininess:single);
  begin
-  // shininess/specular: TODO
-  EnsureThreadState;
-  materialColor:=color;
-  materialModified:=true;
+  Material(color);
+ end;
+
+procedure TGLShadersAPI.Material(const material:TModelMaterial; colorMap:TTexture;
+    normalMap:TTexture;normalStrength:single);
+ begin
+  if not IsPBR then begin
+   Assert(false,'This Material overload requires UsePBR');
+   exit;
+  end;
+  pbrMaterial:=material;
+  pbrColorMap:=colorMap;
+  pbrNormalMap:=normalMap;
+  pbrNormalStrength:=normalStrength;
+  pbrMaterialModified:=true;
  end;
 
 procedure TGLShadersAPI.CustomizedUniform(name:string8;valueType:AnsiChar;const value);
@@ -843,13 +1096,63 @@ procedure TGLShadersAPI.PointLight(position:TVec3d;power:single;color:cardinal);
  begin
   EnsureThreadState;
   // TODO: store position, power, color and upload to shader — currently only toggles the flag bit
-  Bits.Modify(curTexMode.lighting,LIGHT_POINT_ON,power>0);
+  SetLightFlags(LIGHT_POINT_ON,power>0);
  end;
 
 procedure TGLShadersAPI.LightOff;
  begin
   EnsureThreadState;
-  Bits.Clear(curTexMode.lighting,LIGHT_DIRECT_ON+LIGHT_AMBIENT_ON+LIGHT_POINT_ON);
+  SetLightFlags(LIGHT_DIRECT_ON+LIGHT_AMBIENT_ON+LIGHT_POINT_ON,false);
+  pbrAmbientColor:=Vec3(0,0,0);
+  ambientLightModified:=true;
+ end;
+
+procedure TGLShadersAPI.BeginDebugDraw;
+ begin
+  EnsureThreadState;
+  Assert(not debugState.active,'DebugDraw sessions cannot be nested');
+  debugState.active:=true;
+  debugState.mode:=curTexMode;
+  Move(curTextures,debugState.textures,SizeOf(curTextures));
+  debugState.customShader:=nil;
+  if isCustom then debugState.customShader:=activeShader;
+  debugState.uniforms:=custUniforms;
+  debugState.meshPBR:=meshPBR;
+  debugState.ambientColor:=ambientLightColor;
+  debugState.directColor:=directLightColor;
+  debugState.tint:=materialColor;
+  debugState.directDir:=directLightDir;
+  debugState.linearAmbient:=pbrAmbientColor;
+  debugState.linearDir:=pbrLightDir;
+  debugState.linearDirect:=pbrLightColor;
+  UseSimple;
+  curTexMode.lighting:=0;
+  DefaultTexMode;
+ end;
+
+procedure TGLShadersAPI.EndDebugDraw;
+ begin
+  if not debugState.active then exit;
+  debugState.active:=false;
+  curTexMode:=debugState.mode;
+  Move(debugState.textures,curTextures,SizeOf(curTextures));
+  curTexChanged:=High(cardinal);
+  isCustom:=debugState.customShader<>nil;
+  if isCustom then ActivateShader(debugState.customShader);
+  custUniforms:=debugState.uniforms;
+  debugState.uniforms:=nil;
+  meshPBR:=debugState.meshPBR;
+  ambientLightColor:=debugState.ambientColor;
+  directLightColor:=debugState.directColor;
+  materialColor:=debugState.tint;
+  directLightDir:=debugState.directDir;
+  pbrAmbientColor:=debugState.linearAmbient;
+  pbrLightDir:=debugState.linearDir;
+  pbrLightColor:=debugState.linearDirect;
+  ambientLightModified:=true;
+  directLightModified:=true;
+  materialModified:=true;
+  actualVertexLayout:=cardinal(-1);
  end;
 
 procedure TGLShadersAPI.NormalMap(tex:TTexture;strength:single);
@@ -871,7 +1174,12 @@ procedure TGLShadersAPI.ForgetTexture(tex:TTexture);
     curTextures[i]:=nil;
     Bits.SetBit(curTexChanged,i,false);
    end;
+  if debugState.active then
+   for i:=0 to high(debugState.textures) do
+    if debugState.textures[i]=tex then debugState.textures[i]:=nil;
   if shadowMap=tex then shadowMap:=nil;
+  if pbrColorMap=tex then pbrColorMap:=nil;
+  if pbrNormalMap=tex then pbrNormalMap:=nil;
   if normalMapTex=tex then normalMapTex:=nil;
  end;
 
@@ -1050,6 +1358,7 @@ procedure TGLShadersAPI.UseCustomized(colorCalc:String8;numTextures:integer=1);
    idx:=high(customized);
   end;
   ASSERT((idx>=0) and (idx<16));
+  if not Bits.HasAll(curTexMode.lighting,LIGHT_CUSTOMIZED) then stockTexMode:=curTexMode;
   curTexMode.lighting:=idx+LIGHT_CUSTOMIZED;
   curTexmode.stage[2]:=numTextures; // for customized shader this is a placeholder for texture samplers number
   isCustom:=false;
@@ -1069,11 +1378,13 @@ procedure TGLShadersAPI.UseTexture(tex:TTexture;uniformName:string8;stage:intege
 
 procedure TGLShadersAPI.Reset;
  begin
-  EnsureThreadState;
-  isCustom:=false;
+  UseSimple;
+  pbrMaterial:=TModelMaterial.Default;
+  pbrColorMap:=nil;
+  pbrNormalMap:=nil;
+  pbrNormalStrength:=1.0;
+  pbrMaterialModified:=true;
   actualTexMode.mode:=0;
-  if Bits.HasAll(curTexMode.lighting,LIGHT_CUSTOMIZED) then
-   curTexMode.lighting:=curTexMode.lighting and $70;
   TexMode(0);
   TexMode(1,tblDisable,tblDisable);
   //Apply;
@@ -1210,6 +1521,8 @@ function TGLShadersAPI.SamplerLocation(texUnit:integer):integer;
   case texUnit of
    TEX_UNIT_SHADOWMAP:result:=activeShader.uTexShadowMap;
    TEX_UNIT_NORMALMAP:result:=activeShader.uNormalMap;
+   TEX_UNIT_MODEL_COLOR:if activeShader.pbr then result:=activeShader.uModelColorMap
+     else result:=-1;
    else result:=-1;
   end;
  end;
@@ -1281,8 +1594,12 @@ procedure TGLShadersAPI.ApplyShaderState(shaderChanged:boolean);
   // Textures: engine units go through the same cache as user stages
   if (activeShader.uTexShadowMap>=0) and (shadowMap<>nil) then
    UseUnit(shadowMap,TEX_UNIT_SHADOWMAP);
-  if (activeShader.uNormalMap>=0) and (normalMapTex<>nil) then
-   UseUnit(normalMapTex,TEX_UNIT_NORMALMAP);
+  if activeShader.uNormalMap>=0 then begin
+   if activeShader.pbr then UseUnit(pbrNormalMap,TEX_UNIT_NORMALMAP)
+    else if normalMapTex<>nil then UseUnit(normalMapTex,TEX_UNIT_NORMALMAP);
+  end;
+  if activeShader.pbr and (activeShader.uModelColorMap>=0) then
+   UseUnit(pbrColorMap,TEX_UNIT_MODEL_COLOR);
   for i:=0 to high(curTextures) do begin
    if Bits.Get(curTexChanged,i) then begin
     Bits.SetBit(curTexChanged,i,false);
@@ -1299,6 +1616,30 @@ procedure TGLShadersAPI.ApplyShaderState(shaderChanged:boolean);
    end;
   end;
 
+  if activeShader.pbr then begin
+   if shaderChanged or directLightModified then begin
+    activeShader.SetUniform(activeShader.uLightDir,pbrLightDir);
+    activeShader.SetUniform(activeShader.uLightColor,pbrLightColor);
+    directLightModified:=false;
+   end;
+   if shaderChanged or ambientLightModified then begin
+    activeShader.SetUniform(activeShader.uAmbientColor,pbrAmbientColor);
+    ambientLightModified:=false;
+   end;
+   if activeShader.uCameraPos>=0 then
+    activeShader.SetUniform(activeShader.uCameraPos,transformationAPI.CameraPos);
+   if shaderChanged or pbrMaterialModified then begin
+    with pbrMaterial do begin
+     glUniform4f(activeShader.uBaseColor,baseColor.x,baseColor.y,baseColor.z,baseColor.w);
+     glUniform4f(activeShader.uPBRParams,roughness,metallic,specular,alphaCutoff);
+     activeShader.SetUniform(activeShader.uEmission,Emission);
+     glUniform1i(activeShader.uUseCoverage,ord(alphaMode<>TModelAlphaMode.Opaque));
+    end;
+    glUniform1f(activeShader.uNormalStrength,pbrNormalStrength);
+    pbrMaterialModified:=false;
+   end;
+   exit;
+  end;
   if shaderChanged or directLightModified then begin
    activeShader.SetUniform(activeShader.uLightDir,directLightDir);
    activeShader.SetUniform(activeShader.uLightColor,TShader.VectorFromColor3(directLightColor));

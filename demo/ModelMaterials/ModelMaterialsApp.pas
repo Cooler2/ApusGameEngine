@@ -1,0 +1,299 @@
+// Stock mesh materials, AEM bindings and cutout shadow mapping.
+// Copyright (C) 2026 Apus Software. Distributed under the BSD-3 license.
+unit ModelMaterialsApp;
+interface
+
+procedure RunModelMaterials;
+
+implementation
+uses SysUtils, Apus.Core, Apus.Conv, Apus.Colors, Apus.EventMan, Apus.Files, Apus.Geom3D, Apus.Images,
+  Apus.Engine.API, Apus.Engine.DebugDraw, Apus.Engine.Game, Apus.Engine.GameApp,
+  Apus.Engine.GpuMesh, Apus.Engine.ImageTools, Apus.Engine.Keys, Apus.Engine.Mesh, Apus.Engine.MeshShapes,
+  Apus.Engine.Scene, Apus.Engine.UIScene;
+
+const
+  MODEL_DIR='res/models/';
+  SUN:TVec3=(x:0.5;y:-0.65;z:1);
+  SAMPLE_NAMES:array[0..7] of String8=('MatteGreen','GlossyGreen','Gold','Emissive',
+    'Checker','TintedVertexColors','UnusedVertexColors','Cutout');
+
+type
+  TSample=record
+    asset:TModelAsset;
+    model:TModelInstance;
+    materials:TModelStockMaterials;
+  end;
+
+  TMaterialScene=class(TUIScene)
+  private
+    samples:array[0..high(SAMPLE_NAMES)] of TSample;
+    floorMesh,sphere,grid:TGpuMesh;
+    shadowMap,gridMap,normalMap:TTexture;
+    page:integer;
+    power,cutoff:single;
+    ambient,sunlight,backView,debugVisible:boolean;
+    procedure DrawSample(index:integer;x,y,z:single);
+    procedure DrawWorld(mainPass:boolean);
+  public
+    procedure InitGfx; override;
+    procedure ReleaseGraphics;
+    procedure Render; override;
+    function onKeyDown(key:TKey;scancode:integer;shift:byte):boolean; override;
+  end;
+
+  TMaterialApp=class(TGameApplication)
+    procedure SetupApplication; override;
+    procedure CreateScenes; override;
+  end;
+
+var
+  materialScene:TMaterialScene;
+
+procedure ReleaseSceneGraphics(event:TEventStr;tag:TTag);
+begin
+  materialScene.ReleaseGraphics;
+end;
+
+procedure TMaterialApp.SetupApplication;
+begin
+  inherited;
+  appSetup.title:='Model Materials';
+  requestBackend.graphicsAPI:=gaOpenGL2;
+  {$IFDEF GLES}
+  requestBackend.platform:=spSDL;
+  {$ENDIF}
+end;
+
+procedure TMaterialApp.CreateScenes;
+begin
+  inherited;
+  materialScene:=TMaterialScene.Create('Materials');
+  SetEventHandler('Engine\BeforeDoneGraph',ReleaseSceneGraphics);
+  materialScene.SetStatus(TSceneStatus.ssActive);
+end;
+
+function UploadMesh(mesh:TMesh):TGpuMesh;
+begin
+  result:=TGpuMesh.Create(mesh);
+  try
+    result.Upload([muDiscardCPUCopy]);
+  except
+    result.Free;
+    raise;
+  end;
+end;
+
+procedure TMaterialScene.InitGfx;
+var
+  i,x,y:integer;
+  folder:String8;
+  gridGeometry:TMesh;
+begin
+  inherited;
+  folder:=MODEL_DIR;
+  if not Files.Exists(folder+'Checker.aem') then folder:='../demo/ModelMaterials/'+folder;
+  for i:=0 to high(samples) do begin
+    samples[i].asset:=TModelAsset.LoadAEM(folder+SAMPLE_NAMES[i]+'.aem');
+    samples[i].materials:=TModelStockMaterials.Create(samples[i].asset);
+    samples[i].asset.Upload;
+    samples[i].model:=TModelInstance.Create(samples[i].asset);
+  end;
+  floorMesh:=UploadMesh(MeshShapes.Plane(14,10,1,1));
+  sphere:=UploadMesh(MeshShapes.UVSphere(48,32,1));
+  gridGeometry:=MeshShapes.Plane(2,2,1,1);
+  SetLength(gridGeometry.colors,Length(gridGeometry.positions));
+  for i:=0 to High(gridGeometry.colors) do
+    if gridGeometry.positions[i].y>0 then gridGeometry.colors[i]:=$FFFFFFFF
+      else gridGeometry.colors[i]:=$8CFFFFFF;
+  grid:=UploadMesh(gridGeometry);
+  gridMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+'textures/grid.png',
+    liffTexture or liffMipMaps or liffSRGB);
+  normalMap:=AllocImage(16,16,ipfARGB,aiTexture or aiAutoMipmap,'DemoNormal');
+  normalMap.Lock;
+  try
+    for y:=0 to 15 do
+      for x:=0 to 15 do
+        PCardinal(PByte(normalMap.data)+y*normalMap.pitch+x*4)^:=
+          $FF8000EE or (cardinal(round(128+55*sin(x*Pi/8))) shl 8);
+  finally
+    normalMap.Unlock;
+  end;
+  shadowMap:=AllocImage(1024,1024,ipfDepth32f,aiRenderTarget or aiDepthBuffer or aiClampUV,'ModelShadow');
+  page:=1;
+  power:=0.7;
+  cutoff:=0.5;
+  ambient:=true;
+  sunlight:=true;
+  debugVisible:=true;
+end;
+
+procedure TMaterialScene.ReleaseGraphics;
+var
+  i:integer;
+begin
+  for i:=0 to high(samples) do begin
+    FreeAndNil(samples[i].model);
+    FreeAndNil(samples[i].materials);
+    FreeAndNil(samples[i].asset);
+  end;
+  FreeAndNil(floorMesh);
+  FreeAndNil(sphere);
+  FreeAndNil(grid);
+  FreeImage(gridMap);
+  FreeImage(normalMap);
+  FreeImage(shadowMap);
+end;
+
+procedure TMaterialScene.DrawSample(index:integer;x,y,z:single);
+begin
+  samples[index].model.Transform:=TMat4.Translation(x,y,z);
+  samples[index].model.Draw(samples[index].materials.BindPart);
+end;
+
+procedure TMaterialScene.DrawWorld(mainPass:boolean);
+var
+  paint:TModelMaterial;
+begin
+  shader.UsePBR;
+  gfx.SetCullMode(TCullMode.DrawAll);
+  if mainPass then begin
+    transform.ResetObj;
+    paint:=TModelMaterial.Default;
+    paint.baseColor:=Color.ToLinear($FF97A9B8);
+    shader.Material(paint);
+    floorMesh.Draw;
+  end;
+  case page of
+    1:begin
+      DrawSample(0,-3.3,0,0);
+      DrawSample(1,-1.1,0,0);
+      DrawSample(2,1.1,0,0);
+      DrawSample(3,3.3,0,0);
+    end;
+    2:begin
+      DrawSample(7,-1.6,0,0);
+      gfx.SetCullMode(TCullMode.DrawAll);
+      transform.SetObj(TMat4.RotationX(Pi/2)*TMat4.Translation(1.6,0,1.05));
+      paint:=TModelMaterial.Default;
+      paint.alphaMode:=TModelAlphaMode.Cutout;
+      paint.alphaCutoff:=cutoff;
+      paint.baseColor.w:=0.9;
+      paint.doubleSided:=true;
+      shader.Material(paint,gridMap,normalMap);
+      grid.Draw;
+    end;
+    3:begin
+      DrawSample(5,-3.5,1,0);
+      DrawSample(6,0,1,0);
+      DrawSample(4,3.5,1,0);
+      gfx.SetCullMode(TCullMode.DrawCCW);
+      paint:=TModelMaterial.Default;
+      paint.baseColor:=Color.ToLinear($FFB0C1DE);
+      shader.Material(paint,gridMap,normalMap);
+      transform.SetObj(TMat4.Translation(-2.3,-1.5,1));
+      sphere.Draw;
+      if mainPass and debugVisible then begin
+        transform.ResetObj;
+        draw.SetZ(0.03);
+        draw.Line(-3,-3,3,-3,$FF6699DD);
+        draw.SetZ(0);
+        DebugDraw.SetupRender;
+        try
+          DebugDraw.Axes(Vec3(0,-2.7,0.05),0.8);
+          DebugDraw.Sphere(Vec3(0,-2.7,0.2),0.18,$FFFFA44E);
+        finally
+          DebugDraw.Flush;
+        end;
+      end;
+      transform.SetObj(TMat4.Translation(0,-1.5,1));
+      sphere.Draw; // previous PBR material must survive the painter and debug calls
+      shader.Material(paint);
+      transform.SetObj(TMat4.Translation(2.3,-1.5,1));
+      sphere.Draw;
+    end;
+  end;
+end;
+
+procedure TMaterialScene.Render;
+var
+  eye:TVec3;
+  labelText:String8;
+begin
+  gfx.BeginPaint(shadowMap);
+  try
+    gfx.target.Clear(0,1);
+    gfx.target.SetDepthMode(TDepthTest.Less,TDepthWrite.On);
+    shader.Shadow(shadowDepthPass);
+    transform.SetCamera(SUN*single(14.0),Vec3(0,0,0),Vec3(0,0,1));
+    transform.Orthographic(13,1,60);
+    DrawWorld(false);
+  finally
+    gfx.EndPaint;
+  end;
+
+  gfx.target.Clear($FF25303C,1);
+  gfx.target.SetDepthMode(TDepthTest.Less,TDepthWrite.On);
+  shader.Shadow(shadowMainPass,shadowMap,0.0035);
+  shader.LightOff;
+  if ambient then shader.AmbientLight(Vec3(0.17,0.19,0.22));
+  if sunlight then shader.DirectLight(SUN,power,Vec3(1,0.96,0.89));
+  eye:=Vec3(5,-12,5.5);
+  if (page=2) and backView then eye.y:=-eye.y;
+  transform.SetCamera(eye,Vec3(0,0,0.85),Vec3(0,0,1));
+  transform.Perspective(0.8,0.5,60);
+  DrawWorld(true);
+
+  shader.Shadow(shadowDisabled);
+  shader.UseSimple;
+  shader.LightOff;
+  shader.DefaultTexMode;
+  gfx.SetCullMode(TCullMode.DrawAll);
+  gfx.target.SetDepthMode(TDepthTest.Disabled);
+  transform.DefaultView;
+  draw.SetZ(0);
+  txt.Write(0,20,34,$FFEEF3F7,'1 Lighting   2 Cutout shadows   3 Material and debug state');
+  case page of
+    1:labelText:='A Ambient   S Sun   +/- Sun power: '+Conv.ToStr(power,2);
+    2:labelText:='B Reverse view   +/- Right grid cutoff: '+Conv.ToStr(cutoff,2);
+    3:labelText:='D Toggle painter and DebugDraw   Right sphere uses no maps';
+  end;
+  txt.Write(0,20,62,$FFCAD8E5,labelText);
+end;
+
+function TMaterialScene.onKeyDown(key:TKey;scancode:integer;shift:byte):boolean;
+var
+  step:single;
+begin
+  result:=true;
+  case key of
+    TKey.D1,TKey.D2,TKey.D3:page:=ord(key)-ord(TKey.D0);
+    TKey.A:ambient:=not ambient;
+    TKey.S:sunlight:=not sunlight;
+    TKey.B:backView:=not backView;
+    TKey.D:debugVisible:=not debugVisible;
+    TKey.Equal,TKey.Minus:begin
+      step:=0.1;
+      if key=TKey.Minus then step:=-step;
+      if page=2 then cutoff:=Clamp(cutoff+step,0.0,1.0)
+        else power:=Clamp(power+step,0.0,2.0);
+    end;
+    TKey.Escape:game.Stop;
+  else
+    result:=inherited onKeyDown(key,scancode,shift);
+  end;
+end;
+
+procedure RunModelMaterials;
+var
+  app:TMaterialApp;
+begin
+  app:=TMaterialApp.Create;
+  try
+    app.Prepare;
+    app.Run;
+  finally
+    app.Free;
+  end;
+end;
+
+end.

@@ -15,6 +15,7 @@ const
  TEX_USER_UNITS     = 16; // stages 0..15 of IShader.UseTexture
  TEX_UNIT_SHADOWMAP = 16; // 16..19 - shadow maps
  TEX_UNIT_NORMALMAP = 20;
+ TEX_UNIT_MODEL_COLOR = 21;
  TEX_UNIT_SCRATCH   = 31; // uploads, texture parameters, readback: never sampled
 type
  // OpenGL texture object with CPU-side storage and upload/sync helpers.
@@ -1419,6 +1420,7 @@ procedure TGLTexture.Upload(mipLevel:byte;pixelData:pointer;pitch:integer;pixelF
    if texName=0 then InitStorage;
    BindScratch; // the level is (re)allocated: no DSA call for that
    GetGLFormat(PixelFormat,format,subFormat,internalFormat);
+   if HasFlag(tfSRGB) then internalFormat:=GL_SRGB8_ALPHA8;
    bpp:=pixelSize[pixelFormat] div 8;
    glPixelStorei(GL_UNPACK_ROW_LENGTH,pitch div bpp);
    {$IFDEF GLES}
@@ -1500,6 +1502,7 @@ procedure TGLTexture.InitStorage;
   CheckForGLError('S14');
   // Allocate texture storage
   GetGLFormat(PixelFormat,format,subFormat,internalFormat);
+  if HasFlag(tfSRGB) then internalFormat:=GL_SRGB8_ALPHA8;
   CheckForGLError('S15');
   // Compressed levels can't be preallocated this way: their storage is created by
   // glCompressedTexImage2D at upload time (see UploadInternalData)
@@ -1745,6 +1748,9 @@ var
 begin
  ASSERT((width>0) AND (height>0),'Zero width or height: '+name);
  ASSERT((pixFmt<>ipfNone) or Bits.HasAll(flags,aiDepthBuffer),'Invalid pixel format for '+name);
+ if Bits.HasAll(flags,aiSRGB) and ((pixFmt<>ipfARGB) or
+     not Bits.HasAll(flags,aiTexture) or Bits.HasAny(flags,aiRenderTarget or aiSysMem)) then
+  raise EWarning.Create('sRGB requires a standalone ipfARGB texture: '+name);
  if not Bits.HasAll(flags,aiSysMem) and ((width>maxTextureSize) or (height>maxTextureSize)) then
   raise EWarning.Create('AI: Texture too large');
  if (pixFmt in compressedFormats) and not CompressedFormatSupported(pixFmt) then
@@ -1783,6 +1789,7 @@ begin
  end else
   tex.name:=name;
  tex.PixelFormat:=PixFmt;
+ if Bits.HasAll(flags,aiSRGB) then Bits.SetFlag(tex.caps,tfSRGB);
  tex.online:=false;
  Bits.SetFlag(tex.caps,tfDirty);
  if Bits.HasAll(flags,aiPixelated) then

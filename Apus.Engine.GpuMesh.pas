@@ -171,7 +171,10 @@ procedure TGpuMesh.DrawRange(firstIndex,rangeCount:integer;tex:TTexture=nil);
  begin
   if (length(vertexBuffers)=0) or (vertexBuffers[0]=nil) then exit; // not uploaded
   clippingAPI.Prepare;
-  if tex<>nil then shader.UseTexture(tex);
+  if tex<>nil then begin
+    Assert(not shader.IsPBR,'PBR textures are set through shader.Material');
+    if not shader.IsPBR then shader.UseTexture(tex);
+  end;
   shader.ApplyMeshLayout(layout);
   gfx.resMan.UseVertexBuffer(vertexBuffers[0]);
   if indexBytes>0 then gfx.resMan.UseIndexBuffer(indexBuffer);

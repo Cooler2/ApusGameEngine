@@ -42,7 +42,8 @@ type
   end;
 
 implementation
-uses Apus.Core, Math, Apus.Engine.API, Apus.Engine.Mesh, Apus.Engine.MeshShapes, Apus.Engine.GpuMesh;
+uses Apus.Core, Math, Apus.Engine.API, Apus.Engine.Mesh, Apus.Engine.MeshShapes,
+  Apus.Engine.GpuMesh, Apus.Engine.ShadersGL, Apus.Engine.Graphics;
 
 const
   CYL_SEGMENTS=16; // default radial tessellation for the cached unit cylinder/cone
@@ -68,6 +69,10 @@ type
   TDDMode=(ddNone,ddSolid,ddLines); // current render-state group within a session
 var
   ddMode:TDDMode=ddNone;
+threadvar
+  savedTransform:TTransformState;
+  savedDepth:TDepthMode;
+  sessionActive:boolean;
 
 // Solids and lines need different shader state: solids are lit, texture-disabled
 // meshes; lines are unlit painter primitives (lighting would sink them to the dark
@@ -176,7 +181,7 @@ end;
 procedure DrawUnit(g:TGpuMesh;const m:TMat4;color:cardinal);
 begin
   EnterSolid;
-  shader.Material(color,0);
+  shader.Material(color);
   transform.SetObj(m);
   g.Draw;
 end;
@@ -194,8 +199,12 @@ end;
 
 class procedure DebugDraw.SetupRender(depthTest:boolean=true);
 begin
+  Assert(not sessionActive,'DebugDraw sessions cannot be nested');
+  shadersAPI.BeginDebugDraw;
+  savedTransform:=transformationAPI.SaveState;
+  savedDepth:=gfx.target.DepthMode;
+  sessionActive:=true;
   transform.ResetObj;
-  draw.SetZ(0);
   if depthTest then gfx.target.SetDepthMode(TDepthTest.Less) // real occlusion: solids self-occlude
    else gfx.target.SetDepthMode(TDepthTest.Disabled);            // overlay gizmos, always on top
   ddMode:=ddNone; // solids/lines set their own light+texmode lazily on first use
@@ -203,9 +212,11 @@ end;
 
 class procedure DebugDraw.Flush;
 begin
-  shader.Material($FFFFFF,0); // restore neutral tint so it doesn't leak into the next mesh render
-  shader.LightOff;
-  shader.DefaultTexMode;
+  if not sessionActive then exit;
+  shadersAPI.EndDebugDraw;
+  transformationAPI.RestoreState(savedTransform);
+  gfx.target.SetDepthMode(savedDepth.test,savedDepth.write);
+  sessionActive:=false;
   ddMode:=ddNone;
   // seam: later draw.Batching(false) (R-09)
 end;

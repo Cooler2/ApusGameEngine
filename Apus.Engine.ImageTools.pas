@@ -419,7 +419,8 @@ function ShareableImage(tex:TTexture;flags:cardinal):boolean;
   if Bits.HasAll(flags,liffAllowChange) then exit(false);
   wantClamp:=not Bits.HasAny(flags,liffTexture or liffPow2 or liffMipMaps);
   wantMips:=Bits.HasAll(flags,liffMipMaps);
-  result:=(wantClamp=tex.HasFlag(tfClamped)) and (wantMips=tex.HasFlag(tfAutoMipMap));
+  result:=(wantClamp=tex.HasFlag(tfClamped)) and (wantMips=tex.HasFlag(tfAutoMipMap)) and
+    (Bits.HasAll(flags,liffSRGB)=tex.HasFlag(tfSRGB));
  end;
 
 // Load an image file. Normally (reuse=true) an already loaded texture is shared, atlases
@@ -452,7 +453,7 @@ begin
   if reuse then tex:=TTexture.FindByFile(ref);
   if (tex<>nil) and ShareableImage(tex,flags) then exit(tex.AddRef); // one more holder, released by FreeImage
   // Search atlases first
-  if reuse then i:=FindFileInAtlas(fname)
+  if reuse and not Bits.HasAny(flags,liffSRGB or liffTexture) then i:=FindFileInAtlas(fname)
    else i:=0;
   if i>0 then begin
    result:=aImages[i].Clone;
@@ -506,6 +507,11 @@ begin
   end;
 
   // 3. ADJUST IMAGE FORMAT
+  if Bits.HasAll(flags,liffSRGB) then begin
+   if ImgInfo.format in [ipfDXT1,ipfDXT3,ipfDXT5,ipfPVRTC] then
+    raise EError.Create('Compressed sRGB color maps are not supported: '+fname);
+   ForceFormat:=ipfARGB;
+  end;
   if ForceFormat=ipfNone then ForceFormat:=ImgInfo.format;
   if ForceFormat=ipf32bpp then
    if ImgInfo.format in [ipfXRGB,ipfRGB,ipf555,ipf565] then ForceFormat:=ipfXRGB
@@ -516,6 +522,7 @@ begin
   if flags and liffSysMem>0 then aflags:=aiSysMem else aFlags:=0;
   if flags and liffTexture>0 then aflags:=aflags or aiTexture
     else aFlags:=aFlags or aiClampUV;
+  if Bits.HasAll(flags,liffSRGB) then aFlags:=aFlags or aiTexture or aiSRGB;
   if flags and liffPow2>0 then aflags:=aflags or aiTexture or aiPow2;
   if flags and liffMipMaps>0 then aflags:=aflags or aiTexture or aiAutoMipmap; // NPOT mip chains are baseline: no padding
   if imgInfo.miplevels>1 then flags:=flags or aiAutoMipmap;

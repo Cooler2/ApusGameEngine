@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Apus Software. Distributed under the BSD-3 license.
 unit Apus.Engine.Model;
 interface
-uses Apus.Core, Apus.Geom3D, Apus.Engine.AEMLoader, Apus.Engine.GpuMesh;
+uses Apus.Core, Apus.Geom3D, Apus.Engine.AEMLoader, Apus.Engine.GpuMesh,
+  Apus.Engine.Resources;
 
 type
   // Material colors and parameters of a binding, declared in Apus.Engine.AEMLoader.
@@ -84,8 +85,27 @@ type
     procedure Draw(const bindPart:TModelMaterialBinder);
   end;
 
+  // Owns textures prepared for one asset. Share the binder between its instances.
+  TModelStockMaterials=class
+  private type
+    TBinding=record
+      material:TModelMaterial;
+      colorMap,normalMap:TTexture;
+    end;
+  private
+    fBindings:array of TBinding;
+  public
+    // Load texture hints through the VFS. Free on the graphics thread before teardown.
+    constructor Create(asset:TModelAsset);
+    destructor Destroy; override;
+    // Select UsePBR before drawing. Sets DrawAll for two-sided parts and DrawCCW
+    // otherwise. The caller selects its preferred culling mode after the batch.
+    function BindPart(const part:TModelDrawPart):boolean;
+  end;
+
 implementation
-uses Math, Apus.Strings, Apus.Engine.API, Apus.Engine.Graphics;
+uses Math, Apus.Strings, Apus.Files, Apus.Log, Apus.Engine.API,
+  Apus.Engine.Graphics, Apus.Engine.ImageTools;
 
 constructor TModelAsset.Create(const fileName:String8);
 begin
@@ -172,6 +192,55 @@ function TModelAsset.Material(bindingIndex:integer):TModelMaterial;
 begin
   Assert((bindingIndex>=0) and (bindingIndex<length(fData.bindings)),'Invalid model material binding index');
   result:=fData.bindings[bindingIndex].material;
+end;
+
+constructor TModelStockMaterials.Create(asset:TModelAsset);
+var
+  i:integer;
+  folder,path:String8;
+begin
+  inherited Create;
+  folder:=Files.GetPath(asset.SourcePath);
+  SetLength(fBindings,asset.MaterialBindingCount);
+  for i:=0 to high(fBindings) do begin
+    fBindings[i].material:=asset.Material(i);
+    if fBindings[i].material.alphaMode=TModelAlphaMode.Blend then begin
+      Log.Warn('AEM %s binding %d uses Blend. Stock materials draw it as Cutout.',
+        [asset.SourcePath,i]);
+      fBindings[i].material.alphaMode:=TModelAlphaMode.Cutout;
+    end;
+    path:=asset.TextureHint(i,'color');
+    if path='' then path:=asset.TextureHint(i,'basecolor'); // AEM 0.0
+    if path<>'' then
+      fBindings[i].colorMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+path,
+        liffTexture or liffMipMaps or liffSRGB or liffNoFail);
+    path:=asset.TextureHint(i,'normal');
+    if path<>'' then
+      fBindings[i].normalMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+path,
+        liffTexture or liffMipMaps or liffNoFail);
+  end;
+end;
+
+destructor TModelStockMaterials.Destroy;
+var
+  i:integer;
+begin
+  for i:=0 to high(fBindings) do begin
+    FreeImage(fBindings[i].colorMap);
+    FreeImage(fBindings[i].normalMap);
+  end;
+  inherited;
+end;
+
+function TModelStockMaterials.BindPart(const part:TModelDrawPart):boolean;
+var
+  binding:^TBinding;
+begin
+  binding:=@fBindings[part.bindingIndex];
+  shader.Material(binding^.material,binding^.colorMap,binding^.normalMap);
+  if binding^.material.doubleSided then gfx.SetCullMode(TCullMode.DrawAll)
+    else gfx.SetCullMode(TCullMode.DrawCCW);
+  result:=true;
 end;
 
 procedure TModelAsset.FreeGpuMeshes;
