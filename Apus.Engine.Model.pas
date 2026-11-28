@@ -98,8 +98,9 @@ type
     // Load texture hints through the VFS. Free on the graphics thread before teardown.
     constructor Create(asset:TModelAsset);
     destructor Destroy; override;
-    // Select UsePBR before drawing. Sets DrawAll for two-sided parts and DrawCCW
-    // otherwise. The caller selects its preferred culling mode after the batch.
+    // Select UsePBR before drawing. Binds every part of this asset and returns true.
+    // Sets DrawAll for two-sided parts and DrawCCW otherwise. The caller selects
+    // its preferred culling mode after the batch.
     function BindPart(const part:TModelDrawPart):boolean;
   end;
 
@@ -209,6 +210,9 @@ begin
         [asset.SourcePath,i]);
       fBindings[i].material.alphaMode:=TModelAlphaMode.Cutout;
     end;
+    if asset.TextureHint(i,'opacity')<>'' then
+      Log.Warn('AEM %s binding %d has a separate opacity map. Pack it into the color map alpha for stock materials.',
+        [asset.SourcePath,i]);
     path:=asset.TextureHint(i,'color');
     if path='' then path:=asset.TextureHint(i,'basecolor'); // AEM 0.0
     if path<>'' then
@@ -217,7 +221,7 @@ begin
     path:=asset.TextureHint(i,'normal');
     if path<>'' then
       fBindings[i].normalMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+path,
-        liffTexture or liffMipMaps or liffNoFail);
+        liffTexture or liffMipMaps or liffNoAtlas or liffNoFail);
   end;
 end;
 
@@ -236,6 +240,8 @@ function TModelStockMaterials.BindPart(const part:TModelDrawPart):boolean;
 var
   binding:^TBinding;
 begin
+  Assert((part.bindingIndex>=0) and (part.bindingIndex<Length(fBindings)),
+    'Binding index does not belong to this stock material set');
   binding:=@fBindings[part.bindingIndex];
   shader.Material(binding^.material,binding^.colorMap,binding^.normalMap);
   if binding^.material.doubleSided then gfx.SetCullMode(TCullMode.DrawAll)

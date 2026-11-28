@@ -453,7 +453,7 @@ begin
   if reuse then tex:=TTexture.FindByFile(ref);
   if (tex<>nil) and ShareableImage(tex,flags) then exit(tex.AddRef); // one more holder, released by FreeImage
   // Search atlases first
-  if reuse and not Bits.HasAny(flags,liffSRGB or liffTexture) then i:=FindFileInAtlas(fname)
+  if reuse and not Bits.HasAny(flags,liffSRGB or liffNoAtlas) then i:=FindFileInAtlas(fname)
    else i:=0;
   if i>0 then begin
    result:=aImages[i].Clone;

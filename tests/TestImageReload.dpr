@@ -266,6 +266,34 @@ begin
  EndTest;
 end;
 
+procedure TestAtlasLookup;
+var
+ view,standalone:TTexture;
+ atlasPath,filePath:String8;
+begin
+ StartTest('liffTexture keeps atlas lookup and liffNoAtlas loads the original');
+ atlasPath:=Files.FixName(dir+'atlas-fixture');
+ filePath:=dir+'atlas-entry.png';
+ WriteImage(atlasPath+'.png',4,4,$FF405060);
+ WriteImage(filePath,4,4,$FFC08040);
+ Files.Save(atlasPath+'.atl',String8('4 4'#10'0 0 4 4 atlas-entry.png'#10));
+ LoadAtlas(atlasPath);
+ view:=nil;
+ standalone:=nil;
+ try
+  view:=LoadImageFromFile(filePath,liffTexture);
+  standalone:=LoadImageFromFile(filePath,liffTexture or liffNoAtlas);
+  Check(view.parent<>nil,'legacy lookup returns an atlas view');
+  Check(Drawn(view)=$FF405060,'legacy lookup samples the atlas');
+  Check(standalone.parent=nil,'explicit bypass returns a standalone texture');
+  Check(Drawn(standalone)=$FFC08040,'explicit bypass samples the separate file');
+ finally
+  FreeImage(standalone);
+  FreeImage(view);
+ end;
+ EndTest;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
  inherited;appSetup.title:='TestImageReload';requestBackend.graphicsAPI:=gaOpenGL2;
@@ -291,6 +319,7 @@ begin
   try
    TestReload;
    TestSRGBLoadAndReload;
+   TestAtlasLookup;
   finally
    FreeImage(cornerView);FreeImage(partView);FreeImage(fullView);FreeImage(shared);FreeImage(root);
    FreeImage(privateCopy);FreeImage(badImage);FreeImage(other);

@@ -63,6 +63,7 @@ const
  liffMipMaps = aiAutoMipmap; // Image will be loaded with mip-maps (auto-generated if no mips in the file)
  liffSRGB    = aiSRGB; // Load an uncompressed image as a standalone sRGB RGBA texture
  liffAllowChange = $100;    // Ensure that image won't be read-only
+ liffNoAtlas = $200;        // Load the file itself even if it is registered in an atlas
  liffNoFail  = $40000000;   // Don't raise exception if file not loaded, return nil instead
  liffDefault = $FFFFFFFF;   // Use defaultLoadImageFlags for default flag values
 
@@ -532,7 +533,8 @@ type
   procedure UsePBR;
   procedure UseSimple;
   function IsPBR:boolean;
-  // Simple mesh tint. The legacy shininess argument is ignored.
+  // Mesh tint for Simple and custom shaders exposing materialColor.
+  // The legacy shininess argument is ignored.
   procedure Material(color:cardinal); overload;
   procedure Material(color:cardinal;shininess:single); overload;
   // PBR material and borrowed textures. Nil clears the corresponding map.

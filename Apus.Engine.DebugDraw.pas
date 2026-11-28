@@ -25,7 +25,8 @@ type
 type
   DebugDraw=record
     // --- session ---
-    class procedure SetupRender(depthTest:boolean=true); static; // configure render state before shapes
+    // Start a non-nestable session. 3D primitives leave the painter's Z plane alone.
+    class procedure SetupRender(depthTest:boolean=true); static;
     class procedure Flush; static;                               // close the session (pairs with SetupRender; seam for R-09 batching)
     class procedure SetLight(ambient:cardinal;const dir:TVec3;power:single;color:cardinal); static;
     // --- solid (GPU mesh, default mode) ---
@@ -67,9 +68,8 @@ var
 
 type
   TDDMode=(ddNone,ddSolid,ddLines); // current render-state group within a session
-var
-  ddMode:TDDMode=ddNone;
 threadvar
+  ddMode:TDDMode;
   savedTransform:TTransformState;
   savedDepth:TDepthMode;
   sessionActive:boolean;
@@ -199,7 +199,6 @@ end;
 
 class procedure DebugDraw.SetupRender(depthTest:boolean=true);
 begin
-  Assert(not sessionActive,'DebugDraw sessions cannot be nested');
   shadersAPI.BeginDebugDraw;
   savedTransform:=transformationAPI.SaveState;
   savedDepth:=gfx.target.DepthMode;

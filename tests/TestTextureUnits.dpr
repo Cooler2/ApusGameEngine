@@ -32,6 +32,7 @@ const
  SHOW_STAGE3=0;
  SHOW_NORMALMAP=1;
  SHOW_SHADOWMAP=2;
+ SHOW_MATERIAL=3;
  VERTEX_SRC=
   '#version 330'#10+
   'uniform mat4 MVP;'#10+
@@ -47,12 +48,14 @@ const
   'uniform sampler2D normalMap;'#10+
   'uniform sampler2D texShadowMap;'#10+
   'uniform int show;'#10+
+  'uniform vec3 materialColor;'#10+
   'in vec2 vTexCoord;'#10+
   'out vec4 fragColor;'#10+
   'void main(void) {'#10+
   '  if (show==0) fragColor = texture(tex3,vTexCoord);'#10+
   '  else if (show==1) fragColor = texture(normalMap,vTexCoord);'#10+
-  '  else fragColor = texture(texShadowMap,vTexCoord);'#10+
+  '  else if (show==2) fragColor = texture(texShadowMap,vTexCoord);'#10+
+  '  else fragColor = vec4(materialColor,1.0);'#10+
   '}'#10;
 var
  rt:TTexture;
@@ -159,6 +162,32 @@ begin
  EndTest;
 end;
 
+procedure TestCustomMaterial;
+var
+ tex:TTexture;
+begin
+ StartTest('Legacy Material tint reaches custom programs');
+ tex:=SolidTexture(GRAY,'unitsTint');
+ try
+  gfx.BeginPaint(rt);
+  try
+   shader.UseCustom(unitShader);
+   shader.SetUniform('show',SHOW_MATERIAL);
+   shader.Material(RED,0);
+   Check(DrawnNow(tex)=RED,'UseCustom preserves materialColor');
+   shader.UseCustomized('uniform vec3 materialColor;'#0'fragColor = vec4(materialColor,1.0);',0);
+   shader.Material(GREEN,0);
+   Check(DrawnNow(tex)=GREEN,'UseCustomized preserves materialColor');
+  finally
+   shader.Reset;
+   gfx.EndPaint;
+  end;
+ finally
+  FreeImage(tex);
+ end;
+ EndTest;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
  inherited;appSetup.title:='TestTextureUnits';requestBackend.graphicsAPI:=gaOpenGL2;
@@ -187,6 +216,7 @@ begin
    glFeatures:=baseline;
    TestWorkOnTextures('baseline');
    TestEngineUnits('baseline');
+   TestCustomMaterial;
   finally
    glFeatures:=detected;
    FreeImage(rt);img.Free;

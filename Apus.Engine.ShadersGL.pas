@@ -260,6 +260,7 @@ const
  PBR_DIRECT = 32;
  PBR_SHADOW = 64;
  PBR_DEPTH = 128;
+ SHADER_KEY_PBR = Low(Int64); // bit 63 separates PBR variants from Simple modes for nonnegative layout IDs
 
  // Values of the stock shader "alphaCut" uniform
  ALPHA_CUT_DEFAULT = 0.01; // drop transparent fragments: they must not dirty the depth buffer
@@ -694,6 +695,7 @@ function TGLShadersAPI.PBRVariant(layout:TGpuLayout):cardinal;
  var
   depth,cutout,hasUV,direct:boolean;
  begin
+  // Key only the inputs that change GLSL. Numeric material properties are uniforms.
   depth:=Bits.HasAll(curTexMode.lighting,LIGHT_DEPTHPASS);
   cutout:=pbrMaterial.alphaMode=TModelAlphaMode.Cutout;
   hasUV:=layout.Find(TMeshSemantic.TexCoord)>=0;
@@ -874,7 +876,7 @@ function TGLShadersAPI.GetMeshShaderFor(layout:TGpuLayout):TGLShader;
   variant:=0;
   if IsPBR then begin
    variant:=PBRVariant(layout);
-   key:=(int64(layout.id) shl 32) or Low(Int64) or variant;
+   key:=(int64(layout.id) shl 32) or SHADER_KEY_PBR or variant;
   end;
   v:=meshShaderCache.Get(key);
   if v<>-1 then exit(TGLShader(v));
@@ -991,6 +993,7 @@ procedure TGLShadersAPI.AmbientLight(const color:TVec3);
  begin
   AmbientLight(Apus.Colors.Color.FromLinear(color) and $FFFFFF);
   pbrAmbientColor:=color;
+  SetLightFlags(LIGHT_AMBIENT_ON,(color.x<>0) or (color.y<>0) or (color.z<>0));
  end;
 
 procedure TGLShadersAPI.UseSimple;
@@ -1019,8 +1022,8 @@ function TGLShadersAPI.IsPBR:boolean;
 procedure TGLShadersAPI.Material(color:cardinal);
  begin
   EnsureThreadState;
-  if IsPBR or isCustom or IsCustomized then begin
-   Assert(false,'This Material overload requires UseSimple');
+  if IsPBR then begin
+   Assert(false,'This Material overload requires Simple or a custom shader');
    exit;
   end;
   materialColor:=color;
@@ -1110,7 +1113,7 @@ procedure TGLShadersAPI.LightOff;
 procedure TGLShadersAPI.BeginDebugDraw;
  begin
   EnsureThreadState;
-  Assert(not debugState.active,'DebugDraw sessions cannot be nested');
+  if debugState.active then raise EError.Create('DebugDraw sessions cannot be nested');
   debugState.active:=true;
   debugState.mode:=curTexMode;
   Move(curTextures,debugState.textures,SizeOf(curTextures));
@@ -1640,6 +1643,7 @@ procedure TGLShadersAPI.ApplyShaderState(shaderChanged:boolean);
    end;
    exit;
   end;
+  // Simple and custom programs use the legacy light and tint uniforms.
   if shaderChanged or directLightModified then begin
    activeShader.SetUniform(activeShader.uLightDir,directLightDir);
    activeShader.SetUniform(activeShader.uLightColor,TShader.VectorFromColor3(directLightColor));

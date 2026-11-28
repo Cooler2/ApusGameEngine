@@ -26,6 +26,9 @@ shader.Material($FF808080);
 simpleMesh.Draw;
 ```
 
+The cardinal tint overloads also work with custom programs that expose a
+`vec3 materialColor` uniform. The legacy `shininess` argument is ignored.
+
 Pass scene-linear RGB to the vector light overloads. The cardinal overloads take
 sRGB and preserve the visual behavior of existing Simple scenes. AEM and
 `TModelMaterial.Default` supply linear material colors. `Color.ToLinear` from
@@ -78,8 +81,9 @@ gfx.SetCullMode(TCullMode.DrawAll); // choose the culling mode for the next batc
 ```
 
 Cutout uses the product of material, color map and enabled vertex alpha, compared
-with `alphaCutoff` in both passes. An opacity hint is available for custom
-binders. The stock shader reads coverage from the color map's alpha channel.
+with `alphaCutoff` in both passes. The stock binder warns when it encounters a
+separate opacity hint. Pack that mask into the color map's alpha channel for
+stock materials, or sample it in a custom shader.
 AEM 0.0 materials get the defaults in the [format description](../aem_format.md).
 If an imported part uses Blend, the stock binder warns and draws it as Cutout.
 For a transparent pass, pass the original Blend material through your own binder.
