@@ -10,16 +10,16 @@ type
   TModelAlphaMode=Apus.Engine.AEMLoader.TModelAlphaMode;
   TModelMaterial=Apus.Engine.AEMLoader.TModelMaterial;
 
-  // Indices identify a section, its texture hints and its logical material slot.
+  // Indices identify a part, its texture hints and its logical material slot.
   TModelDrawPart=record
     nodeIndex:integer;
     meshIndex:integer;
-    sectionIndex:integer;
+    partIndex:integer; // index among the mesh's parts (stored as TMesh.sections)
     bindingIndex:integer; // asset-local key for prepared material resources
     slotIndex:integer; // logical slot used to choose material settings
   end;
 
-  // Set the shader, textures and render state for this section. Return false to skip it.
+  // Set the shader, textures and render state for this part. Return false to skip it.
   TModelMaterialBinder=function(const part:TModelDrawPart):boolean of object;
 
   // Owns the immutable model data and the GPU meshes shared by its placements.
@@ -307,7 +307,7 @@ var
   part:TModelDrawPart;
   state:TTransformState;
   placement:TMat4d;
-  nodeIndex,sectionIndex:integer;
+  nodeIndex,partIndex:integer;
   data:TAemStaticData;
   gpuMesh:TGpuMesh;
 begin
@@ -324,12 +324,12 @@ begin
       part.meshIndex:=data.nodes[nodeIndex].meshIndex;
       gpuMesh:=fAsset.fGpuMeshes[part.meshIndex];
       transformationAPI.SetObj(data.nodes[nodeIndex].meshToAsset*placement);
-      for sectionIndex:=0 to high(data.meshes[part.meshIndex].bindings) do begin
-        part.sectionIndex:=sectionIndex;
-        part.bindingIndex:=data.meshes[part.meshIndex].bindings[sectionIndex];
+      for partIndex:=0 to high(data.meshes[part.meshIndex].bindings) do begin
+        part.partIndex:=partIndex;
+        part.bindingIndex:=data.meshes[part.meshIndex].bindings[partIndex];
         part.slotIndex:=data.bindings[part.bindingIndex].slotIndex;
         if not Assigned(bindPart) or bindPart(part) then
-          gpuMesh.DrawSection(sectionIndex);
+          gpuMesh.DrawSection(partIndex); // an AEM part is a TMesh section
       end;
     end;
   finally

@@ -41,7 +41,7 @@ type
 
   TAemMesh=record
     geometry:TMesh;
-    bindings:IntArray; // one binding index per TMesh section
+    bindings:IntArray; // one binding index per part; parts are stored as TMesh sections
   end;
 
   TAemNode=record
