@@ -6,10 +6,10 @@ interface
 procedure RunModelMaterials;
 
 implementation
-uses SysUtils, Apus.Core, Apus.Conv, Apus.Colors, Apus.EventMan, Apus.Files, Apus.Geom3D, Apus.Images,
+uses SysUtils, Math, Apus.Core, Apus.Conv, Apus.Colors, Apus.EventMan, Apus.Files, Apus.Geom3D, Apus.Images,
   Apus.Engine.API, Apus.Engine.DebugDraw, Apus.Engine.Game, Apus.Engine.GameApp,
   Apus.Engine.GpuMesh, Apus.Engine.ImageTools, Apus.Engine.Keys, Apus.Engine.Mesh, Apus.Engine.MeshShapes,
-  Apus.Engine.Scene, Apus.Engine.UIScene;
+  Apus.Engine.Scene, Apus.Engine.Types, Apus.Engine.UIScene;
 
 const
   MODEL_DIR='res/models/';
@@ -31,6 +31,7 @@ type
     shadowMap,gridMap,normalMap:TTexture;
     page:integer;
     power,cutoff:single;
+    cameraYaw,cameraPitch,cameraDistance:single;
     ambient,sunlight,backView,debugVisible:boolean;
     procedure DrawSample(index:integer;x,y,z:single);
     procedure DrawWorld(mainPass:boolean);
@@ -38,6 +39,8 @@ type
     procedure InitGfx; override;
     procedure ReleaseGraphics;
     procedure Render; override;
+    procedure onMouseMove(x,y:integer); override;
+    procedure onMouseWheel(delta:integer); override;
     function onKeyDown(key:TKey;scancode:integer;shift:byte):boolean; override;
   end;
 
@@ -122,6 +125,9 @@ begin
   page:=1;
   power:=0.7;
   cutoff:=0.5;
+  cameraYaw:=ArcTan2(-12,5);
+  cameraPitch:=ArcTan2(4.65,13);
+  cameraDistance:=Sqrt(Sqr(13)+Sqr(4.65));
   ambient:=true;
   sunlight:=true;
   debugVisible:=true;
@@ -216,7 +222,10 @@ end;
 
 procedure TMaterialScene.Render;
 var
-  eye:TVec3;
+  eye,target:TVec3;
+  yaw,horizontalDistance:single;
+  hintFont:TFontHandle;
+  inset,lineStep:single;
   labelText:String8;
 begin
   gfx.BeginPaint(shadowMap);
@@ -237,9 +246,13 @@ begin
   shader.LightOff;
   if ambient then shader.AmbientLight(Vec3(0.17,0.19,0.22));
   if sunlight then shader.DirectLight(SUN,power,Vec3(1,0.96,0.89));
-  eye:=Vec3(5,-12,5.5);
-  if (page=2) and backView then eye.y:=-eye.y;
-  transform.SetCamera(eye,Vec3(0,0,0.85),Vec3(0,0,1));
+  yaw:=cameraYaw;
+  if (page=2) and backView then yaw:=yaw+Pi;
+  target:=Vec3(0,0,0.85);
+  horizontalDistance:=cameraDistance*cos(cameraPitch);
+  eye:=target+Vec3(horizontalDistance*cos(yaw),horizontalDistance*sin(yaw),
+    cameraDistance*sin(cameraPitch));
+  transform.SetCamera(eye,target,Vec3(0,0,1));
   transform.Perspective(0.8,0.5,60);
   DrawWorld(true);
 
@@ -251,19 +264,47 @@ begin
   gfx.target.SetDepthMode(TDepthTest.Disabled);
   transform.DefaultView;
   draw.SetZ(0);
-  txt.Write(0,20,34,$FFEEF3F7,'1 Lighting   2 Cutout shadows   3 Material and debug state');
+  hintFont:=txt.ScaleFont(game.defaultFont,1.15);
+  inset:=Dp(10);
+  lineStep:=txt.Height(hintFont)+Dp(8);
+  txt.Write(hintFont,inset,inset,$FFEEF3F7,
+    '1 Lighting   2 Cutout shadows   3 Material and debug state',taLeft,toAddBaseline);
   case page of
     1:labelText:='A Ambient   S Sun   +/- Sun power: '+Conv.ToStr(power,2);
     2:labelText:='B Reverse view   +/- Right grid cutoff: '+Conv.ToStr(cutoff,2);
     3:labelText:='D Toggle painter and DebugDraw   Right sphere uses no maps';
   end;
-  txt.Write(0,20,62,$FFCAD8E5,labelText);
+  txt.Write(hintFont,inset,inset+lineStep,$FFCAD8E5,labelText,taLeft,toAddBaseline);
+  txt.Write(hintFont,inset,inset+2*lineStep,$FFCAD8E5,
+    'Left drag: orbit   Mouse wheel: zoom',taLeft,toAddBaseline);
+end;
+
+procedure TMaterialScene.onMouseMove(x,y:integer);
+begin
+  inherited;
+  if (window.moveKind<>mkMove) or ((window.mouseButtons and mbLeft)=0) then exit;
+  cameraYaw:=cameraYaw-(x-window.oldMousePos.x)*0.01;
+  cameraPitch:=Clamp(cameraPitch+(y-window.oldMousePos.y)*0.005,0.08,1.35);
+end;
+
+procedure TMaterialScene.onMouseWheel(delta:integer);
+begin
+  inherited;
+  if delta>0 then cameraDistance:=cameraDistance/1.12;
+  if delta<0 then cameraDistance:=cameraDistance*1.12;
+  cameraDistance:=Clamp(cameraDistance,6.0,32.0);
 end;
 
 function TMaterialScene.onKeyDown(key:TKey;scancode:integer;shift:byte):boolean;
 var
   step:single;
 begin
+  // Accept the main keyboard and keypad regardless of the active layout.
+  if not (key in [TKey.Equal,TKey.Minus,TKey.NumAdd,TKey.NumSub]) then
+    case scancode of
+      Scan.Equal,Scan.NumAdd:key:=TKey.Equal;
+      Scan.Minus,Scan.NumSub:key:=TKey.Minus;
+    end;
   result:=true;
   case key of
     TKey.D1,TKey.D2,TKey.D3:page:=ord(key)-ord(TKey.D0);
@@ -271,9 +312,9 @@ begin
     TKey.S:sunlight:=not sunlight;
     TKey.B:backView:=not backView;
     TKey.D:debugVisible:=not debugVisible;
-    TKey.Equal,TKey.Minus:begin
+    TKey.Equal,TKey.Minus,TKey.NumAdd,TKey.NumSub:begin
       step:=0.1;
-      if key=TKey.Minus then step:=-step;
+      if key in [TKey.Minus,TKey.NumSub] then step:=-step;
       if page=2 then cutoff:=Clamp(cutoff+step,0.0,1.0)
         else power:=Clamp(power+step,0.0,2.0);
     end;

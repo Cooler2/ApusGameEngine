@@ -92,6 +92,10 @@ blending takes place in gamma space.
 Build with `build.cmd ModelMaterials` and run from `bin64` (or `bin` for
 Win32). On Windows, the GLES build uses `build.cmd ModelMaterials -B -dGLES -dSDL`.
 
+Drag with the left mouse button to orbit the scene and use the wheel to zoom.
+The main keyboard's `=` and `-` keys and the keypad's `+` and `-` keys work
+on both adjustable scenes.
+
 - **1** compares matte, glossy, metallic and emissive materials. **A** toggles
   ambient, **S** toggles the sun, and **+/-** change its power.
 - **2** shows the cutout grilles and their shadows. **B** reverses the view.
