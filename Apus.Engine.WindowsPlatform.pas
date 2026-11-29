@@ -1450,6 +1450,7 @@ function TWinGLWindow.SetVSync(divider: integer): boolean;
 
 procedure TWinGLWindow.DoneGraph;
  begin
+  if (context<>0) and (wglGetCurrentContext=context) then ReleaseGLThreadShaders;
   if contextVAO<>0 then begin
    glDeleteVertexArrays(1,@contextVAO);
    Log.Msg('Extra window VAO deleted: %d',[contextVAO]);

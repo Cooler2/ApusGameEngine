@@ -96,6 +96,7 @@ type
  private
   power:TAnimatedValue; // 0..1
   factor:single; // strength
+  blurShader:TShader; // owns the uniforms for this effect's render context
   mainColorAdd,mainColorMult:cardinal;
   buffer:TTexture; // the scene
   levels:array[1..3] of TTexture; // the scene downsampled 2x, 4x, 8x
@@ -790,13 +791,11 @@ const
 const
  BLUR_RADIUS = 1.5; // sample offset in pixels at 96 DPI and full strength 1.0
 
-var
- blurShader:TShader;
-
 destructor TBlurEffect.Destroy;
 var
  i:integer;
 begin
+ blurShader.Free;
  inherited;
  FreeImage(buffer);
  for i:=low(levels) to high(levels) do

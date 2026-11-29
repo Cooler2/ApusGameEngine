@@ -110,6 +110,8 @@ var
  procedure CheckForGLError(lab:integer=0); inline;
  procedure PushDebugGroup(const st:String8;id:integer=0); inline;
  procedure PopDebugGroup; inline;
+ // Release this render thread's programs before destroying its current context.
+ procedure ReleaseGLThreadShaders;
 
 implementation
  uses
@@ -408,6 +410,12 @@ begin
  clip.Restore;
  transform.DefaultView;
 end;
+
+procedure ReleaseGLThreadShaders;
+ begin
+  if shadersAPI<>nil then shadersAPI.ReleaseThreadShaders;
+  if drawer<>nil then drawer.ReleaseThreadShaders;
+ end;
 
 procedure TOpenGL.Done;
  begin

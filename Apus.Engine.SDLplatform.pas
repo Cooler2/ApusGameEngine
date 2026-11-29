@@ -1135,6 +1135,7 @@ end;
 
 procedure TSDLGLWindow.DoneGraph;
  begin
+  if (ctx<>nil) and (SDL_GL_GetCurrentContext=ctx) then ReleaseGLThreadShaders;
   if contextVAO<>0 then begin
    glDeleteVertexArrays(1,@contextVAO);
    Log.Msg('Extra window VAO deleted: %d',[contextVAO]);

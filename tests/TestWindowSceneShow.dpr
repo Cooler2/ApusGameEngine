@@ -5,9 +5,12 @@
 // (-ROBOT=VIRTUAL keeps the window under the active one).
 {$APPTYPE CONSOLE}
 program TestWindowSceneShow;
+{$I ..\defines.inc}
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   SysUtils,Types,Apus.Core,Apus.EventMan,
+  {$IFDEF GLDESKTOP}dglOpenGL,{$ENDIF}
+  {$IFDEF GLES}dglOpenGLES,{$ENDIF}
   Apus.Engine.API,Apus.Engine.Types,Apus.Engine.GameApp,Apus.Engine.Scene,
   Apus.Engine.UIScene,Apus.Engine.UITypes,Apus.Engine.UIWidgets,Apus.Engine.SceneEffects;
 
@@ -30,6 +33,10 @@ type
     procedure onShow; override;
   end;
 
+  TExtraDialog=class(TUIScene)
+    procedure Render; override;
+  end;
+
   TTestApp=class(TGameApplication)
     procedure SetupApplication; override;
     procedure CreateScenes; override;
@@ -40,7 +47,8 @@ type
 var
   driver:TDriverScene;
   dlg:TTestDialog;
-  extraDlg:TUIScene; // in an extra window
+  extraDlg:TExtraDialog; // in an extra window
+  extraShapeProgram:longint; // published by the extra window after its first shape draw
   stage:TStage;
   stageFrames:integer;
   signalled:boolean;       // ENGINE\EffectDone came for dlg
@@ -124,7 +132,23 @@ begin
   EndTest;
 end;
 
+// RoundRect leaves its GL program bound until the next draw applies a shader.
+function DrawShapeProgram(color:cardinal):longint;
+begin
+  draw.RoundRect(8,8,36,36,4,0,0,color);
+  glGetIntegerv(GL_CURRENT_PROGRAM,@result);
+end;
+
+procedure TExtraDialog.Render;
+begin
+  if Atomic.Load(extraShapeProgram)=0 then
+    Atomic.Exchange(extraShapeProgram,DrawShapeProgram($FF3399FF));
+  inherited;
+end;
+
 procedure TDriverScene.Render;
+var
+  mainShapeProgram:longint;
 begin
   gfx.target.Clear($FF202020,-1,-1);
   inc(stageFrames);
@@ -173,6 +197,12 @@ begin
       stExtraWait:if extraDlg.effect=nil then begin
         Check(extraDlg.IsActive,'the scene of the extra window is not shown');
         EndTest;
+        StartTest('Shape shaders are isolated between window contexts');
+        mainShapeProgram:=DrawShapeProgram($FFFF6622);
+        Check(mainShapeProgram<>0,'the main window has a shape program');
+        Check(Atomic.Load(extraShapeProgram)<>0,'the extra window has a shape program');
+        Check(mainShapeProgram<>Atomic.Load(extraShapeProgram),'the windows share a mutable shape program');
+        EndTest;
         Next(stDone);
       end else
       if stageFrames>FRAME_LIMIT then begin
@@ -200,7 +230,7 @@ begin
   if stage<>stExtra then exit;
   StartTest('An extra window plays the effects');
   wnd:=game.AddWindow('Extra',240,160,'ShowTestExtra');
-  extraDlg:=TUIScene.Create('ShowTestExtraDialog',false,wnd);
+  extraDlg:=TExtraDialog.Create('ShowTestExtraDialog',false,wnd);
   TUIWindow.Create(120,80,false,extraDlg.UI,'ShowTestExtraDialog\Frame','Dialog');
   TShowWindowEffect.Create(extraDlg,100,sweShow,1);
   Check(extraDlg.effect<>nil,'the show in the extra window did not start');

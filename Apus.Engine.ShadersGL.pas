@@ -75,6 +75,7 @@ type
  TGLShadersAPI=class(TInterfacedObject,IShader)
   constructor Create;
   destructor Destroy; override;
+  procedure ReleaseThreadShaders; // while this thread's GL context is current
   function Build(vSrc,fSrc:String8;extra:string8=''):TShader; overload;
   function Load(filename:String8;extra:String8=''):TShader;
 
@@ -188,6 +189,7 @@ type
 
    // Pending uniforms (for customized shader)
    custUniforms:Strings8;
+   customized:Strings8; // source IDs are local to the thread's shader caches
    threadStateReady:boolean;
    shaderCache:TSimpleHash;
    shaderCacheReady:boolean;
@@ -204,7 +206,6 @@ type
     directDir,linearAmbient,linearDir,linearDirect:TVec3;
    end;
 
-  customized:Strings8;
 
   // Switch to the specified shader and upload matrices (if applicable)
   procedure ActivateShader(shader:TShader);
@@ -460,7 +461,10 @@ destructor TGLShader.Destroy;
   shaders:array[0..3] of GLint;
  begin
   // Requires a valid current GL context.
-  // Called from TGLShadersAPI.Destroy during graphics shutdown.
+  if TGLShadersAPI.activeShader=self then begin
+   TGLShadersAPI.activeShader:=nil;
+   glUseProgram(0);
+  end;
   // dglOpenGL declares Count as `var`, dglOpenGLES as a pointer - different call syntax.
   glGetAttachedShaders(handle,length(shaders),{$IFDEF GLES}@{$ENDIF}count,@shaders[0]);
   while count>0 do begin
@@ -928,13 +932,21 @@ constructor TGLShadersAPI.Create;
  end;
 
 destructor TGLShadersAPI.Destroy;
+ begin
+  DebugMsg('[LIFECYCLE] Destroy %s',[ClassName]);
+  Log.Msg('[LIFECYCLE] Destroy '+ClassName);
+  ReleaseThreadShaders;
+  inherited;
+ end;
+
+procedure TGLShadersAPI.ReleaseThreadShaders;
  var
   i:integer;
  begin
-  // Requires a valid GL context: frees cached shader programs for this thread.
-  // Must run before GL context destruction.
-  DebugMsg('[LIFECYCLE] Destroy %s',[ClassName]);
-  Log.Msg('[LIFECYCLE] Destroy '+ClassName);
+  if activeShader<>nil then begin
+   glUseProgram(0);
+   activeShader:=nil;
+  end;
   if shaderCacheReady then begin
    for i:=0 to shaderCache.count-1 do
     if shaderCache.values[i]<>-1 then
@@ -949,7 +961,9 @@ destructor TGLShadersAPI.Destroy;
    meshShaderCache.Clear;
    meshShaderCacheReady:=false;
   end;
-  inherited;
+  customized:=nil;
+  custUniforms:=nil;
+  threadStateReady:=false;
  end;
 
 procedure TGLShadersAPI.SetLightFlags(flags:byte;enabled:boolean);

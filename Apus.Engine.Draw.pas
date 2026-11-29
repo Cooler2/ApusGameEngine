@@ -33,6 +33,10 @@ TDrawer=class(TInterfacedObject,IDrawer)
   meshIB:TIndexBuffer; // dynamic scratch IB for pointer-based indexed mesh draws
   depthTexture:TTexture; // depth texture used for soft particles
   softParticlesRange:single; // depth range for fading the soft particles
+  // Default-block uniforms live in a GL program, even when contexts share objects.
+  // Each window render thread needs its own programs and uniform locations.
+  partShader3D,shapeShader:TShader;
+  shapeParamsLoc:integer;
   threadStateReady:boolean;
 
   constructor Create;
@@ -114,12 +118,11 @@ TDrawer=class(TInterfacedObject,IDrawer)
  // TODO: implement glyph-cache debug view (txt.WriteW(MAGIC_TEXTCACHE,...)); empty stub
  procedure DebugScreen1;
  procedure Reset;
+ procedure ReleaseThreadShaders; // while this thread's GL context is current
  protected
  neutral:TTexture; // neutral (gray) texture to keep color for non-textured primitives
- partShader3D:TShader;  // shader for 3D particles
- shapeShader:TShader;   // SDF shapes with gradient fills (RoundRect, fills that vertex colors can't express)
- shapeParamsLoc:integer; // location of its parameter array
  procedure EnsureThreadState;
+ procedure EnsureShapeShader;
  procedure EnsureMeshBuffers(layout:TVertexLayout;vrtCount,indCount:integer);
  procedure FlushLines;
  procedure LineRaw(x1,y1,x2,y2:single;color:cardinal);
@@ -452,16 +455,27 @@ begin
  neutral.name:='_neutral_';
  neutral.Clear($FF808080);
  shader.UseTexture(neutral);
- partShader3D:=shader.Build(PART_SHADER_3D_VERT,PART_SHADER_3D_FRAG);
- partShader3D.name:='partShader3D';
- shapeShader:=shader.Build(SHAPE_SHADER_VERT,SHAPE_SHADER_FRAG);
- shapeShader.name:='shapeShader';
- shapeParamsLoc:=shapeShader.UniformLocation('p');
 end;
+
+procedure TDrawer.EnsureShapeShader;
+ begin
+  if shapeShader<>nil then exit;
+  shapeShader:=shader.Build(SHAPE_SHADER_VERT,SHAPE_SHADER_FRAG);
+  shapeShader.name:='_shapeShader';
+  shapeParamsLoc:=shapeShader.UniformLocation('p');
+ end;
+
+procedure TDrawer.ReleaseThreadShaders;
+ begin
+  partShader3D.Free;
+  partShader3D:=nil;
+  shapeShader.Free;
+  shapeShader:=nil;
+ end;
 
 destructor TDrawer.Destroy;
  begin
-  // Should execute before GL context is destroyed: frees neutral texture and 3D particle shader.
+  // Should execute before GL context is destroyed: frees the neutral texture and this thread's resources.
   DebugMsg('[LIFECYCLE] Destroy %s',[ClassName]);
   Log.Msg('[LIFECYCLE] Destroy '+ClassName);
   if neutral<>nil then begin
@@ -494,14 +508,7 @@ destructor TDrawer.Destroy;
    meshIB.Free;
    meshIB:=nil;
   end;
-  if partShader3D<>nil then begin
-   partShader3D.Free;
-   partShader3D:=nil;
-  end;
-  if shapeShader<>nil then begin
-   shapeShader.Free;
-   shapeShader:=nil;
-  end;
+  ReleaseThreadShaders;
   if drawer=self then drawer:=nil;
   inherited;
  end;
@@ -1224,6 +1231,7 @@ procedure TDrawer.RoundRect(x1,y1,x2,y2:single;const radii:TCornerRadii;borderWi
   prm[5]:=ClampRadius(radii.topRight);
   prm[6]:=ClampRadius(radii.bottomRight);
   prm[7]:=ClampRadius(radii.bottomLeft);
+  EnsureShapeShader;
   shader.UseCustom(shapeShader);
   PackShapeFill(fill,box,borderWidth,0,prm,SHAPE_FILL,0);
   count:=SHAPE_BORDER;
@@ -1287,6 +1295,7 @@ procedure TDrawer.ShapeMesh(vrt:PVertex;primType:TPrimitiveType;primCount,vrtCou
   prm[2]:=0; // no border
   prm[3]:=1; // coverage by the geometry
   prm[4]:=0; prm[5]:=0; prm[6]:=0; prm[7]:=0;
+  EnsureShapeShader;
   shader.UseCustom(shapeShader);
   PackShapeFill(f,box,0,0,prm,SHAPE_FILL,0);
   shapeShader.SetUniformVec4Array(shapeParamsLoc,@prm[0],SHAPE_BORDER);
@@ -1883,7 +1892,10 @@ var
 begin
  if count<=0 then exit; // no vertices/indices in an empty batch
  EnsureThreadState;
- // Shader
+ if partShader3D=nil then begin
+  partShader3D:=shader.Build(PART_SHADER_3D_VERT,PART_SHADER_3D_FRAG);
+  partShader3D.name:='_partShader3D';
+ end;
  shader.UseCustom(partShader3D);
  shader.SetUniform('vecRight',transform.RightVec);
  shader.SetUniform('vecDown',transform.DownVec);

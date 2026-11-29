@@ -485,6 +485,8 @@ type
   function Load(filename:String8;extra:String8=''):TShader;
 
   // Use a custom program for subsequent draws until Reset or UseCustomized.
+  // Build a program in each render context that uses it: matrices and other
+  // uniforms are mutable program state, shared along with the GL object.
   // GPU meshes use the attribute locations from Apus.Engine.GpuLayout.
   procedure UseCustom(shader:TShader);
   // Use customized shader: where just the pixel (fragment) color calculation is modified
