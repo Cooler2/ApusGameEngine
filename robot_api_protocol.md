@@ -134,6 +134,7 @@ click, and the answers come in the request order.
   - visibility/enabled states: `visible`, `visibleInternal`, `visibleEffective`, `enabled`, `enabledInternal`, `enabledEffective`
   - misc: parentClip, clipChildren, order, caption, hint, styleInfo, color, font, parent, childCount, focused, underMouse
   - extra geometry: `clientSize` (usable area after padding), `anchors` (left,top,right,bottom fractions)
+  - for `TUIEditBox`: `text` is the current UTF-8 value, with line breaks replaced by spaces. The field is omitted for password and protected inputs.
   - for `TUIScrollBar`: scrollMin, scrollMax, scrollPageSize, scrollValue, scrollStep, scrollHorizontal, scrollSlider (start..end)
   - layout block (if present):
     - `layout:`

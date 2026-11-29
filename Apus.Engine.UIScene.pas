@@ -1083,6 +1083,7 @@ var
   var
     r:TRect;
     sb:TUIScrollBar;
+    edit:TUIEditBox;
   begin
     r:=el.GetPosOnScreen; // always compute current rect
     body:=body+
@@ -1109,6 +1110,11 @@ var
       prefix+'hint: '+el.hint+LineBreak+
       prefix+'styleInfo: '+el.styleInfo+LineBreak+
       prefix+'color: '+el.GetStyleValue('color','')+LineBreak;
+    if el is TUIEditBox then begin
+      edit:=TUIEditBox(el);
+      if not edit.password and (edit.protection=0) then
+        body:=body+prefix+'text: '+edit.text.Replace(#13#10,' ').Replace(#13,' ').Replace(#10,' ')+LineBreak;
+    end;
     if el is TUIScrollBar then begin
       sb:=TUIScrollBar(el);
       body:=body+
