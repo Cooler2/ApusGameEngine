@@ -95,7 +95,7 @@ const
  // inspected app's theme and UI scale must not change the inspector
  FONT_SIZE='7.5'; // style value: a fraction gives 1 pixel steps at the scale 2
  ROW_HEIGHT=18;
- HEADER_HEIGHT=18;
+ PANEL_TOP=4;
  STYLE_BAR_HEIGHT=24;
  SWATCH_WIDTH=24;
  // own literal colors: the inspected app's theme must not change the inspector
@@ -152,7 +152,7 @@ type
  end;
 
  TInspectorScene=class(TUIScene)
-  header:TUILabel;
+  windowTitle:String8;
   tree:TInspectorTree;
   table:TInspectorTable;
   editor:TUIEditBox;          // text editor over a value
@@ -178,6 +178,7 @@ type
   function Process:boolean; override;
   procedure Render; override;
   procedure Refresh;
+  procedure UpdateWindowTitle(const title:String8);
   procedure SetRows(const fields:TFieldRows);
   procedure PlaceEditors;
   procedure BeginEdit(row:integer);
@@ -953,8 +954,7 @@ procedure EditorEscape(event:TEventStr;tag:TTag);
 
 constructor TInspectorScene.Create(wnd:TWindow);
  var
-  w,h,headerH:single;
-  help:TUILabel;
+  w,h:single;
  begin
   inherited Create('_Inspector',true,wnd);
   editRow:=-1;
@@ -962,29 +962,21 @@ constructor TInspectorScene.Create(wnd:TWindow);
   UI.styleinfo:=UTF8.Format('%x',[COLOR_BACK]);
   UI.style.Assign('font-size:'+FONT_SIZE+';');
   w:=UI.clientWidth; h:=UI.clientHeight; // children are placed in the root's own (scaled) units
-  headerH:=2*HEADER_HEIGHT;
-  header:=TUILabel.Create(w-8,HEADER_HEIGHT,UI,'_InspectorHeader');
-  header.SetPos(4,0).SetAnchors(0,0,1,0);
-  header.style.Assign(UTF8.Format('color:$%x;',[COLOR_TEXT]));
-  help:=TUILabel.Create(w-8,HEADER_HEIGHT,UI,'_InspectorHelp');
-  help.SetPos(4,HEADER_HEIGHT).SetAnchors(0,0,1,0);
-  help.Setup('Ctrl+Alt+left click in the inspected window to select a widget');
-  help.style.Assign(UTF8.Format('color:$%x;',[COLOR_NAME]));
-  tree:=TInspectorTree.Create(w*0.45-6,h-headerH-4,UI);
-  tree.SetPos(4,headerH).SetAnchors(0,0,0.45,1);
-  table:=TInspectorTable.Create(w*0.55-6,h-headerH-4,UI);
-  table.SetPos(w*0.45+2,headerH).SetAnchors(0.45,0,1,1);
+  tree:=TInspectorTree.Create(w*0.45-6,h-PANEL_TOP-4,UI);
+  tree.SetPos(4,PANEL_TOP).SetAnchors(0,0,0.45,1);
+  table:=TInspectorTable.Create(w*0.55-6,h-PANEL_TOP-4,UI);
+  table.SetPos(w*0.45+2,PANEL_TOP).SetAnchors(0.45,0,1,1);
 
   styleButton:=TUIButton.Create(76,ROW_HEIGHT-2,table,'_InspectorEditStyle').Setup('Edit Style');
   styleButton.onClickMethod:=OpenStyle;
   styleButton.flags.visible:=false;
   backButton:=TUIButton.Create(48,STYLE_BAR_HEIGHT-4,UI,'_InspectorBack').Setup('Back');
-  backButton.SetPos(table.position.x,headerH).SetAnchors(0.45,0,0.45,0);
+  backButton.SetPos(table.position.x,PANEL_TOP).SetAnchors(0.45,0,0.45,0);
   backButton.onClickMethod:=BackToProperties;
   backButton.flags.visible:=false;
   styleTitle:=TUILabel.Create(w*0.55-58,STYLE_BAR_HEIGHT-4,UI,'_InspectorStyleTitle');
   styleTitle.Setup('Style');
-  styleTitle.SetPos(table.position.x+54,headerH).SetAnchors(0.45,0,1,0);
+  styleTitle.SetPos(table.position.x+54,PANEL_TOP).SetAnchors(0.45,0,1,0);
   styleTitle.style.Assign(UTF8.Format('color:$%x;',[COLOR_NAME]));
   styleTitle.flags.visible:=false;
 
@@ -1028,6 +1020,16 @@ procedure TInspectorScene.Render;
   inherited;
  end;
 
+procedure TInspectorScene.UpdateWindowTitle(const title:String8);
+ var
+  caption:String8;
+ begin
+  caption:='UI Inspector - '+title;
+  if caption=windowTitle then exit;
+  windowTitle:=caption;
+  TWindow(ownerWindow).SetCaption(string(caption));
+ end;
+
 procedure TInspectorScene.Refresh;
  var
   roots:TUIElements;
@@ -1042,7 +1044,7 @@ procedure TInspectorScene.Refresh;
   rowTop,scrollPos:single;
  begin
   if target=nil then begin
-   header.caption:='No window to inspect: press Ctrl+Shift+I in it';
+   UpdateWindowTitle('Press Ctrl+Shift+I in the window to inspect');
    SetStyleMode(false);
    shownElement:=nil;
    tree.rows:=nil;
@@ -1094,7 +1096,7 @@ procedure TInspectorScene.Refresh;
    end;
    title:=target.name;
    if sel<>nil then title:=title+'  >  '+ElementText(sel)
-    else title:=title+'  >  (click an element in the tree)';
+    else title:=title+'  >  Select in the tree or Ctrl+Alt+click in the app';
   finally
    target.Unlock;
   end;
@@ -1143,7 +1145,7 @@ procedure TInspectorScene.Refresh;
   PlaceEditors;
 
   if lastError<>'' then title:=title+'   ! '+lastError;
-  header.caption:=title;
+  UpdateWindowTitle(title);
  end;
 
 // Keep the row controls (and an open picker) when only a value changes.
@@ -1360,7 +1362,7 @@ procedure TInspectorScene.SetStyleMode(enabled:boolean);
   styleTitle.flags.visible:=enabled;
   offset:=0;
   if enabled then offset:=STYLE_BAR_HEIGHT;
-  table.SetPos(table.position.x,2*HEADER_HEIGHT+offset,false);
+  table.SetPos(table.position.x,PANEL_TOP+offset,false);
   table.Resize(table.size.x,Max(0,UI.clientHeight-table.position.y-4));
   styleButton.flags.visible:=false;
  end;
