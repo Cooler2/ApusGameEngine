@@ -31,8 +31,7 @@ type
     destructor Destroy; override;
     // Flags -
     procedure RenderText(buf:pointer;pitch:integer;x,y:integer;st:String32;color:cardinal;size:single;flags:cardinal=0);
-    // TODO: document or redesign the synchronization contract; the class currently
-    // relies on a global lock and RenderGlyph still returns borrowed bitmap data.
+    // Font operations that access the glyph slot are serialized by the FreeType lock.
     function Interval(ch1,ch2:Char32;size:single):integer; // spacing between start point of ch1 and the next ch2
     function Advance(ch:Char32;size:single):integer; // pen step after ch without kerning
     function InkRight(ch:Char32;size:single):integer; // right edge of the ink of ch from its pen position (exclusive)
@@ -47,8 +46,8 @@ type
     //  procedure DrawGlyph(buf:pointer;pitch:integer;x,y:integer;
     //      glyphData:pointer;glWidth,glHeight:integer;color:cardinal);
     // Render glyph and return pointer to 8-bit bitmap; fills its size and glyph
-    // position relative to cursor in pixels. The image remains valid only until
-    // the next glyph render/draw call on the same shared FreeType state.
+    // position relative to cursor in pixels. The bitmap is copied while the
+    // FreeType lock is held; it is valid until the next RenderGlyph on this thread.
     function RenderGlyph(ch:Char32;size:single;flags:integer;
        out dx,dy:integer;out width,height:integer;out pitch:integer):pointer;
    private
@@ -73,6 +72,9 @@ implementation
   initialized:boolean=false;
   FTLibrary:PFT_Library;
   cSect:TLock;
+
+ threadvar
+  glyphPixels:ByteArray;
 
 procedure InitFT;
 var
@@ -321,7 +323,7 @@ end;
 function TFreeTypeFont.RenderGlyph(ch:Char32;size:single;flags:integer;out dx,dy,
   width,height:integer;out pitch:integer): pointer;
 var
- err:integer;
+ err,byteCount:integer;
  bitmap:^FT_Bitmap;
 begin
  cSect.Enter;
@@ -336,7 +338,11 @@ begin
   height:=bitmap.rows;
   dx:=face.glyph.bitmap_left;
   dy:=face.glyph.bitmap_top;
-  result:=bitmap.buffer;
+  byteCount:=Abs(pitch)*height;
+  if (bitmap.buffer=nil) or (byteCount=0) then exit(nil);
+  if length(glyphPixels)<byteCount then SetLength(glyphPixels,byteCount);
+  Move(bitmap.buffer^,glyphPixels[0],byteCount);
+  result:=@glyphPixels[0];
  finally
   cSect.Leave;
  end;
