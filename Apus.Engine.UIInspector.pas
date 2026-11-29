@@ -24,6 +24,9 @@ type
              Bool,     // check box
              Enum,     // list of values (TVarTypeEnum.ListValues)
              Ref,      // reference to an element: a click selects it
+             Color,    // swatch next to the text value
+             Style,    // opens the style editor
+             Heading,
              ReadOnly);
  {$SCOPEDENUMS OFF}
 
@@ -42,6 +45,8 @@ type
   name,value:String8;
   edit:TFieldEdit;
   ref:TUIElement; // Ref: the element the field points to (not held)
+  color:cardinal; // Color: straight ARGB
+  indent:integer; // visual depth in the style editor
  end;
  TFieldRows=array of TFieldRow;
 
@@ -75,14 +80,15 @@ type
  function HoldSelected:TUIElement;
 
 implementation
-uses SysUtils, Types, Apus.EventMan, Apus.Strings, Apus.Log, Apus.Threads, Apus.Engine.API,
+uses SysUtils, Types, Apus.Conv, Apus.EventMan, Apus.Strings, Apus.Log, Apus.Threads, Apus.Engine.API,
   Apus.Engine.Scene, Apus.Engine.UI, Apus.Engine.UIScene, Apus.Engine.UIWidgets,
-  Apus.Engine.UIScript, Apus.Engine.CmdProc;
+  Apus.Engine.UIScript, Apus.Engine.CmdProc, Apus.Engine.Style, Apus.Engine.UIColorPicker;
 
 const
  OPEN_EVENT='Engine\Inspector\Open';
  INSPECTOR_NAME='Inspector'; // window name
  TREE_REFRESH_MS=500; // the tree is rebuilt this often (the fields - every frame)
+ STYLE_REFRESH_MS=100;
  BLINK_STEP_MS=180;
  BLINK_DURATION_MS=5*BLINK_STEP_MS;
  // own sizes in the root's units (the root has the scale of the window's DPI): the
@@ -90,6 +96,8 @@ const
  FONT_SIZE='7.5'; // style value: a fraction gives 1 pixel steps at the scale 2
  ROW_HEIGHT=18;
  HEADER_HEIGHT=18;
+ STYLE_BAR_HEIGHT=24;
+ SWATCH_WIDTH=24;
  // own literal colors: the inspected app's theme must not change the inspector
  COLOR_BACK=$FF1E2228;
  COLOR_PANEL=$FF262B33;
@@ -105,6 +113,19 @@ const
 
 type
  TEnumClass=class of TVarTypeEnum;
+
+ TStyleEntryKind=(seAttr,seRef,seToken,seAdd);
+ // Indexes are valid for the style text captured with these rows.
+ TStyleEntry=record
+  kind:TStyleEntryKind;
+  path:String8; // slash-separated part names
+  stateIndex,index:integer;
+ end;
+ TStyleEntries=array of TStyleEntry;
+
+ TInspectorColor=class(TUIColorButton)
+  row:integer;
+ end;
 
  // Element tree: draws the rows itself (indents, expand marks), a click on the mark
  // expands or collapses, a click elsewhere selects the element
@@ -138,7 +159,16 @@ type
   enumList:TInspectorEnumList;
   boxes:array of TUICheckBox; // check boxes of the bool fields (nil for other fields)
   boxShown:array of boolean;  // what each check box showed: a difference = the user's click
-  editField:String8;          // the field being edited ('' - none)
+  swatches:array of TInspectorColor; // nil for non-color rows
+  styleButton,backButton:TUIButton;
+  styleTitle:TUILabel;
+  editRow:integer;            // -1 when no value is being edited
+  initialValue:String8;
+  styleMode:boolean;
+  styleText:String8;
+  styleEntries:TStyleEntries;
+  propertiesScroll:single;
+  nextStyleTime:int64;
   shownElement:TUIElement;    // the element the field rows were built for (not held)
   lastError:String8;
   nextTreeTime:int64;
@@ -148,11 +178,16 @@ type
   function Process:boolean; override;
   procedure Render; override;
   procedure Refresh;
-  procedure RebuildBoxes;
+  procedure SetRows(const fields:TFieldRows);
   procedure PlaceEditors;
   procedure BeginEdit(row:integer);
   procedure EndEdit;
-  procedure Commit(const name,value:String8);
+  procedure FinishEdit;
+  procedure Commit(row:integer;const value:String8);
+  procedure ColorChanged(sender:TUIColorButton;oldColor,newColor:cardinal);
+  procedure OpenStyle;
+  procedure BackToProperties;
+  procedure SetStyleMode(enabled:boolean);
   procedure SelectElement(e:TUIElement); // under no lock: finds e in the inspected tree first
   procedure SelectInTarget(const roots:TUIElements;e:TUIElement); // under the target lock
  end;
@@ -271,6 +306,8 @@ function EditOf(varClass:TVarClass):TFieldEdit;
   if varClass.InheritsFrom(TVarTypeBool) then result:=TFieldEdit.Bool
   else if varClass.InheritsFrom(TVarTypeEnum) then result:=TFieldEdit.Enum
   else if varClass.InheritsFrom(TVarTypeElementRef) then result:=TFieldEdit.Ref
+  else if varClass.InheritsFrom(TVarTypeElementColor) then result:=TFieldEdit.Color
+  else if varClass.InheritsFrom(TVarTypeStyleInfo) then result:=TFieldEdit.Style
   else if varClass.InheritsFrom(TVarTypeElements) or varClass.InheritsFrom(TVarTypeRect) then
    result:=TFieldEdit.ReadOnly
   else result:=TFieldEdit.Text;
@@ -305,6 +342,7 @@ function ReadFields(e:TUIElement):TFieldRows;
     on ex:Exception do result[i].value:='<'+String8(ex.Message)+'>';
    end;
    if result[i].edit=TFieldEdit.Ref then result[i].ref:=TUIElement(p^);
+   if result[i].edit=TFieldEdit.Color then result[i].color:=ParseStyleColor(result[i].value);
   end;
  end;
 
@@ -357,6 +395,249 @@ function HoldSelected:TUIElement;
   selLock.Leave;
  end;
 
+{ Style rows }
+
+function TrySwatch(const value:String8;allowBare:boolean;out color:cardinal):boolean;
+ var
+  s:String8;
+  first,i:integer;
+ begin
+  s:=ExpandToken(value).Trim;
+  if s='' then exit(false);
+  first:=1;
+  if s[1] in ['#','$'] then inc(first)
+  else if not allowBare then exit(false);
+  if (s='0') and allowBare then begin
+   color:=0;
+   exit(true);
+  end;
+  if not ((length(s)-first+1) in [3,4,6,8]) then exit(false);
+  for i:=first to length(s) do
+   if not (s[i] in ['0'..'9','A'..'F','a'..'f']) then exit(false);
+  color:=ParseStyleColor(s);
+  result:=true;
+ end;
+
+// Under the inspected window's lock. The inspector keeps strings and locations only.
+procedure ReadStyle(block:TStyleBlock;out fields:TFieldRows;out entries:TStyleEntries);
+ var
+  refs,tokens:Strings8;
+  i,row:integer;
+  value:String8;
+  named:TStyleBlock;
+
+ function AddRow(const name,value:String8;edit:TFieldEdit;depth:integer):integer;
+  begin
+   result:=length(fields);
+   SetLength(fields,result+1);
+   SetLength(entries,result+1);
+   fields[result].name:=name;
+   fields[result].value:=value;
+   fields[result].edit:=edit;
+   fields[result].indent:=depth;
+  end;
+
+ procedure AddUnique(var list:Strings8;const name:String8);
+  var
+   item:String8;
+  begin
+   for item in list do
+    if item=name then exit;
+   list:=list+[name];
+  end;
+
+ procedure CollectTokens(const value:String8);
+  var
+   i,start:integer;
+  begin
+   i:=1;
+   while i<=length(value) do
+    if (value[i]='&') and ((i=1) or (value[i-1] in [#9,#10,#13,' ','(',','])) then begin
+     inc(i);
+     start:=i;
+     while (i<=length(value)) and not (value[i] in [#9,#10,#13,' ',')',',',';']) do inc(i);
+     if i>start then AddUnique(tokens,Copy(value,start,i-start).ToLower);
+    end else
+     inc(i);
+  end;
+
+ procedure AddAttrs(const attrs:TStyleAttrs;const path:String8;stateIndex,depth:integer;editable:boolean);
+  var
+   i,row:integer;
+   key:String8;
+   edit:TFieldEdit;
+  begin
+   edit:=TFieldEdit.ReadOnly;
+   if editable then edit:=TFieldEdit.Text;
+   for i:=0 to high(attrs) do begin
+    key:=attrs[i].key;
+    row:=AddRow(key,attrs[i].value,edit,depth);
+    CollectTokens(attrs[i].value);
+    if editable then begin
+     entries[row].kind:=seAttr;
+     entries[row].path:=path;
+     entries[row].stateIndex:=stateIndex;
+     entries[row].index:=i;
+     if TrySwatch(attrs[i].value,(key='color') or key.EndsWith('-color') or
+       (key='tint') or key.EndsWith('-tint') or (key='fill') or key.EndsWith('-fill'),
+       fields[row].color) then fields[row].edit:=TFieldEdit.Color;
+    end;
+   end;
+  end;
+
+ procedure AddBlock(block:TStyleBlock;const path:String8;depth:integer;editable:boolean);
+  var
+   i,row:integer;
+   edit:TFieldEdit;
+  begin
+   edit:=TFieldEdit.ReadOnly;
+   if editable then edit:=TFieldEdit.Text;
+   for i:=0 to high(block.refs) do begin
+    row:=AddRow('Reference','@'+block.refs[i],edit,depth);
+    entries[row].kind:=seRef;
+    entries[row].path:=path;
+    entries[row].index:=i;
+    AddUnique(refs,block.refs[i]);
+   end;
+   AddAttrs(block.attrs,path,-1,depth,editable);
+   for i:=0 to high(block.stateAttrs) do begin
+    AddRow(':'+block.stateAttrs[i].stateName,'',TFieldEdit.Heading,depth);
+    AddAttrs(block.stateAttrs[i].attrs,path,i,depth+1,editable);
+   end;
+   for i:=0 to high(block.parts) do begin
+    AddRow(block.parts[i].name+' { }','',TFieldEdit.Heading,depth);
+    AddBlock(block.parts[i].block,path+block.parts[i].name+'/',depth+1,editable);
+   end;
+  end;
+
+ begin
+  fields:=nil;
+  entries:=nil;
+  value:=block.activeStates;
+  if value='' then value:='none';
+  AddRow('Active states',value,TFieldEdit.ReadOnly,0);
+  row:=AddRow('Add declaration','',TFieldEdit.Text,0);
+  entries[row].kind:=seAdd;
+  AddBlock(block,'',0,true);
+  if length(refs)>0 then begin
+   AddRow('Referenced styles','',TFieldEdit.Heading,0);
+   named:=TStyleBlock.Create;
+   try
+    i:=0;
+    while i<length(refs) do begin
+     named.ParseText(Styles[refs[i]]);
+     AddRow('@'+refs[i],'',TFieldEdit.Heading,1);
+     AddBlock(named,'',2,false);
+     inc(i);
+    end;
+   finally
+    named.Free;
+   end;
+  end;
+  if length(tokens)>0 then AddRow('Theme tokens (all windows)','',TFieldEdit.Heading,0);
+  i:=0;
+  while i<length(tokens) do begin
+   value:=GetToken(tokens[i],'<undefined>');
+   row:=AddRow('&'+tokens[i],value,TFieldEdit.Text,0);
+   entries[row].kind:=seToken;
+   if TrySwatch(value,false,fields[row].color) then fields[row].edit:=TFieldEdit.Color;
+   CollectTokens(value);
+   inc(i);
+  end;
+ end;
+
+// Merge declarations while preserving existing blocks and their active states.
+procedure MergeStyle(block,patch:TStyleBlock);
+ var
+  i,j,k,n:integer;
+  name:String8;
+  attr:TStyleAttr;
+  part:TStyleBlock;
+ begin
+  for name in patch.refs do block.AddRef(name);
+  for attr in patch.attrs do block.SetAttr(attr.key,attr.value);
+  for i:=0 to high(patch.stateAttrs) do begin
+   name:=patch.stateAttrs[i].stateName;
+   j:=0;
+   while (j<length(block.stateAttrs)) and (block.stateAttrs[j].stateName<>name) do inc(j);
+   if j=length(block.stateAttrs) then begin
+    SetLength(block.stateAttrs,j+1);
+    block.stateAttrs[j].stateName:=name;
+   end;
+   for attr in patch.stateAttrs[i].attrs do begin
+    k:=0;
+    n:=length(block.stateAttrs[j].attrs);
+    while (k<n) and (block.stateAttrs[j].attrs[k].key<>attr.key) do inc(k);
+    if k=n then SetLength(block.stateAttrs[j].attrs,n+1);
+    block.stateAttrs[j].attrs[k]:=attr;
+   end;
+  end;
+  for i:=0 to high(patch.parts) do begin
+   name:=patch.parts[i].name;
+   part:=block.Part(name);
+   if part=nil then begin
+    n:=length(block.parts);
+    SetLength(block.parts,n+1);
+    part:=TStyleBlock.Create;
+    block.parts[n].name:=name;
+    block.parts[n].block:=part;
+   end;
+   MergeStyle(part,patch.parts[i].block);
+  end;
+  block.dirty:=true;
+ end;
+
+procedure WriteStyleEntry(block:TStyleBlock;const entry:TStyleEntry;const name,value:String8);
+ var
+  partName,s:String8;
+  patch:TStyleBlock;
+  i:integer;
+ begin
+  s:=value.Trim;
+  if entry.kind=seToken then begin
+   SetToken(Copy(name,2,length(name)-1),s);
+   exit;
+  end;
+  if entry.kind=seAdd then begin
+   if s='' then exit;
+   patch:=TStyleBlock.Create;
+   try
+    patch.ParseText(s);
+    if length(patch.refs)+length(patch.attrs)+length(patch.stateAttrs)+length(patch.parts)=0 then
+     raise EWarning.Create('Enter a style declaration');
+    MergeStyle(block,patch);
+   finally
+    patch.Free;
+   end;
+   exit;
+  end;
+  for partName in entry.path.Split('/') do
+   if partName<>'' then block:=block.Part(partName);
+  case entry.kind of
+   seRef:begin
+    if (s<>'') and (s[1]='@') then s:=Copy(s,2,length(s)-1);
+    s:=s.Trim.ToLower;
+    if s='' then begin
+     Delete(block.refs,entry.index,1); // preserve precedence
+    end else begin
+     for i:=0 to high(block.refs) do
+      if (i<>entry.index) and (block.refs[i]=s) then raise EWarning.Create('Style is already referenced');
+     if (s.IndexOf(';',1)>0) or (s.IndexOf(' ',1)>0) then raise EWarning.Create('Enter one style name');
+     block.refs[entry.index]:=s;
+    end;
+   end;
+   seAttr:
+    if entry.stateIndex<0 then begin
+     if s='' then Delete(block.attrs,entry.index,1)
+     else block.attrs[entry.index].value:=s;
+    end else begin
+     if s='' then Delete(block.stateAttrs[entry.stateIndex].attrs,entry.index,1)
+     else block.stateAttrs[entry.stateIndex].attrs[entry.index].value:=s;
+    end;
+  end;
+  block.dirty:=true;
+ end;
+
 { Inspected window }
 
 // UI roots of the window's scenes; under its lock
@@ -401,6 +682,7 @@ procedure SetTarget(wnd:TWindow);
     target.Unlock;
    end;
   if inspScene<>nil then begin
+   inspScene.SetStyleMode(false);
    inspScene.EndEdit;
    inspScene.nextTreeTime:=0;
    inspScene.revealSelection:=false;
@@ -579,9 +861,9 @@ procedure DrawTable(elem:TUIElement);
  var
   table:TInspectorTable;
   font:TFontHandle;
-  i,y,x1,y1,x2,y2,xv:integer;
+  i,y,x1,y1,x2,y2,xv,valueX:integer;
   lineH,scrollPos:single;
-  color:cardinal;
+  valueColor:cardinal;
  begin
   table:=elem as TInspectorTable;
   font:=table.StyleFont;
@@ -597,15 +879,27 @@ procedure DrawTable(elem:TUIElement);
    if y>y2 then break;
    if i=table.hoverLine then draw.FillRect(x1,y,x2,round(y+lineH),COLOR_HOVER);
    with table.fields[i] do begin
-    txt.Write(font,x1+6,y+round(lineH*0.73),COLOR_NAME,name);
-    if edit=TFieldEdit.Bool then continue; // a check box shows it
-    if name=inspScene.editField then continue; // the editor covers it
-    case edit of
-     TFieldEdit.Ref:color:=COLOR_REF;
-     TFieldEdit.ReadOnly:color:=COLOR_DIM;
-     else color:=COLOR_TEXT;
+    if edit=TFieldEdit.Heading then begin
+     draw.FillRect(x1,y,x2,round(y+lineH),COLOR_HOVER);
+     txt.Write(font,x1+6+round(indent*8*table.globalScale),y+round(lineH*0.73),COLOR_TEXT,name);
+     continue;
     end;
-    txt.Write(font,xv,y+round(lineH*0.73),color,value);
+    gfx.clip.Rect(Rect(x1,y1,xv-4,y2+1));
+    txt.Write(font,x1+6+round(indent*8*table.globalScale),y+round(lineH*0.73),COLOR_NAME,name);
+    gfx.clip.Restore;
+    if edit in [TFieldEdit.Bool,TFieldEdit.Style] then continue;
+    if i=inspScene.editRow then continue; // the editor covers it
+    valueX:=xv;
+    case edit of
+     TFieldEdit.Ref:valueColor:=COLOR_REF;
+     TFieldEdit.ReadOnly:valueColor:=COLOR_DIM;
+     else valueColor:=COLOR_TEXT;
+    end;
+    if edit=TFieldEdit.Color then inc(valueX,round((SWATCH_WIDTH+4)*table.globalScale));
+    if inspScene.styleMode and (inspScene.styleEntries[i].kind=seAdd) then
+     txt.Write(font,valueX,y+round(lineH*0.73),COLOR_NAME,'key: value or @style')
+    else
+     txt.Write(font,valueX,y+round(lineH*0.73),valueColor,value);
    end;
   end;
   draw.Line(xv-4,y1,xv-4,y2,COLOR_HOVER);
@@ -631,7 +925,7 @@ procedure TInspectorTable.onMouseButtons(button:byte;state:boolean);
   if x<nameWidth then exit;
   case fields[line].edit of
    TFieldEdit.Ref:inspScene.SelectElement(fields[line].ref);
-   TFieldEdit.Text,TFieldEdit.Enum:inspScene.BeginEdit(line);
+   TFieldEdit.Text,TFieldEdit.Enum,TFieldEdit.Color:inspScene.BeginEdit(line);
   end;
  end;
 
@@ -640,8 +934,8 @@ procedure TInspectorTable.onMouseButtons(button:byte;state:boolean);
 procedure TInspectorEnumList.SelectLine(line:integer);
  begin
   inherited;
-  if (line<0) or (line>high(lines)) or (inspScene.editField='') then exit;
-  inspScene.Commit(inspScene.editField,lines[line]);
+  if (line<0) or (line>high(lines)) or (inspScene.editRow<0) then exit;
+  inspScene.Commit(inspScene.editRow,lines[line]);
   inspScene.EndEdit;
  end;
 
@@ -649,9 +943,7 @@ procedure TInspectorEnumList.SelectLine(line:integer);
 
 procedure EditorEnter(event:TEventStr;tag:TTag);
  begin
-  with inspScene do
-   if editField<>'' then Commit(editField,editor.text);
-  inspScene.EndEdit;
+  inspScene.FinishEdit;
  end;
 
 procedure EditorEscape(event:TEventStr;tag:TTag);
@@ -665,6 +957,7 @@ constructor TInspectorScene.Create(wnd:TWindow);
   help:TUILabel;
  begin
   inherited Create('_Inspector',true,wnd);
+  editRow:=-1;
   UI.SetScale(OwnScale);
   UI.styleinfo:=UTF8.Format('%x',[COLOR_BACK]);
   UI.style.Assign('font-size:'+FONT_SIZE+';');
@@ -681,6 +974,19 @@ constructor TInspectorScene.Create(wnd:TWindow);
   tree.SetPos(4,headerH).SetAnchors(0,0,0.45,1);
   table:=TInspectorTable.Create(w*0.55-6,h-headerH-4,UI);
   table.SetPos(w*0.45+2,headerH).SetAnchors(0.45,0,1,1);
+
+  styleButton:=TUIButton.Create(76,ROW_HEIGHT-2,table,'_InspectorEditStyle').Setup('Edit Style');
+  styleButton.onClickMethod:=OpenStyle;
+  styleButton.flags.visible:=false;
+  backButton:=TUIButton.Create(48,STYLE_BAR_HEIGHT-4,UI,'_InspectorBack').Setup('Back');
+  backButton.SetPos(table.position.x,headerH).SetAnchors(0.45,0,0.45,0);
+  backButton.onClickMethod:=BackToProperties;
+  backButton.flags.visible:=false;
+  styleTitle:=TUILabel.Create(w*0.55-58,STYLE_BAR_HEIGHT-4,UI,'_InspectorStyleTitle');
+  styleTitle.Setup('Style');
+  styleTitle.SetPos(table.position.x+54,headerH).SetAnchors(0.45,0,1,0);
+  styleTitle.style.Assign(UTF8.Format('color:$%x;',[COLOR_NAME]));
+  styleTitle.flags.visible:=false;
 
   editor:=TUIEditBox.Create(100,table.lineHeight,table,'_InspectorEditor');
   editor.sendSignals:=ssMajor;
@@ -727,25 +1033,28 @@ procedure TInspectorScene.Refresh;
   roots:TUIElements;
   rows:TTreeRows;
   fields:TFieldRows;
+  entries:TStyleEntries;
   sel,pick:TUIElement;
-  newTree,lost:boolean;
+  newTree,newFields,lost:boolean;
   i:integer;
-  title:String8;
+  title,snapshot:String8;
+  now:int64;
   rowTop,scrollPos:single;
  begin
   if target=nil then begin
    header.caption:='No window to inspect: press Ctrl+Shift+I in it';
-   EndEdit;
+   SetStyleMode(false);
    shownElement:=nil;
-   tree.rows:=nil; tree.ClearLines;
-   table.fields:=nil; table.ClearLines;
-   RebuildBoxes;
+   tree.rows:=nil;
+   if length(tree.lines)>0 then tree.ClearLines;
+   SetRows(nil);
    exit;
   end;
   if not target.Lock then begin
    SetTarget(nil);
    exit;
   end;
+  now:=CoreTime.Ticks;
   try
    roots:=TargetRoots(target);
    selLock.Enter;
@@ -759,22 +1068,30 @@ procedure TInspectorScene.Refresh;
      pick.Release;
     end;
    sel:=SelectedElement;
-   lost:=(sel=nil) and (selected<>nil); // removed from the inspected UI
-   newTree:=CoreTime.Ticks>=nextTreeTime;
+   lost:=(sel=nil) and (selected<>nil);
+   newTree:=now>=nextTreeTime;
    if newTree then rows:=BuildTree(roots);
-   if sel<>nil then begin
-    // a click on a check box since the last frame: write the new state
-    if sel=shownElement then
+
+   newFields:=true;
+   if (sel<>nil) and (sel=shownElement) and styleMode then begin
+    newFields:=now>=nextStyleTime;
+    if newFields then begin
+     snapshot:=sel.style.GetText;
+     ReadStyle(sel.style,fields,entries);
+     nextStyleTime:=now+STYLE_REFRESH_MS;
+    end;
+   end else begin
+    // The check boxes are inspector controls. Only their changes are written to the target.
+    if (sel<>nil) and (sel=shownElement) then
      for i:=0 to high(boxes) do
-      if (boxes[i]<>nil) and (boxes[i].checked<>boxShown[i]) and (i<=high(table.fields)) then
+      if (boxes[i]<>nil) and (boxes[i].checked<>boxShown[i]) then
        try
         WriteField(sel,table.fields[i].name,String8(BoolToStr(boxes[i].checked,true)));
        except
         on e:Exception do lastError:=String8(e.Message);
        end;
     fields:=ReadFields(sel);
-   end else
-    fields:=nil;
+   end;
    title:=target.name;
    if sel<>nil then title:=title+'  >  '+ElementText(sel)
     else title:=title+'  >  (click an element in the tree)';
@@ -783,11 +1100,9 @@ procedure TInspectorScene.Refresh;
   end;
   if lost then SetSelected(nil);
 
-  // the tree
   if newTree then begin
-   nextTreeTime:=CoreTime.Ticks+TREE_REFRESH_MS;
+   nextTreeTime:=now+TREE_REFRESH_MS;
    tree.rows:=rows;
-   tree.lines:=nil;
    SetLength(tree.lines,length(rows));
    for i:=0 to high(rows) do tree.lines[i]:=rows[i].text;
    tree.UpdateScroller;
@@ -807,89 +1122,137 @@ procedure TInspectorScene.Refresh;
    end;
   revealSelection:=false;
 
-  // the edit box lost the focus: keep what was typed
-  if (editField<>'') and editor.flags.visible and (FocusedElement<>editor) then begin
-   Commit(editField,editor.text);
-   EndEdit;
+  if sel<>shownElement then begin
+   SetStyleMode(false);
+   SetRows(nil); // a picker opened for the old element must not edit the new one
+   shownElement:=sel;
+   table.scrollerV.SetValue(0);
+  end else if (editRow>=0) and editor.flags.visible and (FocusedElement<>editor) then begin
+   FinishEdit;
+   // The snapshot was taken before the edit was committed.
+   if styleMode then newFields:=false;
   end;
 
-  // the fields
-  if sel<>shownElement then begin
-   EndEdit;
-   shownElement:=sel;
-   table.fields:=fields;
-   RebuildBoxes;
-   table.scrollerV.SetValue(0);
-  end else
-   table.fields:=fields;
-  if length(table.lines)<>length(fields) then begin
-   SetLength(table.lines,length(fields));
-   for i:=0 to high(fields) do table.lines[i]:=fields[i].name;
-   table.UpdateScroller;
-  end;
-  for i:=0 to high(boxes) do
-   if (boxes[i]<>nil) and (i<=high(fields)) then begin
-    boxShown[i]:=fields[i].value='true';
-    boxes[i].checked:=boxShown[i];
+  if newFields then begin
+   if styleMode then begin
+    styleText:=snapshot;
+    styleEntries:=entries;
    end;
+   SetRows(fields);
+  end;
   PlaceEditors;
 
   if lastError<>'' then title:=title+'   ! '+lastError;
   header.caption:=title;
  end;
 
-// Check boxes for the bool fields of the shown element
-procedure TInspectorScene.RebuildBoxes;
+// Keep the row controls (and an open picker) when only a value changes.
+procedure TInspectorScene.SetRows(const fields:TFieldRows);
  var
   i:integer;
+  rebuild:boolean;
  begin
-  for i:=0 to high(boxes) do
-   if boxes[i]<>nil then boxes[i].Remove;
-  boxes:=nil; boxShown:=nil;
-  SetLength(boxes,length(table.fields));
-  SetLength(boxShown,length(table.fields));
-  for i:=0 to high(table.fields) do
-   if table.fields[i].edit=TFieldEdit.Bool then begin
-    boxes[i]:=TUICheckBox.Create(table.lineHeight-4,table.lineHeight-4,table,'');
-    boxes[i].Setup('',table.fields[i].value='true');
-    boxShown[i]:=boxes[i].checked;
+  rebuild:=length(fields)<>length(table.fields);
+  if not rebuild then
+   for i:=0 to high(fields) do
+    if (fields[i].name<>table.fields[i].name) or (fields[i].edit<>table.fields[i].edit) or
+      (fields[i].indent<>table.fields[i].indent) then begin
+     rebuild:=true;
+     break;
+    end;
+  table.fields:=fields;
+  if rebuild then begin
+   EndEdit;
+   for i:=0 to high(boxes) do
+    if boxes[i]<>nil then boxes[i].Remove;
+   for i:=0 to high(swatches) do
+    if swatches[i]<>nil then begin
+     swatches[i].Cancel;
+     swatches[i].Remove;
+    end;
+   boxes:=nil;
+   swatches:=nil;
+   SetLength(boxes,length(fields));
+   SetLength(swatches,length(fields));
+   SetLength(boxShown,length(fields));
+   SetLength(table.lines,length(fields));
+   table.hoverLine:=-1;
+   for i:=0 to high(fields) do begin
+    table.lines[i]:=fields[i].name;
+    case fields[i].edit of
+     TFieldEdit.Bool:begin
+      boxes[i]:=TUICheckBox.Create(table.lineHeight-4,table.lineHeight-4,table,'');
+      boxes[i].Setup('',false);
+     end;
+     TFieldEdit.Color:begin
+      swatches[i]:=TInspectorColor.Create(SWATCH_WIDTH,table.lineHeight-2,table,
+        '_InspectorColor'+Conv.ToStr(i));
+      swatches[i].row:=i;
+      swatches[i].onChange:=ColorChanged;
+     end;
+    end;
    end;
+   table.UpdateScroller;
+  end;
+  for i:=0 to high(fields) do begin
+   if boxes[i]<>nil then begin
+    boxShown[i]:=fields[i].value='true';
+    boxes[i].checked:=boxShown[i];
+   end;
+   if (swatches[i]<>nil) and not swatches[i].IsOpen and (swatches[i].color<>fields[i].color) then
+    swatches[i].color:=fields[i].color;
+  end;
  end;
 
-// Check boxes and the editor follow the scrolled lines of the table
 procedure TInspectorScene.PlaceEditors;
  var
   i:integer;
-  y,lineH,scrollPos:single;
+  x,y,lineH,scrollPos:single;
+  visible:boolean;
  begin
+  table.nameWidth:=Min(100,table.clientWidth*0.46);
+  if styleMode then table.nameWidth:=Min(154,table.clientWidth*0.48);
   lineH:=table.lineHeight;
   scrollPos:=table.scrollerV.GetValue;
-  for i:=0 to high(boxes) do
+  styleButton.flags.visible:=false;
+  for i:=0 to high(table.fields) do begin
+   y:=i*lineH-scrollPos;
+   visible:=(y>-lineH) and (y<table.clientHeight);
    if boxes[i]<>nil then begin
-    y:=i*lineH-scrollPos;
-    boxes[i].SetPos(table.nameWidth,y+2);
-    boxes[i].flags.visible:=(y>-lineH) and (y<table.clientHeight);
+    boxes[i].SetPos(table.nameWidth,y+2,false);
+    boxes[i].flags.visible:=visible;
    end;
-  if editField<>'' then
-   for i:=0 to high(table.fields) do
-    if table.fields[i].name=editField then begin
-     y:=i*lineH-scrollPos;
-     editor.SetPos(table.nameWidth-4,y);
-     editor.Resize(table.clientWidth-table.nameWidth-8,lineH);
-    end;
+   if swatches[i]<>nil then begin
+    swatches[i].SetPos(table.nameWidth,y+1,false);
+    swatches[i].flags.visible:=visible;
+    if not visible then swatches[i].Cancel;
+   end;
+   if table.fields[i].edit=TFieldEdit.Style then begin
+    styleButton.SetPos(table.nameWidth,y+1,false);
+    styleButton.flags.visible:=visible;
+   end;
+  end;
+  if editRow<0 then exit;
+  y:=editRow*lineH-scrollPos;
+  x:=table.nameWidth;
+  if swatches[editRow]<>nil then x:=x+SWATCH_WIDTH+4;
+  editor.SetPos(x,y,false);
+  editor.Resize(Max(0,table.clientWidth-x-8),lineH);
  end;
 
 procedure TInspectorScene.BeginEdit(row:integer);
  var
   values:String8;
  begin
-  EndEdit;
-  editField:=table.fields[row].name;
+  if (editRow>=0) and editor.flags.visible then FinishEdit
+   else EndEdit;
+  editRow:=row;
+  initialValue:=table.fields[row].value;
   if table.fields[row].edit=TFieldEdit.Enum then begin
    values:='';
-   if target.Lock then
+   if (target<>nil) and target.Lock then
     try
-     values:=EnumValues(shownElement,editField);
+     if SelectedElement=shownElement then values:=EnumValues(shownElement,table.fields[row].name);
     finally
      target.Unlock;
     end;
@@ -897,42 +1260,109 @@ procedure TInspectorScene.BeginEdit(row:integer);
    enumList.selectedLine:=-1;
    enumList.Resize(table.clientWidth-table.nameWidth,length(enumList.lines)*enumList.lineHeight);
    enumList.SetPos(table.position.x+table.nameWidth,
-     table.position.y+(row+1)*table.lineHeight-table.scrollerV.GetValue); // the table is a child of the root
+     table.position.y+(row+1)*table.lineHeight-table.scrollerV.GetValue,false);
    enumList.flags.visible:=true;
    enumList.SetFocus;
    exit;
   end;
-  editor.text:=table.fields[row].value;
+  editor.text:=initialValue;
+  editor.defaultText:=default(String32);
+  editor.hint:='';
+  if styleMode then
+   case styleEntries[row].kind of
+    seAdd:begin
+     editor.defaultText:=UTF8.Decode('key: value or @style');
+     editor.hint:='Style syntax also supports :state { ... } and part { ... }';
+    end;
+    seAttr,seRef:editor.hint:='Clear the value to remove this declaration';
+   end;
   editor.flags.visible:=true;
   PlaceEditors;
   editor.SetFocus;
   editor.SelectAll;
  end;
 
-procedure TInspectorScene.EndEdit;
+procedure TInspectorScene.FinishEdit;
  begin
-  editField:='';
-  if editor<>nil then editor.flags.visible:=false;
-  if enumList<>nil then enumList.flags.visible:=false;
+  if (editRow>=0) and editor.flags.visible and (editor.text<>initialValue) then Commit(editRow,editor.text);
+  EndEdit;
  end;
 
-procedure TInspectorScene.Commit(const name,value:String8);
+procedure TInspectorScene.EndEdit;
+ begin
+  editRow:=-1;
+  editor.flags.visible:=false;
+  enumList.flags.visible:=false;
+ end;
+
+procedure TInspectorScene.Commit(row:integer;const value:String8);
  var
   sel:TUIElement;
+  name:String8;
  begin
-  sel:=SelectedElement;
-  if (sel=nil) or (target=nil) then exit;
+  if (target=nil) or (row<0) or (row>high(table.fields)) then exit;
   if not target.Lock then exit;
   try
+   sel:=SelectedElement;
+   if (sel=nil) or (sel<>shownElement) then exit;
+   name:=table.fields[row].name;
    lastError:='';
    try
-    WriteField(sel,name,value);
+    if styleMode then begin
+     if sel.style.GetText<>styleText then raise EWarning.Create('Style changed while editing');
+     WriteStyleEntry(sel.style,styleEntries[row],name,value);
+     nextStyleTime:=0;
+    end else
+     WriteField(sel,name,value);
    except
     on e:Exception do lastError:=name+': '+String8(e.Message);
    end;
   finally
    target.Unlock;
   end;
+ end;
+
+procedure TInspectorScene.ColorChanged(sender:TUIColorButton;oldColor,newColor:cardinal);
+ begin
+  Commit(TInspectorColor(sender).row,'$'+Conv.ToHex(newColor,8));
+ end;
+
+procedure TInspectorScene.OpenStyle;
+ begin
+  if (shownElement=nil) or styleMode then exit;
+  FinishEdit;
+  SetStyleMode(true);
+  Refresh;
+ end;
+
+procedure TInspectorScene.BackToProperties;
+ begin
+  FinishEdit;
+  SetStyleMode(false);
+  Refresh;
+  table.scrollerV.SetValue(propertiesScroll);
+  PlaceEditors;
+ end;
+
+procedure TInspectorScene.SetStyleMode(enabled:boolean);
+ var
+  offset:single;
+ begin
+  if styleMode=enabled then exit;
+  if enabled then propertiesScroll:=table.scrollerV.GetValue;
+  EndEdit;
+  SetRows(nil);
+  styleMode:=enabled;
+  styleEntries:=nil;
+  styleText:='';
+  nextStyleTime:=0;
+  backButton.flags.visible:=enabled;
+  styleTitle.flags.visible:=enabled;
+  offset:=0;
+  if enabled then offset:=STYLE_BAR_HEIGHT;
+  table.SetPos(table.position.x,2*HEADER_HEIGHT+offset,false);
+  table.Resize(table.size.x,Max(0,UI.clientHeight-table.position.y-4));
+  styleButton.flags.visible:=false;
  end;
 
 procedure TInspectorScene.SelectElement(e:TUIElement);
@@ -952,10 +1382,8 @@ procedure TInspectorScene.SelectElement(e:TUIElement);
 procedure TInspectorScene.SelectInTarget(const roots:TUIElements;e:TUIElement);
  begin
   if not FindInTree(roots,e,true) then exit;
-  if e<>SelectedElement then begin
-   if (editField<>'') and editor.flags.visible then Commit(editField,editor.text);
-   EndEdit;
-  end;
+  if (e<>SelectedElement) and (editRow>=0) and editor.flags.visible and (editor.text<>initialValue) then
+   Commit(editRow,editor.text);
   SetSelected(e);
   nextTreeTime:=0;
   revealSelection:=true;

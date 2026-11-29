@@ -300,6 +300,7 @@ type
 var
  namedStyles:array[0..MAX_NAMED_STYLES-1] of TNamedStyle;
  namedStyleCount:integer;
+ styleStoreLock:TLock;
 
 const
  MAX_TOKENS = 128;
@@ -955,35 +956,55 @@ function TStyleCatalog.GetText(const name:String8):String8;
  var
   b:TStyleBlock;
  begin
-  b:=FindStyleBlock(name);
-  if b<>nil then result:=b.GetText
-   else result:='';
+  styleStoreLock.Enter;
+  try
+   b:=FindStyleBlock(name);
+   if b<>nil then result:=b.GetText
+    else result:='';
+  finally
+   styleStoreLock.Leave;
+  end;
  end;
 
 procedure TStyleCatalog.SetText(const name,text:String8);
  var
   b:TStyleBlock;
  begin
-  b:=FindStyleBlock(name);
-  if b=nil then begin
-   b:=TStyleBlock.Create;
-   PutStyleBlock(name,b);
+  styleStoreLock.Enter;
+  try
+   b:=FindStyleBlock(name);
+   if b=nil then begin
+    b:=TStyleBlock.Create;
+    PutStyleBlock(name,b);
+   end;
+   b.ParseText(text);
+  finally
+   styleStoreLock.Leave;
   end;
-  b.ParseText(text);
  end;
 
 procedure TStyleCatalog.Remove(const name:String8);
  begin
-  DeleteStyleBlock(name);
+  styleStoreLock.Enter;
+  try
+   DeleteStyleBlock(name);
+  finally
+   styleStoreLock.Leave;
+  end;
  end;
 
 procedure TStyleCatalog.Clear;
  var
   i:integer;
  begin
-  for i:=0 to namedStyleCount-1 do
-   namedStyles[i].block.Free;
-  namedStyleCount:=0;
+  styleStoreLock.Enter;
+  try
+   for i:=0 to namedStyleCount-1 do
+    namedStyles[i].block.Free;
+   namedStyleCount:=0;
+  finally
+   styleStoreLock.Leave;
+  end;
  end;
 
 { Token store }
@@ -999,14 +1020,14 @@ function FindTokenIndex(const name:String8):integer;
   result:=-1;
  end;
 
-procedure SetToken(const name,value:String8);
+procedure PutToken(const name,value:String8); // styleStoreLock held
  var
   i:integer;
   n:String8;
  begin
   n:=name.Trim.ToLower;
   if n='' then exit;
-  inc(stylesRevision); // sole mutation point — any change bumps the dirty counter
+  Atomic.Inc(PInteger(@stylesRevision)^);
   i:=FindTokenIndex(n);
   if i>=0 then begin
    tokens[i].value:=value;
@@ -1019,6 +1040,16 @@ procedure SetToken(const name,value:String8);
   tokens[tokenCount].name:=n;
   tokens[tokenCount].value:=value;
   inc(tokenCount);
+ end;
+
+procedure SetToken(const name,value:String8);
+ begin
+  styleStoreLock.Enter;
+  try
+   PutToken(name,value);
+  finally
+   styleStoreLock.Leave;
+  end;
  end;
 
 procedure SetTokenColor(const name:String8; color:cardinal);
@@ -1044,17 +1075,22 @@ procedure SetDefaultToken(const name,value:String8);
  begin
   n:=name.Trim.ToLower;
   if n='' then exit;
-  inc(stylesRevision);
-  i:=FindDefaultToken(n);
-  if i<0 then begin
-   i:=length(defaultTokens);
-   SetLength(defaultTokens,i+1);
-   defaultTokens[i].name:=n;
+  styleStoreLock.Enter;
+  try
+   Atomic.Inc(PInteger(@stylesRevision)^);
+   i:=FindDefaultToken(n);
+   if i<0 then begin
+    i:=length(defaultTokens);
+    SetLength(defaultTokens,i+1);
+    defaultTokens[i].name:=n;
+   end;
+   defaultTokens[i].value:=value;
+  finally
+   styleStoreLock.Leave;
   end;
-  defaultTokens[i].value:=value;
  end;
 
-function GetToken(const name:String8; const defVal:String8):String8;
+function ReadToken(const name,defVal:String8):String8; // styleStoreLock held
  var
   i:integer;
  begin
@@ -1065,31 +1101,56 @@ function GetToken(const name:String8; const defVal:String8):String8;
    else result:=defVal;
  end;
 
+function GetToken(const name:String8; const defVal:String8):String8;
+ begin
+  styleStoreLock.Enter;
+  try
+   result:=ReadToken(name,defVal);
+  finally
+   styleStoreLock.Leave;
+  end;
+ end;
+
 function HasToken(const name:String8):boolean;
  begin
-  result:=(FindTokenIndex(name)>=0) or (FindDefaultToken(name)>=0);
+  styleStoreLock.Enter;
+  try
+   result:=(FindTokenIndex(name)>=0) or (FindDefaultToken(name)>=0);
+  finally
+   styleStoreLock.Leave;
+  end;
  end;
 
 procedure RemoveToken(const name:String8);
  var
   i:integer;
  begin
-  i:=FindTokenIndex(name);
-  if i<0 then exit;
-  tokens[i]:=tokens[tokenCount-1];
-  dec(tokenCount);
-  inc(stylesRevision);
+  styleStoreLock.Enter;
+  try
+   i:=FindTokenIndex(name);
+   if i<0 then exit;
+   tokens[i]:=tokens[tokenCount-1];
+   dec(tokenCount);
+   Atomic.Inc(PInteger(@stylesRevision)^);
+  finally
+   styleStoreLock.Leave;
+  end;
  end;
 
 procedure ClearTokens;
  begin
-  tokenCount:=0;
-  inc(stylesRevision);
+  styleStoreLock.Enter;
+  try
+   tokenCount:=0;
+   Atomic.Inc(PInteger(@stylesRevision)^);
+  finally
+   styleStoreLock.Leave;
+  end;
  end;
 
 // Expand a value: if it is exactly '&name', substitute the token recursively.
 // Otherwise return as-is. Unknown token -> '' (caller falls back to defVal).
-function ExpandToken(const value:String8; depth:integer=0):String8;
+function ExpandTokenLocked(const value:String8; depth:integer):String8;
  var
   s,n,v:String8;
  begin
@@ -1101,7 +1162,7 @@ function ExpandToken(const value:String8; depth:integer=0):String8;
    exit('');
   end;
   n:=Copy(s,2,length(s)-1).ToLower; // whole value is one token name (v1: no inline)
-  v:=GetToken(n,'');
+  v:=ReadToken(n,'');
   if v='' then begin
    if warnedTokens.IndexOf(';'+n+';',1)<=0 then begin
     warnedTokens:=warnedTokens+';'+n+';';
@@ -1109,7 +1170,21 @@ function ExpandToken(const value:String8; depth:integer=0):String8;
    end;
    exit('');
   end;
-  result:=ExpandToken(v,depth+1); // value may itself be another '&ref'
+  result:=ExpandTokenLocked(v,depth+1); // value may itself be another '&ref'
+ end;
+
+function ExpandToken(const value:String8; depth:integer=0):String8;
+ var
+  s:String8;
+ begin
+  s:=value.Trim;
+  if (s='') or (s[1]<>'&') then exit(value);
+  styleStoreLock.Enter;
+  try
+   result:=ExpandTokenLocked(s,depth);
+  finally
+   styleStoreLock.Leave;
+  end;
  end;
 
 { Themes }
@@ -1133,40 +1208,55 @@ procedure DefineTheme(const name:String8; const pairs:array of String8);
  begin
   n:=name.Trim.ToLower;
   if n='' then exit;
-  idx:=FindThemeIndex(n);
-  if idx<0 then begin
-   if themeCount>=MAX_THEMES then begin
-    Log.Warn('Style: theme table full, ignoring "%s"',[n]);
-    exit;
+  styleStoreLock.Enter;
+  try
+   idx:=FindThemeIndex(n);
+   if idx<0 then begin
+    if themeCount>=MAX_THEMES then begin
+     Log.Warn('Style: theme table full, ignoring "%s"',[n]);
+     exit;
+    end;
+    idx:=themeCount;
+    inc(themeCount);
+    themes[idx].name:=n;
    end;
-   idx:=themeCount;
-   inc(themeCount);
-   themes[idx].name:=n;
+   SetLength(list,length(pairs));
+   for i:=0 to high(pairs) do list[i]:=pairs[i];
+   themes[idx].pairs:=TNameValueList.Init(list); // splits each 'name=value'
+  finally
+   styleStoreLock.Leave;
   end;
-  SetLength(list,length(pairs));
-  for i:=0 to high(pairs) do list[i]:=pairs[i];
-  themes[idx].pairs:=TNameValueList.Init(list); // splits each 'name=value'
  end;
 
 procedure ApplyTheme(const name:String8);
  var
   idx,i:integer;
  begin
-  idx:=FindThemeIndex(name);
-  if idx<0 then begin
-   Log.Warn('Style: unknown theme "%s"',[name]);
-   exit;
+  styleStoreLock.Enter;
+  try
+   idx:=FindThemeIndex(name);
+   if idx<0 then begin
+    Log.Warn('Style: unknown theme "%s"',[name]);
+    exit;
+   end;
+   tokenCount:=0; // themes are complete sets: start clean (the defaults stay)
+   for i:=0 to themes[idx].pairs.Count-1 do
+    PutToken(themes[idx].pairs.items[i].name,themes[idx].pairs.items[i].value);
+   activeThemeName:=themes[idx].name;
+   Atomic.Inc(PInteger(@stylesRevision)^); // explicit bump in case the theme was empty
+  finally
+   styleStoreLock.Leave;
   end;
-  ClearTokens; // themes are complete sets: start clean (the defaults stay)
-  for i:=0 to themes[idx].pairs.Count-1 do
-   SetToken(themes[idx].pairs.items[i].name,themes[idx].pairs.items[i].value);
-  activeThemeName:=themes[idx].name;
-  inc(stylesRevision); // explicit bump in case the theme was empty
  end;
 
 function ActiveTheme:String8;
  begin
-  result:=activeThemeName;
+  styleStoreLock.Enter;
+  try
+   result:=activeThemeName;
+  finally
+   styleStoreLock.Leave;
+  end;
  end;
 
 { Resolver with @refs }
@@ -1524,6 +1614,7 @@ function ParseStyleFill(const s:String8; out fill:TFill):boolean;
   i:integer;
   entry:^TFillCacheEntry;
   warn:boolean;
+  revision:cardinal;
  begin
   if s='' then begin
    fill:=TFill.None;
@@ -1533,10 +1624,11 @@ function ParseStyleFill(const s:String8; out fill:TFill):boolean;
   h:=2166136261;
   for i:=1 to length(s) do
    h:=cardinal((uint64(h xor byte(s[i]))*16777619) and $FFFFFFFF);
+  revision:=cardinal(Atomic.Load(PInteger(@stylesRevision)^));
   entry:=@fillCache[h and (FILL_CACHE_SIZE-1)];
   fillLock.Enter;
   try
-   if entry.used and (entry.revision=stylesRevision) and (entry.key=s) then begin
+   if entry.used and (entry.revision=revision) and (entry.key=s) then begin
     fill:=entry.fill;
     exit(entry.ok);
    end;
@@ -1547,12 +1639,13 @@ function ParseStyleFill(const s:String8; out fill:TFill):boolean;
   warn:=false;
   fillLock.Enter;
   try
+   if revision<>cardinal(Atomic.Load(PInteger(@stylesRevision)^)) then exit;
    if not result and (warnedFills.IndexOf(';'+s+';',1)<=0) then begin
     warnedFills:=warnedFills+';'+s+';';
     warn:=true;
    end;
    entry.key:=s;
-   entry.revision:=stylesRevision;
+   entry.revision:=revision;
    entry.used:=true;
    entry.ok:=result;
    entry.fill:=fill;
@@ -1620,6 +1713,7 @@ procedure RegisterBuiltinThemes;
  end;
 
 initialization
+ styleStoreLock.Init('StyleStore',810);
  fillLock.Init('StyleFills',820);
  Styles:=TStyleCatalog.Create;
  SetDefaultToken('control-border','&border-light');

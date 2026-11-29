@@ -31,6 +31,16 @@ type
   class function GetValue(variable:pointer):string8; override;
  end;
 
+ TVarTypeStyleInfo=class(TVarType)
+  class procedure SetValue(variable:pointer;v:string8); override;
+  class function GetValue(variable:pointer):string8; override;
+ end;
+
+ TVarTypeElementColor=class(TVarType)
+  class procedure SetValue(variable:pointer;v:string8); override;
+  class function GetValue(variable:pointer):string8; override;
+ end;
+
  function GetVarTypeFor(typeName:string8):TVarClass;
 
 implementation
@@ -58,11 +68,6 @@ type
   class function ListValues:string8; override;
  end;
 
- TVarTypeStyleInfo=class(TVarType)
-  class procedure SetValue(variable:pointer;v:string8); override;
-  class function GetValue(variable:pointer):string8; override;
- end;
-
  // boolean flag published with the opposite meaning (clipchildren -> dontClipChildren)
  TVarTypeNotBool=class(TVarTypeBool)
   class procedure SetValue(variable:pointer;v:string8); override;
@@ -75,11 +80,6 @@ type
  end;
 
  TVarTypeClientHeight=class(TVarType)
-  class procedure SetValue(variable:pointer;v:string8); override;
-  class function GetValue(variable:pointer):string8; override;
- end;
-
- TVarTypeElementColor=class(TVarType)
   class procedure SetValue(variable:pointer;v:string8); override;
   class function GetValue(variable:pointer):string8; override;
  end;
