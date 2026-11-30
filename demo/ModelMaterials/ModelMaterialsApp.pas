@@ -96,12 +96,17 @@ begin
   folder:=MODEL_DIR;
   if not Files.Exists(folder+'Checker.aem') then folder:='../demo/ModelMaterials/'+folder;
   for i:=0 to high(samples) do begin
+    // Load the CPU mesh and material descriptions from AEM. The factory reads
+    // the referenced texture files and prepares a material table for this asset.
     samples[i].asset:=TModelAsset.LoadAEM(folder+SAMPLE_NAMES[i]+'.aem');
     samples[i].materials:=TModelStockMaterials.LoadFromFiles(samples[i].asset);
+    // Upload textures and geometry explicitly here, before the first frame.
     samples[i].materials.UploadTextures;
     samples[i].asset.Upload;
+    // A placement borrows the asset. Several placements can share the same binder.
     samples[i].model:=TModelInstance.Create(samples[i].asset);
   end;
+  // The floor, spheres and right-hand grid also use PBR, with materials set in code.
   floorMesh:=UploadMesh(MeshShapes.Plane(14,10,1,1));
   sphere:=UploadMesh(MeshShapes.UVSphere(48,32,1));
   gridGeometry:=MeshShapes.Plane(2,2,1,1);
@@ -112,6 +117,7 @@ begin
   grid:=UploadMesh(gridGeometry);
   gridMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+'textures/grid.png',
     liffTexture or liffMipMaps or liffSRGB);
+  // Generate a linear tangent-space normal map with a repeating tilt along X.
   normalMap:=AllocImage(16,16,ipfARGB,aiTexture or aiAutoMipmap,'DemoNormal');
   normalMap.Lock;
   try
@@ -138,6 +144,8 @@ procedure TMaterialScene.ReleaseGraphics;
 var
   i:integer;
 begin
+  // The shutdown event runs while the graphics system can still release textures
+  // and meshes. Free each placement before the asset it borrows.
   for i:=0 to high(samples) do begin
     FreeAndNil(samples[i].model);
     FreeAndNil(samples[i].materials);
@@ -154,6 +162,8 @@ end;
 procedure TMaterialScene.DrawSample(index:integer;x,y,z:single);
 begin
   samples[index].model.Transform:=TMat4.Translation(x,y,z);
+  // Draw invokes BindPart for each mesh section, selecting its prepared material
+  // and face culling for the current pass.
   samples[index].model.Draw(samples[index].materials.BindPart);
 end;
 
@@ -163,6 +173,7 @@ var
 begin
   shader.UsePBR;
   gfx.SetCullMode(TCullMode.DrawAll);
+  // The floor receives shadows. Only the sample objects are drawn into the depth RT.
   if mainPass then begin
     transform.ResetObj;
     paint:=TModelMaterial.Default;
@@ -178,7 +189,9 @@ begin
       DrawSample(3,3.3,0,0);
     end;
     2:begin
+      // Compare an AEM cutout with a procedural mesh whose cutoff can be adjusted.
       DrawSample(7,-1.6,0,0);
+      // BindPart sets culling per section. The procedural grid needs both faces.
       gfx.SetCullMode(TCullMode.DrawAll);
       transform.SetObj(TMat4.RotationX(Pi/2)*TMat4.Translation(1.6,0,1.05));
       paint:=TModelMaterial.Default;
@@ -190,6 +203,7 @@ begin
       grid.Draw;
     end;
     3:begin
+      // Compare active and ignored vertex colors, then draw procedural spheres.
       DrawSample(5,-3.5,1,0);
       DrawSample(6,0,1,0);
       DrawSample(4,3.5,1,0);
@@ -214,6 +228,7 @@ begin
       end;
       transform.SetObj(TMat4.Translation(0,-1.5,1));
       sphere.Draw; // previous PBR material must survive the painter and debug calls
+      // Set the right sphere's material with no textures, clearing both maps.
       shader.Material(paint);
       transform.SetObj(TMat4.Translation(2.3,-1.5,1));
       sphere.Draw;
@@ -229,6 +244,8 @@ var
   inset,lineStep:single;
   labelText:String8;
 begin
+  // Draw from the sun into a depth RT. Use the same materials here and in the
+  // main pass so cutout geometry casts shadows that match its visible silhouette.
   gfx.BeginPaint(shadowMap);
   try
     gfx.target.Clear(0,1);
@@ -241,6 +258,7 @@ begin
     gfx.EndPaint;
   end;
 
+  // Return to the main RT and configure shadow sampling and the viewer camera.
   gfx.target.Clear($FF25303C,1);
   gfx.target.SetDepthMode(TDepthTest.Less,TDepthWrite.On);
   shader.Shadow(shadowMainPass,shadowMap,0.0035);
@@ -257,6 +275,7 @@ begin
   transform.Perspective(0.8,0.5,60);
   DrawWorld(true);
 
+  // Set up the 2D drawing state for the overlay after rendering the 3D scene.
   shader.Shadow(shadowDisabled);
   shader.UseSimple;
   shader.LightOff;
