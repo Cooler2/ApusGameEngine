@@ -41,36 +41,53 @@ class procedure Clipboard.SetText(const st:UnicodeString);
 {$ENDIF}
 
 {$IFDEF MSWINDOWS}
-procedure Open;
+procedure Open(owner:HWND=0);
  var
   counter:integer;
  begin
   for counter:=1 to 20 do
-   if OpenClipboard(0) then exit
+   if OpenClipboard(owner) then exit
     else sleep(10);
   raise EWarning.Create('Failed to open Clipboard');
  end;
 
-procedure SetBuffer(format:word; var buffer; size:integer);
+procedure SetBuffer(format:word;var buffer;size:integer);
+ const
+  MESSAGE_ONLY_PARENT=HWND(-3); // HWND_MESSAGE
  var
+  owner:HWND;
   dataPtr:pointer;
   data:THandle;
  begin
-  Open;
-  data:=GlobalAlloc(GMEM_MOVEABLE,size);
+  // EmptyClipboard assigns ownership to the window passed to OpenClipboard.
+  // The caller may be a render thread without a native window.
+  owner:=CreateWindowEx(0,'STATIC',nil,0,0,0,0,0,MESSAGE_ONLY_PARENT,0,HInstance,nil);
+  if owner=0 then raise EWarning.Create('Failed to create clipboard owner');
   try
-   dataPtr:=GlobalLock(data);
+   data:=GlobalAlloc(GMEM_MOVEABLE,size);
+   if data=0 then raise EWarning.Create('Failed to allocate clipboard data');
    try
-    Move(buffer,dataPtr^,size);
-    if SetClipboardData(format,data)=0 then
-     raise EWarning.Create('Failed to set clipboard data');
+    dataPtr:=GlobalLock(data);
+    if dataPtr=nil then raise EWarning.Create('Failed to lock clipboard data');
+    try
+     Move(buffer,dataPtr^,size);
+    finally
+     GlobalUnlock(data);
+    end;
+    Open(owner);
+    try
+     if not EmptyClipboard then raise EWarning.Create('Failed to clear clipboard');
+     if SetClipboardData(format,data)=0 then raise EWarning.Create('Failed to set clipboard data');
+     data:=0; // Windows owns the memory after SetClipboardData succeeds
+    finally
+     CloseClipboard;
+    end;
    finally
-    GlobalUnlock(data);
+    if data<>0 then GlobalFree(data);
    end;
-  except
-   GlobalFree(data);
+  finally
+   DestroyWindow(owner);
   end;
-  CloseClipboard;
  end;
 
 function GetTextBufW:WideString;
@@ -201,8 +218,8 @@ class procedure Clipboard.SetText(const st:String8);
  var
   wst:WideString;
  begin
-  wst:=UTF8.ToWide(st);
-  SetBuffer(CF_UNICODETEXT,PWideChar(wst)^,2*length(wst)+2); // additional 2 bytes for #0 terminator
+  wst:=UTF8.ToWide(st)+#0;
+  SetBuffer(CF_UNICODETEXT,wst[1],sizeof(WideChar)*length(wst));
  end;
 
 class function Clipboard.HasImage:boolean;

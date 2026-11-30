@@ -82,9 +82,10 @@ type
 implementation
 uses SysUtils, Types, Apus.Conv, Apus.EventMan, Apus.Strings, Apus.Log, Apus.Threads, Apus.Engine.API,
   Apus.Engine.Scene, Apus.Engine.UI, Apus.Engine.UIScene, Apus.Engine.UIWidgets,
-  Apus.Engine.UIScript, Apus.Engine.CmdProc, Apus.Engine.Style, Apus.Engine.UIColorPicker;
+  Apus.Engine.UIScript, Apus.Engine.CmdProc, Apus.Engine.Style, Apus.Engine.UIColorPicker, Apus.Engine.Clipboard;
 
 const
+ PICK_HINT='Ctrl+Alt+left-click an element in the inspected window.';
  OPEN_EVENT='Engine\Inspector\Open';
  INSPECTOR_NAME='Inspector'; // window name
  TREE_REFRESH_MS=500; // the tree is rebuilt this often (the fields - every frame)
@@ -151,6 +152,12 @@ type
   procedure SelectLine(line:integer); override;
  end;
 
+ // Use the edit box's horizontal scrolling and selection to view the raw property.
+ TInspectorStyleInfo=class(TUIEditBox)
+  procedure onUniChar(ch:Char32;scancode:byte); override;
+  function onKey(keycode:byte;pressed:boolean;shiftstate:byte):boolean; override;
+ end;
+
  TInspectorScene=class(TUIScene)
   windowTitle:String8;
   tree:TInspectorTree;
@@ -160,8 +167,12 @@ type
   boxes:array of TUICheckBox; // check boxes of the bool fields (nil for other fields)
   boxShown:array of boolean;  // what each check box showed: a difference = the user's click
   swatches:array of TInspectorColor; // nil for non-color rows
-  styleButton,backButton:TUIButton;
-  styleTitle:TUILabel;
+  styleButton,backButton,infoButton,copyStyleButton,copyTokensButton:TUIButton;
+  styleInfoLine:TUIEditBox;
+  showStyleInfo:boolean;
+  editedTokens:Strings8;
+  copyNotice:String8;
+  copyNoticeUntil:int64;
   editRow:integer;            // -1 when no value is being edited
   initialValue:String8;
   styleMode:boolean;
@@ -178,6 +189,8 @@ type
   function Process:boolean; override;
   procedure Render; override;
   procedure Refresh;
+  procedure RefreshNow;
+  procedure ShowHelp;
   procedure UpdateWindowTitle(const title:String8);
   procedure SetRows(const fields:TFieldRows);
   procedure PlaceEditors;
@@ -188,6 +201,11 @@ type
   procedure ColorChanged(sender:TUIColorButton;oldColor,newColor:cardinal);
   procedure OpenStyle;
   procedure BackToProperties;
+  procedure ToggleStyleInfo;
+  procedure LayoutStylePanel;
+  procedure CopyStyle;
+  procedure CopyTokens;
+  procedure CopyText(const value,notice:String8);
   procedure SetStyleMode(enabled:boolean);
   procedure SelectElement(e:TUIElement); // under no lock: finds e in the inspected tree first
   procedure SelectInTarget(const roots:TUIElements;e:TUIElement); // under the target lock
@@ -250,34 +268,37 @@ function ElementText(e:TUIElement):String8;
   if not e.flags.enabled then result:=result+' [disabled]';
  end;
 
+procedure AppendTree(e:TUIElement;level:integer;var rows:TTreeRows;var count:integer);
+ var
+  child:TUIElement;
+  open:boolean;
+ begin
+  if e.deleted then exit;
+  if count>=length(rows) then SetLength(rows,count*2+16);
+  open:=(length(e.children)>0) and IsExpanded(e);
+  with rows[count] do begin
+   element:=e;
+   depth:=level;
+   hasChildren:=length(e.children)>0;
+   expanded:=open;
+   visible:=e.flags.visible;
+   enabled:=e.flags.enabled;
+   text:=ElementText(e);
+  end;
+  inc(count);
+  if open then
+   for child in e.children do AppendTree(child,level+1,rows,count);
+ end;
+
 function BuildTree(const roots:array of TUIElement):TTreeRows;
  var
-  n:integer;
-  rows:TTreeRows;
- procedure Add(e:TUIElement;depth:integer);
-  var
-   i:integer;
-  begin
-   if n>=length(rows) then SetLength(rows,n*2+16);
-   rows[n].element:=e;
-   rows[n].depth:=depth;
-   rows[n].hasChildren:=length(e.children)>0;
-   rows[n].expanded:=rows[n].hasChildren and IsExpanded(e);
-   rows[n].visible:=e.flags.visible;
-   rows[n].enabled:=e.flags.enabled;
-   rows[n].text:=ElementText(e);
-   inc(n);
-   if rows[n-1].expanded then
-    for i:=0 to high(e.children) do Add(e.children[i],depth+1);
-  end;
- var
-  i:integer;
+  root:TUIElement;
+  count:integer;
  begin
-  n:=0;
-  rows:=nil;
-  for i:=0 to high(roots) do Add(roots[i],0);
-  SetLength(rows,n);
-  result:=rows;
+  count:=0;
+  result:=nil;
+  for root in roots do AppendTree(root,0,result,count);
+  SetLength(result,count);
  end;
 
 function FindInTree(const roots:array of TUIElement;e:TUIElement;expandPath:boolean):boolean;
@@ -656,13 +677,62 @@ function TargetRoots(wnd:TWindow):TUIElements;
    end;
  end;
 
+// Scene headings have no element and cannot be selected. Keep inactive scenes
+// inspectable and list active scenes first.
+function BuildWindowTree(wnd:TWindow;const previous:TTreeRows):TTreeRows;
+ const
+  statusText:array[TSceneStatus] of String8=('frozen','background','active');
+ var
+  sc:TGameScene;
+  root:TUIElement;
+  row:TTreeRow;
+  active,known:boolean;
+  pass,count:integer;
+ begin
+  result:=nil;
+  count:=0;
+  for pass:=0 to 1 do
+   for sc in wnd.scenes do begin
+    if not (sc is TUIScene) then continue;
+    active:=sc.status=TSceneStatus.ssActive;
+    if active<>(pass=0) then continue;
+    root:=TUIScene(sc).UI;
+    if (root=nil) or root.deleted then continue;
+    if count>=length(result) then SetLength(result,count*2+16);
+    result[count].text:=sc.name+' ['+statusText[sc.status]+']';
+    result[count].visible:=active;
+    inc(count);
+
+    // Open a newly initialized root once. Later refreshes respect manual collapse.
+    known:=false;
+    for row in previous do
+     if (row.depth=1) and (row.element=root) then begin
+      known:=true;
+      break;
+     end;
+    if not known then SetExpanded(root,true);
+    AppendTree(root,1,result,count);
+   end;
+  SetLength(result,count);
+ end;
+
+function IsInTarget(e:TUIElement;wnd:TWindow):boolean;
+ var
+  sc:TGameScene;
+  root:TUIElement;
+ begin
+  if e=nil then exit(false);
+  root:=e.GetRoot;
+  for sc in wnd.scenes do
+   if (sc is TUIScene) and (TUIScene(sc).UI=root) then exit(true);
+  result:=false;
+ end;
+
 // Inspector's thread: inspect another window (wnd is held; nil - none)
 procedure SetTarget(wnd:TWindow);
  var
   oldTarget:TWindow;
   oldPick:TUIElement;
-  roots:TUIElements;
-  i:integer;
  begin
   SetSelected(nil);
   selLock.Enter;
@@ -675,16 +745,15 @@ procedure SetTarget(wnd:TWindow);
   if oldTarget<>nil then oldTarget.Release;
   if target<>nil then Log.Msg('UI inspector: inspecting window %s',[target.name]);
   expandedList:=nil;
-  if (target<>nil) and target.Lock then
-   try
-    roots:=TargetRoots(target);
-    for i:=0 to high(roots) do SetExpanded(roots[i],true);
-   finally
-    target.Unlock;
-   end;
   if inspScene<>nil then begin
    inspScene.SetStyleMode(false);
-   inspScene.EndEdit;
+   inspScene.SetRows(nil);
+   inspScene.shownElement:=nil;
+   inspScene.tree.rows:=nil;
+   inspScene.tree.ClearLines;
+   inspScene.tree.scrollerV.SetValue(0);
+   inspScene.lastError:='';
+   inspScene.copyNoticeUntil:=0;
    inspScene.nextTreeTime:=0;
    inspScene.revealSelection:=false;
   end;
@@ -803,6 +872,12 @@ procedure DrawTree(elem:TUIElement);
    if i=tree.selectedLine then draw.FillRect(x1,y,x2,round(y+lineH),COLOR_SELECTED)
    else if i=tree.hoverLine then draw.FillRect(x1,y,x2,round(y+lineH),COLOR_HOVER);
    with tree.rows[i] do begin
+    if element=nil then begin
+     draw.FillRect(x1,y,x2,round(y+lineH),COLOR_HOVER);
+     if visible then color:=COLOR_NAME else color:=COLOR_DIM;
+     txt.Write(font,x1+6,y+round(lineH*0.73),color,text);
+     continue;
+    end;
     x:=x1+4+depth*indent;
     // expand mark: a small triangle, right (collapsed) or down (expanded)
     if hasChildren then begin
@@ -852,6 +927,7 @@ procedure TInspectorTree.onMouseButtons(button:byte;state:boolean);
 
 procedure TInspectorTree.SelectLine(line:integer);
  begin
+  if (line>=0) and (line<=high(rows)) and (rows[line].element=nil) then exit;
   inherited;
   if (line>=0) and (line<=high(rows)) then inspScene.SelectElement(rows[line].element);
  end;
@@ -940,6 +1016,21 @@ procedure TInspectorEnumList.SelectLine(line:integer);
   inspScene.EndEdit;
  end;
 
+{ TInspectorStyleInfo }
+
+procedure TInspectorStyleInfo.onUniChar(ch:Char32;scancode:byte);
+ begin
+ end;
+
+function TInspectorStyleInfo.onKey(keycode:byte;pressed:boolean;shiftstate:byte):boolean;
+ begin
+  case TKey(keycode) of
+   TKey.Left,TKey.Right,TKey.Home,TKey.EndKey,TKey.A,TKey.C:
+    result:=inherited onKey(keycode,pressed,shiftstate);
+   else result:=true;
+  end;
+ end;
+
 { TInspectorScene }
 
 procedure EditorEnter(event:TEventStr;tag:TTag);
@@ -955,6 +1046,7 @@ procedure EditorEscape(event:TEventStr;tag:TTag);
 constructor TInspectorScene.Create(wnd:TWindow);
  var
   w,h:single;
+  button:TUIButton;
  begin
   inherited Create('_Inspector',true,wnd);
   editRow:=-1;
@@ -962,23 +1054,41 @@ constructor TInspectorScene.Create(wnd:TWindow);
   UI.styleinfo:=UTF8.Format('%x',[COLOR_BACK]);
   UI.style.Assign('font-size:'+FONT_SIZE+';');
   w:=UI.clientWidth; h:=UI.clientHeight; // children are placed in the root's own (scaled) units
-  tree:=TInspectorTree.Create(w*0.45-6,h-PANEL_TOP-4,UI);
-  tree.SetPos(4,PANEL_TOP).SetAnchors(0,0,0.45,1);
+  button:=TUIButton.Create(60,STYLE_BAR_HEIGHT-4,UI,'_InspectorRefresh').Setup('Refresh');
+  button.SetPos(4,PANEL_TOP);
+  button.onClickMethod:=RefreshNow;
+  button:=TUIButton.Create(22,STYLE_BAR_HEIGHT-4,UI,'_InspectorHelp').Setup('?');
+  button.SetPos(68,PANEL_TOP);
+  button.onClickMethod:=ShowHelp;
+  tree:=TInspectorTree.Create(w*0.45-6,h-PANEL_TOP-STYLE_BAR_HEIGHT-4,UI);
+  tree.SetPos(4,PANEL_TOP+STYLE_BAR_HEIGHT).SetAnchors(0,0,0.45,1);
   table:=TInspectorTable.Create(w*0.55-6,h-PANEL_TOP-4,UI);
   table.SetPos(w*0.45+2,PANEL_TOP).SetAnchors(0.45,0,1,1);
 
   styleButton:=TUIButton.Create(76,ROW_HEIGHT-2,table,'_InspectorEditStyle').Setup('Edit Style');
   styleButton.onClickMethod:=OpenStyle;
   styleButton.flags.visible:=false;
-  backButton:=TUIButton.Create(48,STYLE_BAR_HEIGHT-4,UI,'_InspectorBack').Setup('Back');
+  backButton:=TUIButton.Create(46,STYLE_BAR_HEIGHT-4,UI,'_InspectorBack').Setup('Back');
   backButton.SetPos(table.position.x,PANEL_TOP).SetAnchors(0.45,0,0.45,0);
   backButton.onClickMethod:=BackToProperties;
   backButton.flags.visible:=false;
-  styleTitle:=TUILabel.Create(w*0.55-58,STYLE_BAR_HEIGHT-4,UI,'_InspectorStyleTitle');
-  styleTitle.Setup('Style');
-  styleTitle.SetPos(table.position.x+54,PANEL_TOP).SetAnchors(0.45,0,1,0);
-  styleTitle.style.Assign(UTF8.Format('color:$%x;',[COLOR_NAME]));
-  styleTitle.flags.visible:=false;
+  infoButton:=TUIButton.Create(68,STYLE_BAR_HEIGHT-4,UI,'_InspectorStyleInfoButton').Setup('Style Info');
+  infoButton.SetPos(backButton.position.x+backButton.width+4,PANEL_TOP).SetAnchors(0.45,0,0.45,0);
+  infoButton.onClickMethod:=ToggleStyleInfo;
+  infoButton.flags.visible:=false;
+  copyStyleButton:=TUIButton.Create(74,STYLE_BAR_HEIGHT-4,UI,'_InspectorCopyStyle').Setup('Copy Style');
+  copyStyleButton.SetPos(infoButton.position.x+infoButton.width+4,PANEL_TOP).SetAnchors(0.45,0,0.45,0);
+  copyStyleButton.onClickMethod:=CopyStyle;
+  copyStyleButton.flags.visible:=false;
+  copyTokensButton:=TUIButton.Create(82,STYLE_BAR_HEIGHT-4,UI,'_InspectorCopyTokens').Setup('Copy Tokens');
+  copyTokensButton.SetPos(copyStyleButton.position.x+copyStyleButton.width+4,PANEL_TOP).SetAnchors(0.45,0,0.45,0);
+  copyTokensButton.onClickMethod:=CopyTokens;
+  copyTokensButton.flags.visible:=false;
+
+  styleInfoLine:=TInspectorStyleInfo.Create(table.size.x,ROW_HEIGHT,UI,'_InspectorStyleInfo');
+  styleInfoLine.SetPos(table.position.x,PANEL_TOP+STYLE_BAR_HEIGHT).SetAnchors(0.45,0,1,0);
+  styleInfoLine.defaultText:=UTF8.Decode('(empty styleInfo)');
+  styleInfoLine.flags.visible:=false;
 
   editor:=TUIEditBox.Create(100,table.lineHeight,table,'_InspectorEditor');
   editor.sendSignals:=ssMajor;
@@ -1037,9 +1147,9 @@ procedure TInspectorScene.Refresh;
   fields:TFieldRows;
   entries:TStyleEntries;
   sel,pick:TUIElement;
-  newTree,newFields,lost:boolean;
+  newTree,newFields:boolean;
   i:integer;
-  title,snapshot:String8;
+  title,snapshot,rawStyleInfo:String8;
   now:int64;
   rowTop,scrollPos:single;
  begin
@@ -1058,28 +1168,32 @@ procedure TInspectorScene.Refresh;
   end;
   now:=CoreTime.Ticks;
   try
-   roots:=TargetRoots(target);
+   sel:=SelectedElement;
+   if (selected<>nil) and not IsInTarget(sel,target) then SetSelected(nil);
    selLock.Enter;
    pick:=pendingPick;
    pendingPick:=nil;
    selLock.Leave;
    if pick<>nil then
     try
+     roots:=TargetRoots(target);
      SelectInTarget(roots,pick);
     finally
      pick.Release;
     end;
    sel:=SelectedElement;
-   lost:=(sel=nil) and (selected<>nil);
    newTree:=now>=nextTreeTime;
-   if newTree then rows:=BuildTree(roots);
+   if newTree then rows:=BuildWindowTree(target,tree.rows);
 
    newFields:=true;
-   if (sel<>nil) and (sel=shownElement) and styleMode then begin
-    newFields:=now>=nextStyleTime;
+   if styleMode then begin
+    newFields:=(sel<>shownElement) or (now>=nextStyleTime);
     if newFields then begin
-     snapshot:=sel.style.GetText;
-     ReadStyle(sel.style,fields,entries);
+     if sel<>nil then begin
+      snapshot:=sel.style.GetText;
+      rawStyleInfo:=sel.styleInfo;
+      ReadStyle(sel.style,fields,entries);
+     end;
      nextStyleTime:=now+STYLE_REFRESH_MS;
     end;
    end else begin
@@ -1100,7 +1214,6 @@ procedure TInspectorScene.Refresh;
   finally
    target.Unlock;
   end;
-  if lost then SetSelected(nil);
 
   if newTree then begin
    nextTreeTime:=now+TREE_REFRESH_MS;
@@ -1111,7 +1224,7 @@ procedure TInspectorScene.Refresh;
   end;
   tree.selectedLine:=-1;
   for i:=0 to high(tree.rows) do
-   if tree.rows[i].element=sel then begin
+   if (sel<>nil) and (tree.rows[i].element=sel) then begin
     tree.selectedLine:=i;
     if revealSelection then begin
      rowTop:=i*tree.lineHeight;
@@ -1125,9 +1238,9 @@ procedure TInspectorScene.Refresh;
   revealSelection:=false;
 
   if sel<>shownElement then begin
-   SetStyleMode(false);
-   SetRows(nil); // a picker opened for the old element must not edit the new one
+   SetRows(nil); // close any picker still open for the old element
    shownElement:=sel;
+   propertiesScroll:=0;
    table.scrollerV.SetValue(0);
   end else if (editRow>=0) and editor.flags.visible and (FocusedElement<>editor) then begin
    FinishEdit;
@@ -1139,13 +1252,71 @@ procedure TInspectorScene.Refresh;
    if styleMode then begin
     styleText:=snapshot;
     styleEntries:=entries;
+    if styleInfoLine.text<>rawStyleInfo then begin
+     styleInfoLine.text:=rawStyleInfo;
+     styleInfoLine.cursorPos:=0;
+     styleInfoLine.selCount:=0;
+     styleInfoLine.offset:=0;
+    end;
    end;
    SetRows(fields);
   end;
+  infoButton.flags.enabled:=sel<>nil;
+  copyStyleButton.flags.enabled:=sel<>nil;
+  copyTokensButton.flags.visible:=styleMode and (length(editedTokens)>0);
+  styleInfoLine.flags.enabled:=sel<>nil;
   PlaceEditors;
 
-  if lastError<>'' then title:=title+'   ! '+lastError;
+  if lastError<>'' then title:=title+'   ! '+lastError
+  else if now<copyNoticeUntil then title:=title+'   | '+copyNotice;
   UpdateWindowTitle(title);
+ end;
+
+procedure TInspectorScene.RefreshNow;
+ begin
+  FinishEdit;
+  nextTreeTime:=0;
+  nextStyleTime:=0;
+  Refresh;
+ end;
+
+procedure DrawInspectorHelp(element:TUIElement);
+ var
+  r:TRect;
+  font:TFontHandle;
+  text:String8;
+ begin
+  if TUIHint(element).hiding then begin
+   element.flags.visible:=false;
+   exit;
+  end;
+  r:=element.globalRect;
+  font:=element.StyleFont;
+  text:=TUIHint(element).simpleText;
+  r.Right:=Min(r.Right,r.Left+txt.Width(font,text)+16);
+  draw.FillRect(r.Left,r.Top,r.Right-1,r.Bottom-1,COLOR_BACK);
+  draw.Rect(r.Left,r.Top,r.Right-1,r.Bottom-1,COLOR_NAME);
+  txt.Write(font,r.Left+8,(r.Top+r.Bottom+txt.Height(font)) div 2,COLOR_TEXT,
+    text);
+ end;
+
+procedure TInspectorScene.ShowHelp;
+ var
+  hint:TUIHint;
+  wnd:TWindow;
+  x,y:integer;
+ begin
+  wnd:=TWindow(ownerWindow);
+  TUIHint.Drop(wnd);
+  hint:=TUIHint.Create(4,PANEL_TOP+STYLE_BAR_HEIGHT,PICK_HINT,UI);
+  hint.drawer:=DrawInspectorHelp;
+  hint.Resize(UI.clientWidth-8,STYLE_BAR_HEIGHT);
+  hint.SetAnchors(0,0,1,0);
+  hint.timer:=6000;
+  hint.MakeCurrent;
+  x:=wnd.mousePos.x;
+  y:=wnd.mousePos.y;
+  wnd.hint.area:=Rect(x-16,y-16,x+16,y+16);
  end;
 
 // Keep the row controls (and an open picker) when only a value changes.
@@ -1185,6 +1356,7 @@ procedure TInspectorScene.SetRows(const fields:TFieldRows);
      TFieldEdit.Bool:begin
       boxes[i]:=TUICheckBox.Create(table.lineHeight-4,table.lineHeight-4,table,'');
       boxes[i].Setup('',false);
+      boxes[i].style.SetAttr('tick-color','$'+Conv.ToHex(COLOR_TEXT,8));
      end;
      TFieldEdit.Color:begin
       swatches[i]:=TInspectorColor.Create(SWATCH_WIDTH,table.lineHeight-2,table,
@@ -1300,19 +1472,23 @@ procedure TInspectorScene.EndEdit;
 procedure TInspectorScene.Commit(row:integer;const value:String8);
  var
   sel:TUIElement;
-  name:String8;
+  name,token:String8;
  begin
   if (target=nil) or (row<0) or (row>high(table.fields)) then exit;
   if not target.Lock then exit;
   try
    sel:=SelectedElement;
-   if (sel=nil) or (sel<>shownElement) then exit;
+   if (sel<>shownElement) or not IsInTarget(sel,target) then exit;
    name:=table.fields[row].name;
    lastError:='';
    try
     if styleMode then begin
      if sel.style.GetText<>styleText then raise EWarning.Create('Style changed while editing');
      WriteStyleEntry(sel.style,styleEntries[row],name,value);
+     if styleEntries[row].kind=seToken then begin
+      token:=Copy(name,2,length(name)-1);
+      if not editedTokens.Contains(token) then editedTokens.Add(token);
+     end;
      nextStyleTime:=0;
     end else
      WriteField(sel,name,value);
@@ -1346,24 +1522,83 @@ procedure TInspectorScene.BackToProperties;
   PlaceEditors;
  end;
 
-procedure TInspectorScene.SetStyleMode(enabled:boolean);
+procedure TInspectorScene.ToggleStyleInfo;
+ begin
+  FinishEdit;
+  showStyleInfo:=not showStyleInfo;
+  LayoutStylePanel;
+ end;
+
+procedure TInspectorScene.LayoutStylePanel;
  var
   offset:single;
  begin
+  styleInfoLine.flags.visible:=styleMode and showStyleInfo;
+  offset:=0;
+  if styleMode then offset:=STYLE_BAR_HEIGHT;
+  if styleInfoLine.flags.visible then offset:=offset+ROW_HEIGHT+4;
+  table.SetPos(table.position.x,PANEL_TOP+offset,false);
+  table.Resize(table.size.x,Max(0,UI.clientHeight-table.position.y-4));
+ end;
+
+procedure TInspectorScene.CopyStyle;
+ var
+  sel:TUIElement;
+  value:String8;
+ begin
+  lastError:='';
+  FinishEdit;
+  if (lastError<>'') or (target=nil) or not target.Lock then exit;
+  try
+   sel:=SelectedElement;
+   if (sel<>shownElement) or not IsInTarget(sel,target) then exit;
+   value:=sel.style.GetText;
+  finally
+   target.Unlock;
+  end;
+  CopyText(value,'Style copied');
+ end;
+
+procedure TInspectorScene.CopyTokens;
+ var
+  token,value,code:String8;
+ begin
+  lastError:='';
+  FinishEdit;
+  if lastError<>'' then exit;
+  code:='';
+  for token in editedTokens do begin
+   value:=GetToken(token).Replace('''','''''').Replace(#13,'''#13''').Replace(#10,'''#10''');
+   code:=code+'SetToken('''+token.Replace('''','''''')+''', '''+value+''');'+#13#10;
+  end;
+  if code<>'' then CopyText(code,'Theme tokens copied');
+ end;
+
+procedure TInspectorScene.CopyText(const value,notice:String8);
+ begin
+  try
+   Clipboard.SetText(value);
+   copyNotice:=notice;
+   copyNoticeUntil:=CoreTime.Ticks+2400;
+  except
+   on e:Exception do lastError:=String8(e.Message);
+  end;
+ end;
+
+procedure TInspectorScene.SetStyleMode(enabled:boolean);
+ begin
   if styleMode=enabled then exit;
   if enabled then propertiesScroll:=table.scrollerV.GetValue;
-  EndEdit;
   SetRows(nil);
   styleMode:=enabled;
   styleEntries:=nil;
   styleText:='';
   nextStyleTime:=0;
   backButton.flags.visible:=enabled;
-  styleTitle.flags.visible:=enabled;
-  offset:=0;
-  if enabled then offset:=STYLE_BAR_HEIGHT;
-  table.SetPos(table.position.x,PANEL_TOP+offset,false);
-  table.Resize(table.size.x,Max(0,UI.clientHeight-table.position.y-4));
+  infoButton.flags.visible:=enabled;
+  copyStyleButton.flags.visible:=enabled;
+  copyTokensButton.flags.visible:=enabled and (length(editedTokens)>0);
+  LayoutStylePanel;
   styleButton.flags.visible:=false;
  end;
 
