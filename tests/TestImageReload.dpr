@@ -6,7 +6,7 @@ uses
  {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
  SysUtils,Types,Apus.Core,Apus.Types,Apus.Images,Apus.Files,Apus.GfxFormats,Apus.EventMan,
  Apus.Engine.API,Apus.Engine.Types,Apus.Engine.Resources,Apus.Engine.ImageTools,Apus.Engine.GameApp,
- Apus.Engine.Scene,Apus.Engine.ResManGL,Apus.Engine.Graphics;
+ Apus.Engine.Scene,Apus.Engine.ResManGL,Apus.Engine.Graphics,Apus.Engine.ImgLoadQueue;
 {$I ..\Base\tests\Test.inc}
 type
  TTestApp=class(TGameApplication)
@@ -294,6 +294,47 @@ begin
  EndTest;
 end;
 
+procedure TestTextureQueue;
+var
+ path:String8;
+ job,cancelled,missing:ITextureLoadRequest;
+ tex:TTexture;
+ raw:TRawImage;
+begin
+ StartTest('Queued textures prepare through the VFS and upload explicitly');
+ path:=dir+'queued.png';
+ WriteImage(path,4,4,$FE1C4480);
+ job:=RequestTexture(dir+'queued',liffSRGB or liffMipMaps);
+ cancelled:=RequestTexture(path);
+ QueueFileLoad(path);
+ raw:=GetImageFromQueue(path);
+ Check(raw<>nil,'legacy preload still yields a borrowed image');
+ Check(job.WaitForPreparation(5000)=TTextureLoadStatus.ReadyForUpload,'texture data prepared');
+ Check(TTexture.FindByFile(path)=nil,'preparation creates no engine texture');
+ Check(cancelled.WaitForPreparation(5000)=TTextureLoadStatus.ReadyForUpload,'second request prepared');
+ cancelled.Cancel;
+ Check((cancelled.Status=TTextureLoadStatus.Cancelled) and (cancelled.Upload=nil),'cancelled result discarded');
+
+ Files.Delete(path);
+ tex:=job.Upload;
+ try
+  Check((tex<>nil) and (job.Status=TTextureLoadStatus.Ready),'upload uses prepared bytes after file removal');
+  if tex<>nil then begin
+   Check(tex.HasFlag(tfSRGB) and tex.HasFlag(tfAutoMipMap),'texture options applied');
+   Check(not tex.HasFlag(tfDirty),'explicit upload made the texture resident');
+   Check(Pixel(tex)=$FE1C4480,'color and alpha preserved');
+  end;
+  Check(job.Upload=nil,'upload transfers the texture once');
+ finally
+  FreeImage(tex);
+ end;
+
+ missing:=RequestTexture(path);
+ Check(missing.WaitForPreparation(5000)=TTextureLoadStatus.Failed,'missing file fails in preparation');
+ Check(missing.ErrorMessage<>'','failure includes a diagnostic');
+ EndTest;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
  inherited;appSetup.title:='TestImageReload';requestBackend.graphicsAPI:=gaOpenGL2;
@@ -320,6 +361,7 @@ begin
    TestReload;
    TestSRGBLoadAndReload;
    TestAtlasLookup;
+   TestTextureQueue;
   finally
    FreeImage(cornerView);FreeImage(partView);FreeImage(fullView);FreeImage(shared);FreeImage(root);
    FreeImage(privateCopy);FreeImage(badImage);FreeImage(other);

@@ -6,8 +6,25 @@
 {$I defines.inc}
 unit Apus.Engine.ImageTools;
 interface
- uses Apus.Core, Apus.Images, Apus.Engine.API, Apus.Engine.Resources,
+ uses Apus.Core, Apus.Images, Apus.GfxFormats, Apus.Engine.API, Apus.Engine.Resources,
   Apus.Threads;
+
+ type
+  // CPU data for the texture queue. Prepare uses the VFS. CreateTexture
+  // uses the resource manager without reading files or waiting on the queue.
+  TPreparedFileImage=class
+  private
+   fReference,fPath:String8;
+   fFormat:TImageFileType;
+   fInfo:TImageFileInfo;
+   fData,fRawAlpha:ByteArray;
+   fHasRawAlpha:boolean;
+   fPixels:TRawImage;
+  public
+   class function Prepare(const fname:String8):TPreparedFileImage; static;
+   destructor Destroy; override;
+   function CreateTexture(flags:cardinal;forceFormat:TImagePixelFormat):TTexture;
+  end;
 
  // Load an image from a file into a texture (in the optimal format, if not specified explicitly)
  // If sysmem=true, it is loaded into a surface in system memory
@@ -104,7 +121,7 @@ interface
 
 implementation
 uses SysUtils, Apus.Lib, Apus.Strings, Apus.Geom3D, Types,
-   Apus.GfxFormats, Apus.Engine.ImgLoadQueue, Apus.FastGFX, Apus.Colors,
+   Apus.Engine.ImgLoadQueue, Apus.FastGFX, Apus.Colors,
    Apus.GfxFilters, Apus.Compress;
 
 const
@@ -408,19 +425,85 @@ function FindProperFile(fname:String8;dontFail:boolean=false):String8;
    raise EWarning.Create(fname+' not found');
  end;
 
+procedure ReadImageSource(const fname:String8;out format:TImageFileType;
+  out data,rawAlpha:ByteArray;out hasRawAlpha:boolean);
+ var
+  alphaPath:String8;
+ begin
+  data:=Files.LoadAsBytes(fname);
+  if length(data)<30 then raise EError.Create('Bad image file: '+fname);
+  format:=CheckImageFormat(data);
+  if not (format in [ifTGA,ifJPEG,ifPNG,ifWebP,ifDDS,ifPVR]) then
+   raise EError.Create('image format not supported');
+
+  hasRawAlpha:=false;
+  if format=ifJPEG then begin
+   alphaPath:=fname.Replace(ExtractFileExt8(fname),'.raw');
+   hasRawAlpha:=Files.Exists(alphaPath);
+   if hasRawAlpha then begin
+    rawAlpha:=Files.LoadAsBytes(alphaPath);
+    if (length(rawAlpha)>0) and (RLE.CheckHeader(@rawAlpha[0],length(rawAlpha))>0) then
+     rawAlpha:=RLE.Unpack(@rawAlpha[0],length(rawAlpha));
+   end;
+  end;
+ end;
+
+procedure DecodeImageSource(format:TImageFileType;const data:ByteArray;var image:TRawImage);
+ begin
+  case format of
+   ifTGA:LoadTGA(data,image,image=nil);
+   ifJPEG:LoadJPEG(data,image);
+   ifPNG:LoadPNG(data,image);
+   ifWebP:LoadWebP(data,image);
+   ifPVR:LoadPVR(data,image);
+   ifDDS:LoadDDS(data,image);
+  end;
+ end;
+
+class function TPreparedFileImage.Prepare(const fname:String8):TPreparedFileImage;
+ begin
+  result:=TPreparedFileImage.Create;
+  try
+   result.fReference:=Files.FixName(fname);
+   result.fPath:=result.fReference;
+   if ExtractFileExt8(result.fPath)='' then
+    result.fPath:=FindProperFile(result.fPath);
+   ReadImageSource(result.fPath,result.fFormat,result.fData,result.fRawAlpha,result.fHasRawAlpha);
+   result.fInfo:=imgInfo;
+   // DDS and PVR use the existing loader's storage copy when creating the texture.
+   if result.fFormat in [ifTGA,ifJPEG,ifPNG,ifWebP] then begin
+    DecodeImageSource(result.fFormat,result.fData,result.fPixels);
+    if result.fPixels=nil then raise EError.Create('Image decoder returned no pixels: '+result.fPath);
+    result.fData:=nil;
+   end;
+  except
+   result.Free;
+   raise;
+  end;
+ end;
+
+destructor TPreparedFileImage.Destroy;
+ begin
+  fPixels.Free;
+  inherited;
+ end;
+
 // Can an already loaded texture serve this request? Only frozen content is shared,
 // thread-local textures never are, and the storage settings must match the ones the
-// first loader chose (clamp mode, mip-maps)
-function ShareableImage(tex:TTexture;flags:cardinal):boolean;
+// first loader chose (format, clamp mode, mipmaps, power-of-two storage)
+function ShareableImage(tex:TTexture;flags:cardinal;forceFormat:TImagePixelFormat):boolean;
  var
   wantClamp,wantMips:boolean;
  begin
   if tex.HasFlag(tfThreadLocal) or not tex.HasFlag(tfImmutable) then exit(false);
   if Bits.HasAll(flags,liffAllowChange) then exit(false);
+  if (forceFormat<>ipfNone) and (tex.loadRequest.format<>forceFormat) and
+    (tex.pixelFormat<>forceFormat) then exit(false);
   wantClamp:=not Bits.HasAny(flags,liffTexture or liffPow2 or liffMipMaps);
   wantMips:=Bits.HasAll(flags,liffMipMaps);
   result:=(wantClamp=tex.HasFlag(tfClamped)) and (wantMips=tex.HasFlag(tfAutoMipMap)) and
-    (Bits.HasAll(flags,liffSRGB)=tex.HasFlag(tfSRGB));
+    (Bits.HasAll(flags,liffSRGB)=tex.HasFlag(tfSRGB)) and
+    ((flags and (liffPow2 or liffSysMem))=(tex.loadRequest.flags and (liffPow2 or liffSysMem)));
  end;
 
 // Load an image file. Normally (reuse=true) an already loaded texture is shared, atlases
@@ -428,7 +511,7 @@ function ShareableImage(tex:TTexture;flags:cardinal):boolean;
 // For a reload (reuse=false) the result is a private donor: always decoded from the
 // file, not indexed, not registered; its source key is returned in fileKey.
 function LoadFileImage(fname:String8;flags:cardinal;ForceFormat:TImagePixelFormat;
-  reuse:boolean;out fileKey:String8):TTexture;
+  reuse:boolean;out fileKey:String8;prepared:TPreparedFileImage=nil):TTexture;
 var
  i,j,k:integer;
  ref,key:String8;
@@ -440,8 +523,7 @@ var
  format:TImageFileType;
  dp:PByte;
  time:int64;
- st:String8;
- allocated:boolean;
+ allocated,hasRawAlpha:boolean;
 begin
  img:=nil; allocated:=false; tex:=nil; fileKey:='';
  request.ref:=fname; request.flags:=flags; request.format:=ForceFormat;
@@ -449,9 +531,10 @@ begin
   // 1. ADJUST FILE NAME, CHECK THE SOURCE REGISTRY AND ATLASES
   fname:=Files.FixName(fname);
   ref:=fname;
+  if prepared<>nil then fname:=prepared.fPath;
   // with extension: the texture loaded from this file; without: from any of its files
-  if reuse then tex:=TTexture.FindByFile(ref);
-  if (tex<>nil) and ShareableImage(tex,flags) then exit(tex.AddRef); // one more holder, released by FreeImage
+  if reuse then tex:=TTexture.FindByFile(fname);
+  if (tex<>nil) and ShareableImage(tex,flags,ForceFormat) then exit(tex.AddRef); // release with FreeImage
   // Search atlases first
   if reuse and not Bits.HasAny(flags,liffSRGB or liffNoAtlas) then i:=FindFileInAtlas(fname)
    else i:=0;
@@ -462,14 +545,14 @@ begin
   {$IFNDEF MSWINDOWS} // Use root dir
   //if (defaultImagesDir<>'') and (fname[1]<>'/') then fname:=defaultImagesDir+fname;
   {$ENDIF}
-  if ExtractFileExt8(fname)='' then begin // find file
+  if (prepared=nil) and (ExtractFileExt8(fname)='') then begin // find file
    fName:=FindProperFile(fName,Bits.HasAll(flags,liffNoFail));
    if fName='' then exit(nil);
   end;
   // The chosen file may already be loaded by its own name
-  if reuse and (tex=nil) and (fname<>ref) then begin
+  if reuse and (prepared=nil) and (tex=nil) and (fname<>ref) then begin
    tex:=TTexture.FindByFile(fname);
-   if (tex<>nil) and ShareableImage(tex,flags) then exit(tex.AddRef);
+   if (tex<>nil) and ShareableImage(tex,flags,ForceFormat) then exit(tex.AddRef);
   end;
   if tex<>nil then
    Log.Warn('Image %s is already loaded with different settings - loading a private copy',[tex.src]);
@@ -477,34 +560,26 @@ begin
 
   time:=CoreTime.Ticks;
   Log.Msg('Loading '+fname);
-  if reuse then preloaded:=GetImageFromQueue(fname)
-   else preloaded:=nil;
-  if preloaded<>nil then begin
-   imgInfo.format:=preloaded.PixelFormat;
-   imgInfo.width:=preloaded.width;
-   imgInfo.height:=preloaded.height;
+  if prepared<>nil then begin
+   preloaded:=prepared.fPixels;
+   imgInfo:=prepared.fInfo;
+   format:=prepared.fFormat;
+   data:=prepared.fData;
+   rawData:=prepared.fRawAlpha;
+   hasRawAlpha:=prepared.fHasRawAlpha;
   end else begin
-   // 2. LOAD DATA FILE AND CHECK IT'S FORMAT
-   data:=Files.LoadAsBytes(fname);
-   if length(data)<30 then raise EError.Create('Bad image file: '+fname);
-
-   format:=CheckImageFormat(data);
-   if not (format in [ifTGA,ifJPEG,ifPNG,ifWebP,ifDDS,ifPVR]) then
-    raise EError.Create('image format not supported');
-
-   // 2.5 FOR JPEG: LOAD SEPARATE ALPHA CHANNEL (IF EXISTS)
-   if format=ifJPEG then begin
-    st:=fname.Replace(ExtractFileExt8(fname),'.raw');
-    Log.Force('Checking '+st);
-    if Files.Exists(st) then begin
-     Log.Force('Loading RAW alpha ');
-     rawData:=Files.LoadAsBytes(st);
-     if (length(rawData)>0) and (RLE.CheckHeader(@rawdata[0],length(rawData))>0) then
-       rawData:=RLE.Unpack(@rawdata[0],length(rawData));
-     forceFormat:=ipfARGB;
-    end;
-   end;
+   preloaded:=nil;
+   hasRawAlpha:=false;
+   if reuse then preloaded:=GetImageFromQueue(fname);
+   if preloaded<>nil then begin
+    imgInfo.format:=preloaded.PixelFormat;
+    imgInfo.width:=preloaded.width;
+    imgInfo.height:=preloaded.height;
+    imgInfo.mipLevels:=0;
+   end else
+    ReadImageSource(fname,format,data,rawData,hasRawAlpha);
   end;
+  if hasRawAlpha then ForceFormat:=ipfARGB;
 
   // 3. ADJUST IMAGE FORMAT
   if Bits.HasAll(flags,liffSRGB) then begin
@@ -540,31 +615,24 @@ begin
   img:=tex.GetRawImage; // get a RAW Image object to access texture data
 
   if preloaded<>nil then begin
-   img.CopyPixelDataFrom(preloaded); // don't free preloaded as it is kept in the queue
+   img.CopyPixelDataFrom(preloaded); // pixels belong to the preparation or legacy queue
    Log.Msg('Copied from preloaded: '+fname);
-  end else begin
-   // 5. LOAD SOURCE IMAGE FORMAT INTO TEXTURE MEMORY
-   if format=ifTGA then LoadTGA(data,img) else
-   if format=ifJPEG then LoadJPEG(data,img) else
-   if format=ifPNG then LoadPNG(data,img) else
-   if format=ifWebP then LoadWebP(data,img) else
-   if format=ifPVR then LoadPVR(data,img) else
-   if format=ifDDS then LoadDDS(data,img);
+  end else
+   DecodeImageSource(format,data,img);
 
-   // 6. ADD ALPHA CHANNEL FROM A SEPARATE RLE/RAW IMAGE IF EXISTS (JPEG-ONLY)
-   if (length(rawData)>0) and (tex.PixelFormat=ipfARGB) then begin
-    if length(rawData)<tex.width*tex.height then
-     raise EError.Create('RAW alpha size mismatch for '+fname);
-    Log.Force('Adding separate alpha');
-    k:=0;
-    for i:=0 to tex.height-1 do begin
-     dp:=tex.data; inc(dp,i*tex.pitch+3);
-     for j:=0 to tex.width-1 do begin
-      // Legacy JPEG sidecars store 5-bit alpha (0..31), not 8-bit samples.
-      dp^:=Min(255,round(8.22*rawData[k]));
-      inc(dp,4);
-      inc(k);
-     end;
+  // 6. ADD ALPHA CHANNEL FROM A SEPARATE RLE/RAW IMAGE IF EXISTS (JPEG-ONLY)
+  if (length(rawData)>0) and (tex.PixelFormat=ipfARGB) then begin
+   if length(rawData)<tex.width*tex.height then
+    raise EError.Create('RAW alpha size mismatch for '+fname);
+   Log.Force('Adding separate alpha');
+   k:=0;
+   for i:=0 to tex.height-1 do begin
+    dp:=tex.data; inc(dp,i*tex.pitch+3);
+    for j:=0 to tex.width-1 do begin
+     // Legacy JPEG sidecars store 5-bit alpha (0..31), not 8-bit samples.
+     dp^:=Min(255,round(8.22*rawData[k]));
+     inc(dp,4);
+     inc(k);
     end;
    end;
   end;
@@ -593,6 +661,13 @@ begin
  if time>30 then Log.Msg('Slow image loading: '+inttostr(time)+' - '+fname);
  result:=tex;
 end;
+
+function TPreparedFileImage.CreateTexture(flags:cardinal;forceFormat:TImagePixelFormat):TTexture;
+ var
+  key:String8;
+ begin
+  result:=LoadFileImage(fReference,flags or liffTexture or liffNoAtlas,forceFormat,true,key,self);
+ end;
 
 function LoadImageFromFile(fname:String8;flags:cardinal=0;ForceFormat:TImagePixelFormat=ipfNone):TTexture;
 var
@@ -684,7 +759,7 @@ function CreateImageFromString(st:string8;padding:integer;flags:cardinal):TTextu
   image:TRawImage;
  begin
   image:=nil;
-  LoadSTR(st,image);
+  Apus.GfxFormats.LoadSTR(st,image);
   image.Expand(padding,padding,padding,padding);
   result:=AllocImage(image.width,image.height,ipfARGB,flags,'STR');
   result.Upload(image.data,image.pitch,image.pixelFormat);
