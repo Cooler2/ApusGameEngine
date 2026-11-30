@@ -53,12 +53,16 @@ When drawing both sides of a procedural surface, set `paint.doubleSided` and
 
 ## Static AEM models
 
-Load the asset with `TModelAsset.LoadAEM`. After the graphics system is ready,
-call `asset.Upload`, prepare `materials:=TModelStockMaterials.Create(asset)` and
-create one or more `TModelInstance` objects. The binder loads texture hints through
-the VFS relative to the AEM file. It owns its loaded textures and all instances
-of the same asset can share it. Free the binder and instances before freeing the
-asset, with graphics resources still available.
+Load the asset with `TModelAsset.LoadAEM`. After graphics initialization, call
+`TModelStockMaterials.LoadFromFiles(asset)` to prepare the textures through the VFS
+relative to the AEM file. Call `materials.UploadTextures` and `asset.Upload` on
+the graphics thread to upload the textures and geometry. All instances of the
+same asset can share the materials object. Free it and the instances before
+freeing the asset, with graphics resources still available.
+
+If the game prepares its own textures, pass one `TModelMaterialBinding` per asset
+binding to `TModelStockMaterials.Create`. The constructor copies the entries and
+retains the textures. The game can upload them individually during preparation.
 
 Set the render target, projection and light camera before the depth pass. Use the
 same binder in the main pass after restoring the main camera and setting the
@@ -81,12 +85,13 @@ gfx.SetCullMode(TCullMode.DrawAll); // choose the culling mode for the next batc
 ```
 
 Cutout uses the product of material, color map and enabled vertex alpha, compared
-with `alphaCutoff` in both passes. The stock binder warns when it encounters a
+with `alphaCutoff` in both passes. `LoadFromFiles` warns when it encounters a
 separate opacity hint. Pack that mask into the color map's alpha channel for
 stock materials, or sample it in a custom shader.
 AEM 0.0 materials get the defaults in the [format description](../aem_format.md).
-If an imported part uses Blend, the stock binder warns and draws it as Cutout.
-For a transparent pass, pass the original Blend material through your own binder.
+If an imported part uses Blend, `LoadFromFiles` warns and prepares it as Cutout.
+For a transparent pass, supply the original Blend material in a prepared binding
+or through your own binder.
 The shader outputs coverage as alpha. The caller controls the pass order, depth
 writes and blend mode. RGB is sRGB-encoded for the existing framebuffer, where
 blending takes place in gamma space.

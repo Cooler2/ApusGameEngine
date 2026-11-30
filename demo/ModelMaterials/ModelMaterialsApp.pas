@@ -97,7 +97,8 @@ begin
   if not Files.Exists(folder+'Checker.aem') then folder:='../demo/ModelMaterials/'+folder;
   for i:=0 to high(samples) do begin
     samples[i].asset:=TModelAsset.LoadAEM(folder+SAMPLE_NAMES[i]+'.aem');
-    samples[i].materials:=TModelStockMaterials.Create(samples[i].asset);
+    samples[i].materials:=TModelStockMaterials.LoadFromFiles(samples[i].asset);
+    samples[i].materials.UploadTextures;
     samples[i].asset.Upload;
     samples[i].model:=TModelInstance.Create(samples[i].asset);
   end;

@@ -330,9 +330,9 @@ that bind their own materials.
 | --- | --- | --- |
 | Load the model | `TModelAsset.LoadAEM(path)` | scene `Load`; no graphics context is needed |
 | Read material data | read slots, parameters and texture hints | scene `Load`, after `LoadAEM` |
-| Prepare render materials | create `TModelStockMaterials` or load textures for a custom binder | scene `InitGfx` in the examples |
+| Prepare render materials | `TModelStockMaterials.LoadFromFiles(asset)` or prepare textures in game code | scene `InitGfx` in the examples |
 | Create instances | `TModelInstance.Create(asset)`, set `Transform` | anywhere after loading |
-| Upload geometry to the GPU | `asset.Upload` | scene `InitGfx` (render thread) |
+| Upload textures and geometry | `materials.UploadTextures` and `asset.Upload` | scene `InitGfx` (render thread) |
 | Draw | `instance.Draw(binder)` | scene `Render` |
 | Release | free the textures, the instances, then the asset | render thread, before the graphics system is released |
 

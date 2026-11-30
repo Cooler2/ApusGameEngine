@@ -85,20 +85,29 @@ type
     procedure Draw(const bindPart:TModelMaterialBinder);
   end;
 
-  // Owns textures prepared for one asset. Share the binder between its instances.
+  // Prepared resources for one AEM material binding. Either texture may be nil.
+  TModelMaterialBinding=record
+    material:TModelMaterial;
+    colorMap,normalMap:TTexture;
+  end;
+
+  // Holds strong texture references for one asset. Share it between its instances.
   TModelStockMaterials=class
-  private type
-    TBinding=record
-      material:TModelMaterial;
-      colorMap,normalMap:TTexture;
-    end;
   private
-    fBindings:array of TBinding;
+    fBindings:array of TModelMaterialBinding;
   public
-    // Load texture hints through the VFS. Free on the graphics thread before teardown.
-    constructor Create(asset:TModelAsset);
+    // Copy bindings indexed by TModelDrawPart.bindingIndex and retain their textures.
+    // Supply one entry per asset binding and use textures that support TTexture.AddRef.
+    // The constructor performs no file I/O or GL calls.
+    constructor Create(const bindings:array of TModelMaterialBinding);
+    // Read the asset texture hints through the VFS and prepare their textures synchronously.
+    // Call after graphics initialization. Use UploadTextures to upload them before drawing.
+    class function LoadFromFiles(asset:TModelAsset):TModelStockMaterials; static;
+    // Release the retained textures on the graphics thread before teardown.
     destructor Destroy; override;
-    // Select UsePBR before drawing. Binds every part of this asset and returns true.
+    // Make all prepared textures resident with a current graphics context.
+    procedure UploadTextures;
+    // Select UsePBR and prepare the textures before drawing. Returns true for every part.
     // Sets DrawAll for two-sided parts and DrawCCW otherwise. The caller selects
     // its preferred culling mode after the batch.
     function BindPart(const part:TModelDrawPart):boolean;
@@ -195,50 +204,84 @@ begin
   result:=fData.bindings[bindingIndex].material;
 end;
 
-constructor TModelStockMaterials.Create(asset:TModelAsset);
+procedure ReleaseBindingTextures(var bindings:array of TModelMaterialBinding);
 var
+  i:integer;
+begin
+  for i:=0 to high(bindings) do begin
+    FreeImage(bindings[i].colorMap);
+    FreeImage(bindings[i].normalMap);
+  end;
+end;
+
+constructor TModelStockMaterials.Create(const bindings:array of TModelMaterialBinding);
+var
+  i:integer;
+begin
+  inherited Create;
+  SetLength(fBindings,length(bindings));
+  for i:=0 to high(bindings) do begin
+    fBindings[i].material:=bindings[i].material;
+    fBindings[i].colorMap:=bindings[i].colorMap.AddRef;
+    fBindings[i].normalMap:=bindings[i].normalMap.AddRef;
+  end;
+end;
+
+class function TModelStockMaterials.LoadFromFiles(asset:TModelAsset):TModelStockMaterials;
+var
+  bindings:array of TModelMaterialBinding;
   i:integer;
   folder,path:String8;
 begin
-  inherited Create;
   folder:=Files.GetPath(asset.SourcePath);
-  SetLength(fBindings,asset.MaterialBindingCount);
-  for i:=0 to high(fBindings) do begin
-    fBindings[i].material:=asset.Material(i);
-    if fBindings[i].material.alphaMode=TModelAlphaMode.Blend then begin
-      Log.Warn('AEM %s binding %d uses Blend. Stock materials draw it as Cutout.',
-        [asset.SourcePath,i]);
-      fBindings[i].material.alphaMode:=TModelAlphaMode.Cutout;
+  SetLength(bindings,asset.MaterialBindingCount);
+  try
+    for i:=0 to high(bindings) do begin
+      bindings[i].material:=asset.Material(i);
+      if bindings[i].material.alphaMode=TModelAlphaMode.Blend then begin
+        Log.Warn('AEM %s binding %d uses Blend. Stock materials draw it as Cutout.',
+          [asset.SourcePath,i]);
+        bindings[i].material.alphaMode:=TModelAlphaMode.Cutout;
+      end;
+      if asset.TextureHint(i,'opacity')<>'' then
+        Log.Warn('AEM %s binding %d has a separate opacity map. Pack it into the color map alpha for stock materials.',
+          [asset.SourcePath,i]);
+      path:=asset.TextureHint(i,'color');
+      if path='' then path:=asset.TextureHint(i,'basecolor'); // AEM 0.0
+      if path<>'' then
+        bindings[i].colorMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+path,
+          liffTexture or liffMipMaps or liffSRGB or liffNoFail);
+      path:=asset.TextureHint(i,'normal');
+      if path<>'' then
+        bindings[i].normalMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+path,
+          liffTexture or liffMipMaps or liffNoAtlas or liffNoFail);
     end;
-    if asset.TextureHint(i,'opacity')<>'' then
-      Log.Warn('AEM %s binding %d has a separate opacity map. Pack it into the color map alpha for stock materials.',
-        [asset.SourcePath,i]);
-    path:=asset.TextureHint(i,'color');
-    if path='' then path:=asset.TextureHint(i,'basecolor'); // AEM 0.0
-    if path<>'' then
-      fBindings[i].colorMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+path,
-        liffTexture or liffMipMaps or liffSRGB or liffNoFail);
-    path:=asset.TextureHint(i,'normal');
-    if path<>'' then
-      fBindings[i].normalMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+path,
-        liffTexture or liffMipMaps or liffNoAtlas or liffNoFail);
+    result:=TModelStockMaterials.Create(bindings);
+  finally
+    ReleaseBindingTextures(bindings);
   end;
 end;
 
 destructor TModelStockMaterials.Destroy;
+begin
+  ReleaseBindingTextures(fBindings);
+  inherited;
+end;
+
+procedure TModelStockMaterials.UploadTextures;
 var
   i:integer;
 begin
+  Assert(gfx<>nil,'Model texture upload requires initialized graphics');
   for i:=0 to high(fBindings) do begin
-    FreeImage(fBindings[i].colorMap);
-    FreeImage(fBindings[i].normalMap);
+    gfx.resMan.MakeOnline(fBindings[i].colorMap);
+    gfx.resMan.MakeOnline(fBindings[i].normalMap);
   end;
-  inherited;
 end;
 
 function TModelStockMaterials.BindPart(const part:TModelDrawPart):boolean;
 var
-  binding:^TBinding;
+  binding:^TModelMaterialBinding;
 begin
   Assert((part.bindingIndex>=0) and (part.bindingIndex<Length(fBindings)),
     'Binding index does not belong to this stock material set');

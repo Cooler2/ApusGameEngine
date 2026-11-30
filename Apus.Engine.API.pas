@@ -649,6 +649,7 @@ type
  TModelInstance=Apus.Engine.Model.TModelInstance;
  TModelDrawPart=Apus.Engine.Model.TModelDrawPart;
  TModelMaterialBinder=Apus.Engine.Model.TModelMaterialBinder;
+ TModelMaterialBinding=Apus.Engine.Model.TModelMaterialBinding;
  TModelStockMaterials=Apus.Engine.Model.TModelStockMaterials;
  TModelMaterial=Apus.Engine.Model.TModelMaterial;
  TModelAlphaMode=Apus.Engine.Model.TModelAlphaMode;
