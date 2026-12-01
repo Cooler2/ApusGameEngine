@@ -4,6 +4,12 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## Threads: `TLightweightEvent` releases every waiter (2026-12-01)
+
+- `SetEvent` wakes all threads blocked in `WaitFor` on Windows (`WakeByAddressAll`); it woke
+  only one, so a second waiter on the same event (e.g. two `IThread.Wait` calls) stayed
+  blocked. `WaitFor` may still return early on a spurious wake-up: check the state you wait for.
+
 ## Files: `MatchMask`, `Folder.ListFolders`; listings apply masks themselves (2026-11-04)
 
 - `Files.MatchMask(name,masks)`: the name matches one of the `;`/`,`-separated masks; `*`, `?`

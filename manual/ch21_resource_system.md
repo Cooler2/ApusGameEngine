@@ -64,9 +64,23 @@ is always honoured (section 3).
 `LoadImage` of such a file returns a view (`ClonePart`) on the atlas storage instead of
 reading the disk. Atlas parts are always immutable.
 
-**Preload queue.** `QueueFileLoad`/`StartLoadingThreads` (`Apus.Engine.ImgLoadQueue`)
-decode files on worker threads. The loader consults the queue before reading the disk; the
-API and semantics of `LoadImage` do not change.
+**One pipeline.** Every file image load takes three steps (`Apus.Engine.ImageTools`):
+*find* an already loaded image (source registry, then atlases), *prepare* the file
+(`TPreparedFileImage.Prepare`: read through the VFS, optionally decode), *create* a texture
+from the prepared data and register it as a file image. `LoadImageFromFile` runs them in a
+row, decoding straight into the texture. `CreateFileTexture(prepared,...)` runs *find* and
+*create* for data prepared in advance, so it shares images by the same rules (section 4).
+`TPreparedFileImage.TakePixels` hands the decoded image over instead, for code that needs
+pixels and no texture.
+
+**Background preparation.** `RequestImage(name)` (`Apus.Engine.ImgLoadQueue`) prepares a
+file on a worker thread and returns an `IImageRequest`: poll `Status` or `WaitFor` it, then
+`Take` the prepared image or `TakeTexture(flags)` (that is `CreateFileTexture`), or `Cancel`.
+Nothing is consulted implicitly: `LoadImage` never looks into the queue. The texture is
+uploaded on first use or by `gfx.resMan.MakeOnline`, so a scene can request in `Load` and
+take the textures in `Initialize`. A request always reads its file; sharing with images
+loaded meanwhile happens when it is taken. Workers (at most two) run only while the queue
+has work.
 
 **Flags.** `liffSysMem`, `liffTexture`, `liffPow2`, `liffMipMaps` select storage
 properties; `liffAllowChange` asks for a mutable copy; `liffNoFail` returns `nil` instead
@@ -259,8 +273,9 @@ entries and all views see the new pixels, size and format. Code keeps its pointe
   time, in RAM and in video memory. Limit the set with `prefix` when it matters.
 
 Contract: render thread, between frames (for UI handlers: `window.QueueCall`), a single
-render window (`multiWindowMode` raises). The caller suspends image creation/destruction
-and the preload queue (`ImgLoadQueue`): its prepared entries would hold old pixels.
+render window (`multiWindowMode` raises). The caller suspends image creation/destruction.
+Images prepared before the data layer switch (`TPreparedFileImage`, `ImgLoadQueue`
+requests) hold the old pixels: cancel such requests and request again.
 
 Not covered: images taken from loaded atlases (the atlas lookup comes first; a whole atlas
 loaded from a file is reloaded and its views get new UVs), render targets, texture arrays,
@@ -387,7 +402,8 @@ Target behaviour is described above. Implemented on 2026-09-16 (branch `engine5`
   file key and its image key (`src` = file key).
 - `LoadImageFromFile`/`LoadImage` consult the source registry first: same object plus
   reference count on a compatible hit, private copy with a warning otherwise
-  (`ShareableImage` in `Apus.Engine.ImageTools`).
+  (`ShareableImage` in `Apus.Engine.ImageTools`). Clamp mode follows `liffTexture` alone,
+  as the loader chooses it; mipmaps that were not asked for do not prevent sharing.
 - Loaded textures are immutable by default (`MakeImmutable` unless `liffAllowChange`);
   `tfNoWrite` is no longer set by the loader.
 - File textures are labelled `_<file key>` (non-unique); the source registry never

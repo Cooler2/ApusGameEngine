@@ -294,43 +294,69 @@ begin
  EndTest;
 end;
 
-procedure TestTextureQueue;
+procedure TestImageQueue;
 var
  path:String8;
- job,cancelled,missing:ITextureLoadRequest;
- tex:TTexture;
+ job,shared,cancelled,plain,missing:IImageRequest;
+ tex,tex2:TTexture;
+ prepared:TPreparedFileImage;
  raw:TRawImage;
 begin
- StartTest('Queued textures prepare through the VFS and upload explicitly');
+ StartTest('Queued images prepare through the VFS and are taken explicitly');
  path:=dir+'queued.png';
  WriteImage(path,4,4,$FE1C4480);
- job:=RequestTexture(dir+'queued',liffSRGB or liffMipMaps);
- cancelled:=RequestTexture(path);
- QueueFileLoad(path);
- raw:=GetImageFromQueue(path);
- Check(raw<>nil,'legacy preload still yields a borrowed image');
- Check(job.WaitForPreparation(5000)=TTextureLoadStatus.ReadyForUpload,'texture data prepared');
+ job:=RequestImage(dir+'queued');
+ shared:=RequestImage(path);
+ cancelled:=RequestImage(path);
+ plain:=RequestImage(path);
+ Check(job.WaitFor(5000)=TImageRequestStatus.Ready,'image data prepared');
  Check(TTexture.FindByFile(path)=nil,'preparation creates no engine texture');
- Check(cancelled.WaitForPreparation(5000)=TTextureLoadStatus.ReadyForUpload,'second request prepared');
+ Check(cancelled.WaitFor(5000)=TImageRequestStatus.Ready,'second request prepared');
  cancelled.Cancel;
- Check((cancelled.Status=TTextureLoadStatus.Cancelled) and (cancelled.Upload=nil),'cancelled result discarded');
+ Check((cancelled.Status=TImageRequestStatus.Cancelled) and (cancelled.Take=nil),'cancelled result discarded');
+
+ // a plain image, no texture
+ Check(plain.WaitFor(5000)=TImageRequestStatus.Ready,'plain request prepared');
+ prepared:=plain.Take;
+ try
+  Check((prepared<>nil) and (plain.Status=TImageRequestStatus.Taken),'prepared image taken');
+  if prepared<>nil then begin
+   raw:=prepared.TakePixels;
+   try
+    Check((raw<>nil) and (raw.width=4) and (raw.height=4),'decoded image handed over');
+    if raw<>nil then Check(PCardinal(raw.data)^=$FE1C4480,'decoded pixels match the file');
+   finally
+    raw.Free;
+   end;
+   Check(prepared.TakePixels=nil,'pixels are handed over once');
+  end;
+ finally
+  prepared.Free;
+ end;
 
  Files.Delete(path);
- tex:=job.Upload;
+ tex:=job.TakeTexture(liffSRGB or liffMipMaps);
+ tex2:=nil;
  try
-  Check((tex<>nil) and (job.Status=TTextureLoadStatus.Ready),'upload uses prepared bytes after file removal');
+  Check((tex<>nil) and (job.Status=TImageRequestStatus.Taken),'texture made from prepared bytes after file removal');
   if tex<>nil then begin
    Check(tex.HasFlag(tfSRGB) and tex.HasFlag(tfAutoMipMap),'texture options applied');
-   Check(not tex.HasFlag(tfDirty),'explicit upload made the texture resident');
+   Check(TTexture.FindByFile(path)=tex,'texture registered as a file image');
+   gfx.resMan.MakeOnline(tex);
+   Check(not tex.HasFlag(tfDirty),'MakeOnline made the texture resident');
    Check(Pixel(tex)=$FE1C4480,'color and alpha preserved');
   end;
-  Check(job.Upload=nil,'upload transfers the texture once');
+  Check(job.TakeTexture=nil,'the result is taken once');
+  Check(shared.WaitFor(5000)=TImageRequestStatus.Ready,'parallel request prepared');
+  tex2:=shared.TakeTexture(liffSRGB or liffMipMaps);
+  Check((tex2<>nil) and (tex2=tex),'a loaded image is shared, as by LoadImageFromFile');
  finally
+  FreeImage(tex2);
   FreeImage(tex);
  end;
 
- missing:=RequestTexture(path);
- Check(missing.WaitForPreparation(5000)=TTextureLoadStatus.Failed,'missing file fails in preparation');
+ missing:=RequestImage(path);
+ Check(missing.WaitFor(5000)=TImageRequestStatus.Failed,'missing file fails in preparation');
  Check(missing.ErrorMessage<>'','failure includes a diagnostic');
  EndTest;
 end;
@@ -361,7 +387,7 @@ begin
    TestReload;
    TestSRGBLoadAndReload;
    TestAtlasLookup;
-   TestTextureQueue;
+   TestImageQueue;
   finally
    FreeImage(cornerView);FreeImage(partView);FreeImage(fullView);FreeImage(shared);FreeImage(root);
    FreeImage(privateCopy);FreeImage(badImage);FreeImage(other);

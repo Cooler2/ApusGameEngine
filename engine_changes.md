@@ -6,6 +6,28 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Image loading: one pipeline, explicit background requests (2026-12-01)
+
+- `Apus.Engine.ImgLoadQueue` is rewritten. `RequestImage(name):IImageRequest` prepares a
+  file on a worker thread; the caller takes the result explicitly: `Take` (a
+  `TPreparedFileImage`), `TakeTexture(flags)` or `Cancel`. **Removed:** `QueueFileLoad`,
+  `StartLoadingThreads`, `GetImageFromQueue`, `TQueueRequestMode`, `imageSource`,
+  `RequestTexture`/`ITextureLoadRequest`. `LoadImage`/`LoadImageFromFile` no longer look
+  into a queue; decoded images are no longer kept until shutdown.
+- `Apus.Engine.ImageTools`: `TPreparedFileImage` (`Prepare`, `CreateTexture`, `TakePixels`,
+  `Reference`/`Path`/`Info`) is the one way from a file to an image;
+  `CreateFileTexture(prepared,flags,format)` creates a file texture from prepared data with
+  the sharing rules of `LoadImageFromFile`.
+- **Behaviour change:** a DDS/PVR with a mip chain in the file gets generated mipmaps
+  (`aiAutoMipmap`) even without `liffMipMaps`; only level 0 is read from the file, as before.
+  The intent was in the code, but the flag was set too late to take effect.
+- **Behaviour change:** sharing a loaded image (`ShareableImage`) compares the clamp mode as
+  the loader chooses it (`liffTexture` alone). Before, `liffMipMaps`/`liffPow2` without
+  `liffTexture` never matched, and every such load made a private copy with a warning.
+  A texture with mipmaps now also serves a request without `liffMipMaps`.
+- `Apus.Threads.TLightweightEvent.SetEvent` wakes every waiter on Windows
+  (`WakeByAddressAll`), as a manual-reset event should; it woke only one.
+
 ## UI: hints while a popup is open (2026-11-26)
 
 - **Behaviour change:** opening a popup (`TUIPopupMenu`, a combo box list, a color picker)

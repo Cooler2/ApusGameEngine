@@ -51,8 +51,8 @@ It creates the window, owns its graphics context, pumps its OS messages, applies
 surface changes, and renders its scenes. Everything that touches the GPU happens here.
 A window's thread never renders another window.
 
-**Worker threads.** Anything else: the image loading queue (`StartLoadingThreads`
-starts one loader plus N unpackers), asynchronous UI click handlers
+**Worker threads.** Anything else: the image preparation workers
+(`RequestImage` in `Apus.Engine.ImgLoadQueue`, they run while there is work), asynchronous UI click handlers
 (`onClickAsync` runs in a `UIClick:<element>` thread), your own background tasks. A
 worker has no GL context and, by default, no window context. It may read shared
 immutable data and send signals; it may not draw, and it may not write per-thread
