@@ -275,6 +275,8 @@ function WaitOnAddress(Address:pointer; CompareAddress:pointer; AddressSize:Nati
   stdcall; external 'API-MS-Win-Core-Synch-l1-2-0.dll' name 'WaitOnAddress';
   procedure WakeByAddressSingle(Address:pointer);
   stdcall; external 'API-MS-Win-Core-Synch-l1-2-0.dll' name 'WakeByAddressSingle';
+  procedure WakeByAddressAll(Address:pointer);
+  stdcall; external 'API-MS-Win-Core-Synch-l1-2-0.dll' name 'WakeByAddressAll';
 {$ENDIF}
 
   {$IF DEFINED(UNIX) AND NOT DEFINED(ANDROID)}
@@ -889,7 +891,7 @@ procedure TLightweightEvent.SetEvent;
 begin
   {$IFDEF MSWINDOWS}
   Atomic.Exchange(state,1);
-  WakeByAddressSingle(@state);
+  WakeByAddressAll(@state); // manual-reset event: release every waiter
   {$ELSE}
   Atomic.Exchange(state,1);
   // Linux: futex wake - requires a syscall, simplified version for now
