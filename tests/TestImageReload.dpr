@@ -266,6 +266,90 @@ begin
  EndTest;
 end;
 
+// A DXT1 DDS whose mip levels are solid colors (RGB565), level 0 first
+procedure WriteDDS(const name:String8;size:integer;const colors:array of word);
+var
+ data:ByteArray;
+ level,blocks,b,o:integer;
+ procedure Put32(ofs:integer;v:cardinal);
+ begin move(v,data[ofs],4); end;
+begin
+ o:=128;
+ for level:=0 to high(colors) do
+  inc(o,8*sqr((Max(size shr level,1)+3) div 4));
+ SetLength(data,o);
+ FillChar(data[0],o,0);
+ Put32(0,$20534444);           // 'DDS '
+ Put32(4,124);                 // header size
+ Put32(8,$A1007);              // caps, height, width, pixel format, mip count, linear size
+ Put32(12,size); Put32(16,size);
+ Put32(20,8*sqr((size+3) div 4));
+ Put32(28,length(colors));     // mip count
+ Put32(76,32); Put32(80,4);    // pixel format: size, FOURCC
+ Put32(84,$31545844);          // 'DXT1'
+ Put32(108,$401008);           // complex, texture, mipmap
+ o:=128;
+ for level:=0 to high(colors) do begin
+  blocks:=sqr((Max(size shr level,1)+3) div 4);
+  for b:=1 to blocks do begin
+   move(colors[level],data[o],2); move(colors[level],data[o+2],2); // indices 0: color0
+   inc(o,8);
+  end;
+ end;
+ Files.Save(name,data);
+end;
+
+// What the GPU samples when the texture is drawn minified into a 2x2 square (the quad
+// insets half a texel, so an 8x8 texture gives lod log2(3))
+function DrawnSmall(tex:TTexture):cardinal;
+var oldBlend:TBlendingMode;
+begin
+ gfx.BeginPaint(rt);
+ oldBlend:=renderTargetAPI.CurrentBlendMode;
+ try
+  gfx.target.BlendMode(blMove);
+  gfx.target.Clear($FF000000,-1,-1);
+  // rows RT_SIZE/2-1..RT_SIZE/2: the probed row whichever way the copy is flipped
+  draw.Scaled(0,RT_SIZE div 2-1,2,RT_SIZE div 2+1,tex);
+  gfx.CopyFromBackbuffer(0,0,img);
+  result:=PCardinal(img.ScanLine(RT_SIZE div 2))^;
+ finally
+  gfx.target.BlendMode(oldBlend);
+  gfx.EndPaint;
+ end;
+end;
+
+procedure TestDDSMipChain;
+var
+ path:String8;
+ tex,again:TTexture;
+ c:cardinal;
+begin
+ StartTest('A DDS mip chain is loaded from the file');
+ path:=dir+'mips.dds';
+ // red, then green: any minified sample (lod>=1) is pure green only with the file levels
+ WriteDDS(path,8,[$F800,$07E0,$07E0,$07E0]);
+ tex:=nil; again:=nil;
+ try
+  tex:=LoadImageFromFile(path,liffTexture or liffMipMaps);
+  Check((tex.PixelFormat=ipfDXT1) and (tex.mipmaps=3),'four levels of DXT1');
+  Check(not tex.HasFlag(tfAutoMipMap),'levels come from the file, not generated');
+  again:=LoadImageFromFile(path,liffTexture or liffMipMaps);
+  Check(again=tex,'a mip-mapped request shares it');
+  c:=DrawnSmall(tex);
+  Check((c and $FFFFFF)=$00FF00,'file levels are sampled when minified: '+IntToHex(c,8));
+ finally
+  FreeImage(again);
+  FreeImage(tex);
+ end;
+ WriteDDS(path,8,[$F800,$07E0,$07E0,$07E0]);
+ Files.Save(path,Copy(Files.LoadAsBytes(path),0,128+4*8+8)); // levels 2 and 3 missing
+ tex:=LoadImageFromFile(path,liffTexture or liffNoFail);
+ Check(tex=nil,'a truncated chain is rejected');
+ FreeImage(tex);
+ EndTest;
+end;
+
 procedure TestAtlasLookup;
 var
  view,standalone:TTexture;
@@ -388,6 +472,7 @@ begin
    TestSRGBLoadAndReload;
    TestAtlasLookup;
    TestImageQueue;
+   TestDDSMipChain;
   finally
    FreeImage(cornerView);FreeImage(partView);FreeImage(fullView);FreeImage(shared);FreeImage(root);
    FreeImage(privateCopy);FreeImage(badImage);FreeImage(other);

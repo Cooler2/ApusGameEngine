@@ -18,13 +18,18 @@ mechanical renames of both.
   `Reference`/`Path`/`Info`) is the one way from a file to an image;
   `CreateFileTexture(prepared,flags,format)` creates a file texture from prepared data with
   the sharing rules of `LoadImageFromFile`.
-- **Behaviour change:** a DDS/PVR with a mip chain in the file gets generated mipmaps
-  (`aiAutoMipmap`) even without `liffMipMaps`; only level 0 is read from the file, as before.
-  The intent was in the code, but the flag was set too late to take effect.
+- **Behaviour change:** a DDS brings its own mip chain: every level is loaded from the file
+  (was level 0 only, so a DXT texture had no mipmaps at all). DXT data is copied as is: a
+  forced pixel format other than the file's raises. A truncated chain fails the load.
+- **Behaviour change:** a PVR with a mip chain gets generated mipmaps (`aiAutoMipmap`) even
+  without `liffMipMaps`; only its level 0 is read. The flag used to be set too late to work.
+- **Removed:** `LoadTexture` (DDS-only, unfinished, no callers). `LoadImageFromFile(name,
+  liffTexture or liffMipMaps)` loads a DDS with its mip chain.
 - **Behaviour change:** sharing a loaded image (`ShareableImage`) compares the clamp mode as
   the loader chooses it (`liffTexture` alone). Before, `liffMipMaps`/`liffPow2` without
   `liffTexture` never matched, and every such load made a private copy with a warning.
-  A texture with mipmaps now also serves a request without `liffMipMaps`.
+  A texture with mipmaps (from the file or generated) serves a request with or without
+  `liffMipMaps`.
 - `Apus.Threads.TLightweightEvent.SetEvent` wakes every waiter on Windows
   (`WakeByAddressAll`), as a manual-reset event should; it woke only one.
 

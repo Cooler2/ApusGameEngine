@@ -85,7 +85,8 @@ has work.
 **Flags.** `liffSysMem`, `liffTexture`, `liffPow2`, `liffMipMaps` select storage
 properties; `liffAllowChange` asks for a mutable copy; `liffNoFail` returns `nil` instead
 of raising when the file is missing. `defaultLoadImageFlags` supplies the flags when
-`liffDefault` is passed.
+`liffDefault` is passed. A DDS brings its own mip chain: the levels are loaded from the file,
+DXT blocks are copied as is (never converted, never generated).
 
 ## 3) The source key
 

@@ -86,12 +86,6 @@ interface
  // Wrapper for CopyRect
  procedure CopyImageRect(source,dest:TTexture;sx,sy,width,height,targetX,targetY:integer);
 
- // load a texture with mipmaps from a file (DDS is looked up first, then other formats)
- // texture size must be a power of 2
- // if the file has no mipmaps, they are generated
- // if the format of the loaded image differs from the final one, a DDS in the required format is saved
- function LoadTexture(fname:string8;downscale:single;format:TImagePixelFormat=ipfNone;saveDDS:boolean=true):TTexture;
-
  // Load a texture atlas
  // After that, loading an image that is already in the atlas creates a texture object referencing
  // the atlas instead of loading it from a file
@@ -147,13 +141,6 @@ uses SysUtils, Apus.Lib, Apus.Strings, Apus.Geom3D, Types,
 
 const
   max_subimages = 5000;
-
-type
-  TMipLevelData=record
-    width,height:integer;
-    pitch:integer;
-    data:PByte;
-  end;
 
 var
   atlases:array[1..50] of TTexture;
@@ -305,83 +292,6 @@ begin
  except
   on e:Exception do raise EError.Create('Failed to load atlas '+fname+': '+ExceptionMsg(e));
  end;
-end;
-
-function LoadTexture(fname:string8;downscale:single;format:TImagePixelFormat=ipfNone;saveDDS:boolean=true):TTexture;
-var
- i,j:integer;
- tex:TTexture;
- buf:ByteArray;
- conversion:boolean;
- width,height:integer;
- levels:array[0..12] of TMipLevelData; // DDS mip levels staged for upload
- sp,dp:PByte;
- ftype:integer;
-begin
- // TODO: either implement the advertised conversion/downscale/saveDDS pipeline
- // or narrow this API to the DDS-only path that is actually supported.
- fname:=fname.ToUpper;
- ftype:=0;
- if pos('.DDS',fname)>0 then ftype:=1;
- if pos('.',fname)=0 then begin
-  if Files.Exists(fname+'.dds') then begin
-   fname:=fname+'.dds'; ftype:=1;
-  end;
- end;
- if ftype=0 then raise EError.Create('Unsupported texture type: '+fname);
- // stage 1 - load the source file and its parameters into a buffer
- if ftype=1 then begin
-  // load DDS
-  buf:=Files.LoadAsBytes(fname);
-  CheckImageFormat(buf);
-  if format=ipfNone then format:=imgInfo.format;
-  AdjustFormat(format);
-  conversion:=(format<>imginfo.format) or (imgInfo.miplevels<3);
-  if conversion then
-   raise EError.Create('LoadTexture conversion path is not implemented safely for '+fname);
-  if imgInfo.miplevels>length(levels) then
-   raise EError.Create('Too many mip levels in '+fname+': '+IntToStr(imgInfo.miplevels));
-  if not conversion then begin
-   width:=imgInfo.width;
-   height:=imgInfo.height;
-   if format in [ipfDXT1..ipfDXT3] then begin
-    width:=width div 4;
-    height:=height div 4;
-   end;
-   sp:=@buf[0]; inc(sp,128);
-   for i:=0 to imginfo.miplevels-1 do begin
-    if width=0 then width:=1;
-    if height=0 then height:=1;
-    levels[i].width:=width;
-    levels[i].height:=height;
-    levels[i].data:=sp;
-    levels[i].pitch:=width*pixelSize[format] div 8;
-    inc(sp,levels[i].pitch*height);
-    width:=width div 2; height:=height div 2;
-   end;
-  end; // conversion
- end else
- /// TODO: load other file types
- ;
- // stage 2 - create the texture
- tex:=AllocImage(imginfo.width,imginfo.height,format,
-   aiTexture+aiAutoMipmap+aiPow2,fname) as TTexture;
-
- // stage 3 - upload data into the texture
- for i:=0 to tex.mipmaps-1 do begin
-  // upload i-th level
-  tex.Lock(i);
-  // copy levels[i] content
-  sp:=levels[i].data;
-  dp:=tex.data;
-  for j:=0 to levels[i].height-1 do begin
-   move(sp^,dp^,levels[i].pitch);
-   inc(sp,levels[i].pitch);
-   inc(dp,tex.pitch);
-  end;
-  tex.Unlock;
- end;
- result:=tex;
 end;
 
 function NormalMapFromHeight(heightMap:TTexture;strength:single;wrap:boolean):TTexture;
@@ -551,9 +461,31 @@ function TPreparedFileImage.TakePixels:TRawImage;
   fPixels:=nil;
  end;
 
+// Copy the mip chain of a DDS file into the texture levels as is (DXT blocks can't be
+// converted). The levels follow each other after the header, each half the previous size.
+procedure CopyDDSLevels(tex:TTexture;const data:ByteArray;levels:integer;const fname:String8);
+ var
+  level,offset,size:integer;
+ begin
+  offset:=4+124; // 'DDS ' and the fixed-size header
+  for level:=0 to levels-1 do begin
+   tex.Lock(level); // allocates the level storage and its pitch
+   try
+    size:=tex.pitch*((Max(tex.height shr level,1)+3) div 4); // rows of 4x4 blocks
+    if offset+size>length(data) then
+     raise EError.Create('DDS mip chain is truncated: '+fname);
+    move(data[offset],tex.data^,size);
+   finally
+    tex.Unlock;
+   end;
+   inc(offset,size);
+  end;
+ end;
+
 function TPreparedFileImage.CreateTexture(flags:cardinal;forceFormat:TImagePixelFormat):TTexture;
  var
   aFlags:cardinal;
+  levels:integer;
   img:TRawImage;
  begin
   if (fData=nil) and (fPixels=nil) then
@@ -570,6 +502,9 @@ function TPreparedFileImage.CreateTexture(flags:cardinal;forceFormat:TImagePixel
    if fInfo.format in [ipfXRGB,ipfRGB,ipf555,ipf565] then forceFormat:=ipfXRGB
     else forceFormat:=ipfARGB;
   AdjustFormat(forceFormat);
+  // DDS holds DXT blocks only (see CheckImageFormat): they are copied, never converted
+  if (fFormat=ifDDS) and (forceFormat<>fInfo.format) then
+   raise EError.Create('Can''t convert compressed image '+fPath+' to '+PixFmt2Str(forceFormat));
 
   // 2. STORAGE
   if Bits.HasAll(flags,liffSysMem) then aFlags:=aiSysMem else aFlags:=0;
@@ -578,30 +513,41 @@ function TPreparedFileImage.CreateTexture(flags:cardinal;forceFormat:TImagePixel
   if Bits.HasAll(flags,liffSRGB) then aFlags:=aFlags or aiTexture or aiSRGB;
   if Bits.HasAll(flags,liffPow2) then aFlags:=aFlags or aiTexture or aiPow2;
   if Bits.HasAll(flags,liffMipMaps) then aFlags:=aFlags or aiTexture or aiAutoMipmap; // NPOT mip chains are baseline: no padding
-  // a file with a mip chain wants mipmaps: only level 0 is loaded, the rest is generated
-  if fInfo.miplevels>1 then aFlags:=aFlags or aiAutoMipmap;
+  levels:=1;
+  if fFormat=ifDDS then begin
+   // the file's own mip chain; compressed textures can't generate one anyway
+   levels:=Clamp(integer(fInfo.miplevels),1,Log2i(Max(fInfo.width,fInfo.height)+1)); // a full chain ends at 1 pixel
+   aFlags:=aFlags and not aiAutoMipmap;
+  end else
+  if fInfo.miplevels>1 then // PVR: only level 0 is read, the rest is generated
+   aFlags:=aFlags or aiAutoMipmap;
   aFlags:=aFlags or (flags and $FF0000); // keep some flags
   // Non-unique label: file identity lives in the source registry (src), not in the
   // name registry, so a private copy of the same file never collides
-  result:=AllocImage(fInfo.width,fInfo.height,forceFormat,aFlags,'_'+TTexture.SourceKey(fPath)) as TTexture;
+  result:=AllocImage(fInfo.width,fInfo.height,levels-1,forceFormat,aFlags,
+    '_'+TTexture.SourceKey(fPath)) as TTexture;
 
   // 3. PIXELS
   try
-   result.Lock(0);
-   try
-    img:=result.GetRawImage;
+   if fFormat=ifDDS then
+    CopyDDSLevels(result,fData,levels,fPath)
+   else begin
+    result.Lock(0);
     try
-     if fPixels<>nil then
-      img.CopyPixelDataFrom(fPixels)
-     else begin
-      DecodeImageSource(fFormat,fData,img,false);
-      ApplyRawAlpha(img,fRawAlpha,fPath);
+     img:=result.GetRawImage;
+     try
+      if fPixels<>nil then
+       img.CopyPixelDataFrom(fPixels)
+      else begin
+       DecodeImageSource(fFormat,fData,img,false);
+       ApplyRawAlpha(img,fRawAlpha,fPath);
+      end;
+     finally
+      img.Free;
      end;
     finally
-     img.Free;
+     result.Unlock;
     end;
-   finally
-    result.Unlock;
    end;
    // Frozen content is the default: only immutable textures can be shared
    if not Bits.HasAll(flags,liffAllowChange) then result.MakeImmutable;
@@ -614,7 +560,7 @@ function TPreparedFileImage.CreateTexture(flags:cardinal;forceFormat:TImagePixel
 // Can an already loaded texture serve this request? Only frozen content is shared,
 // thread-local textures never are, and the storage settings must match the ones the
 // first loader chose (format, clamp mode, power-of-two storage). Mipmaps that were not
-// asked for do no harm (a file with a mip chain gets them anyway).
+// asked for do no harm (a file with a mip chain brings its own).
 function ShareableImage(tex:TTexture;flags:cardinal;forceFormat:TImagePixelFormat):boolean;
  var
   wantClamp,wantMips:boolean;
@@ -625,7 +571,7 @@ function ShareableImage(tex:TTexture;flags:cardinal;forceFormat:TImagePixelForma
     (tex.pixelFormat<>forceFormat) then exit(false);
   wantClamp:=not Bits.HasAll(flags,liffTexture); // as CreateTexture chooses aiClampUV
   wantMips:=Bits.HasAll(flags,liffMipMaps);
-  result:=(wantClamp=tex.HasFlag(tfClamped)) and (tex.HasFlag(tfAutoMipMap) or not wantMips) and
+  result:=(wantClamp=tex.HasFlag(tfClamped)) and ((tex.mipmaps>0) or not wantMips) and
     (Bits.HasAll(flags,liffSRGB)=tex.HasFlag(tfSRGB)) and
     ((flags and (liffPow2 or liffSysMem))=(tex.loadRequest.flags and (liffPow2 or liffSysMem)));
  end;
