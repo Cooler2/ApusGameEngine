@@ -78,9 +78,9 @@ Full table with descriptions: `Base/README.md`; per-module build/test status: `B
 - **Animation**: AnimatedValues, Tweenings
 - **Network**: Socket, TCP, HttpRequests, HttpServer, WebSocket, GeoIP (Network - deprecated)
 - **Platform**: Android
-- **Utilities**: Utils, Files, Log, Logging, Threads, Profiling, StackTrace, CPU, MemoryLeakUtils
+- **Utilities**: Utils, Files, Log, Logging, Threads, WorkPool, Profiling, StackTrace, CPU, MemoryLeakUtils
 - **Specialized**: Crypto, RSA, Database, Translation, HtmlTree, Config, ControlFiles, Publics
-- **Auxiliary**: Compress, ProdCons, Huffman, ADPCM, LongMath, RegExpr, SCGI
+- **Auxiliary**: Compress, Huffman, ADPCM, LongMath, RegExpr, SCGI
 
 Foundation modules (Core, Types, Conv, Strings, Log, Threads, Files) have no dependencies on the
 higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintroduce them.
@@ -119,7 +119,7 @@ higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintr
 
 **Existing tests:**
 - `Base/tests/Test*.dpr` - one per Base module area (Core, Conv, Strings, Types, Containers, HashMaps,
-  Files, Config, EventMan, Threads, Tweenings, Geom2D, Geom3D, Spatial, Colors, GfxFilters, GfxFormats, GlyphCache,
+  Files, Config, EventMan, Threads, WorkPool, Tweenings, Geom2D, Geom3D, Spatial, Colors, GfxFilters, GfxFormats, GlyphCache,
   Compress, TCP, HttpServer, WebSocket); `Bench*.dpr` - benchmarks
 - `tests/` - engine tests: `TestStyle`, `TestUIHint`, `TestUIResize`, `TestUIScript`, `TestUIInspector`, `TestWindowLock`, `TestVirtualMouse`, `TestNinePatch`, `TestSurface`, `TestGpuLayout`, `TestMesh3D`, `TestMeshOps`,
   `TestMeshShapes`, `TestObjMesh`, `TestAemLoader`, `TestHttpGameClient`, `TestUdpTransport`, `TestTextEffects`, `TestTextFXStyle`, `TestTextMetrics`, `TestBlendModes`, `TestFill`, `TestFillShapes`, `TestStyleFill`, `TestPixelGrid`, `TestBlitScaled`, `TestCulling`, `TestSceneEffectBuffers`, `TestWindowSceneShow`, `TestImageReload`, `TestTextureUnits`, `TestTextureNPOT`

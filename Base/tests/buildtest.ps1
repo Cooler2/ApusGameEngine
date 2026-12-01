@@ -89,7 +89,7 @@ Build-Module 'Apus.Socket'
 Build-Module 'Apus.Images'
 Build-Module 'Apus.GfxFilters'
 Build-Module 'Apus.Regions'
-Build-Module 'Apus.ProdCons'
+Build-Module 'Apus.WorkPool'
 Build-Module 'Apus.Huffman'
 
 # === Level 6: Network and files ===

@@ -44,7 +44,7 @@ uses
   Apus.Images,
   Apus.GfxFilters,
   Apus.Regions,
-  Apus.ProdCons,
+  Apus.WorkPool,
   Apus.Huffman,
 
   // Level 6: Network and files

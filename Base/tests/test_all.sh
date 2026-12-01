@@ -22,6 +22,7 @@ TESTS=(
   Config
   EventMan
   Threads
+  WorkPool
   Tweenings
   Types
   Geom2D

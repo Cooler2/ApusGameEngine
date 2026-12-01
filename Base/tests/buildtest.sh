@@ -83,7 +83,7 @@ build Apus.Socket
 build Apus.Images
 build Apus.GfxFilters
 build Apus.Regions
-build Apus.ProdCons
+build Apus.WorkPool
 build Apus.Huffman
 
 # === Level 6: Network and files ===

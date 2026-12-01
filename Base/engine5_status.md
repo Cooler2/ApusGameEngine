@@ -132,7 +132,6 @@ tests or the engine.
 | `Apus.LongMath` | Win/Linux/macOS | - |  |
 | `Apus.MemoryLeakUtils` | Win/Linux/macOS | - |  |
 | `Apus.Network` | not in sweep | - | Deprecated (prefer `Apus.Socket`); kept only for `Apus.Engine.UdpTransport`, which `tests/TestUdpTransport` compiles. |
-| `Apus.ProdCons` | Win/Linux/macOS | - |  |
 | `Apus.Profiling` | Win | - | Not built on Linux/macOS: the implementation uses the `Windows` unit. |
 | `Apus.Publics` | Win/Linux/macOS | - |  |
 | `Apus.RSA` | Win/Linux/macOS | - |  |
@@ -152,6 +151,7 @@ tests or the engine.
 | `Apus.UnicodeFont` | Win/Linux/macOS | - |  |
 | `Apus.Utils` | Win/Linux/macOS | - |  |
 | `Apus.VertexLayout` | Win/Linux/macOS | - |  |
+| `Apus.WorkPool` | Win/Linux/macOS | TestWorkPool | Keyed priority work queue on on-demand worker threads; replaces `Apus.ProdCons`. |
 | `Apus.WebSocket` | not in sweep | TestWebSocket | RFC 6455 codec and connection state without sockets (handshake, frames, `TWsSession`); not wired to a transport yet. |
 
 ## Historical summary — created in engine5 refactoring

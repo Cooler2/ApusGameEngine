@@ -31,6 +31,7 @@ test.bat Strings      → runs TestStrings
 | `Config` | Configuration documents (`Apus.Config`): CTL3/CTL2/JSON parsing, typing, saving, reloading |
 | `EventMan` | Event system |
 | `Threads` | Threading primitives |
+| `WorkPool` | Worker pool: priorities, key merging, cancel, capacity, stress |
 | `Tweenings` | Tweening interpolation, delays, interruptions |
 | `Types` | Base types, buffers, bit streams |
 | `Geom2D` | 2D geometry |

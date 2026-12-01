@@ -4,6 +4,43 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## WorkPool replaces ProdCons (2026-12-02)
+
+`Apus.ProdCons` (`TProducerConsumer`, `TProducerConsumerFIFO`, `TProducerConsumerPriority`)
+is removed. `Apus.WorkPool.TWorkPool` takes its place:
+
+- no subclass: the handler is a method or a procedure passed to the constructor;
+- an item is `key:int64` + `priority:single` + `data:pointer`; `TDataItem.data`/`value`/`ptr`
+  map to `key`/`priority`/`data`. Higher priority runs first, equal ones in FIFO order, so the
+  FIFO pool is just "all priorities equal";
+- a repeated `Add` with the same key replaces the pending item (old data goes to `OnDrop`),
+  and one key never runs in two threads at once: client-side "already queued" flags are not
+  needed. `State(key)` tells pending/running;
+- `Cancel(key)`, `CancelAll`, `WaitIdle`, `OnDrop` for items that leave unprocessed;
+- the buffer is unbounded by default (`capacity` limits it; `Add(...,waitMs)` waits for room
+  without spinning); workers start on demand and exit after `IdleTimeout`;
+- `UpdatePriorities(func)` is `Reprioritize(func)`, and it takes a method too;
+- thread priority (`SetThreadPriority`) is not supported yet; workers run at normal priority.
+
+```pascal
+// was: TMapLighter=class(TProducerConsumerPriority) ... override Process
+//      lighter:=TMapLighter.Create(10000,CPUCount-1);
+//      item.data:=PackBytes(u,v,stage,0); item.value:=prio; lighter.Produce(item);
+//      lighter.UpdatePriorities(CalcBlockPriority);
+lighter:=TWorkPool.Create('MapLighter',processor.Process,-1); // all cores but one
+lighter.Add(PackBytes(u,v,stage,0),CalcBlockPriority(u,v,stage)); // merges repeats
+lighter.Reprioritize(processor.CalcPriority);
+```
+
+## Threads: `TCondVar`; `TLightweightEvent` without polling (2026-12-02)
+
+- `TCondVar`: condition variable over `TLock` (`Wait(lock,timeout)`, `Signal`, `Broadcast`).
+  The lock must be held exactly once; always wait in a loop that rechecks the condition.
+- `TLightweightEvent.WaitFor` no longer polls with `Sleep(1)` on Linux/macOS (futex on Linux,
+  pthread condition variables elsewhere) and no longer returns early on a spurious wake-up:
+  `true` means the event is set. This replaces the note of 2026-12-01 below.
+- `TLock.Enter/Leave` are unchanged; their bookkeeping moved into two private helpers.
+
 ## Threads: `TLightweightEvent` releases every waiter (2026-12-01)
 
 - `SetEvent` wakes all threads blocked in `WaitFor` on Windows (`WakeByAddressAll`); it woke

@@ -40,13 +40,13 @@ type
   end;
 
   // Queue an image file for background preparation. A name without extension selects
-  // its file as LoadImageFromFile does. Workers start when there is work and exit when
-  // the queue is empty. The file is always read: sharing with already loaded images
+  // its file as LoadImageFromFile does. Workers (a TWorkPool) start when there is work and
+  // exit after a while without it. The file is always read: sharing with already loaded images
   // happens when the result is taken as a texture.
   function RequestImage(const fname:String8):IImageRequest;
 
 implementation
-uses SysUtils, Apus.Threads;
+uses SysUtils, Apus.Threads, Apus.WorkPool;
 
 const
   MAX_WORKERS=2;
@@ -76,12 +76,14 @@ type
     procedure Prepare;
   end;
 
+  // OnDrop of the pool needs a method: a class method serves without an instance
+  TQueueHooks=class
+    class procedure Drop(const item:TWorkItem);
+  end;
+
 var
-  lock:TLock; // the queue, the worker slots and the state of every request
-  pending:array of IQueuedImage; // FIFO
-  workers:array[1..MAX_WORKERS] of IThread;
-  busy:array[1..MAX_WORKERS] of boolean; // a worker runs in this slot
-  stopped:boolean;
+  lock:TLock; // the pool reference and the state of every request
+  pool:TWorkPool; // FIFO (all priorities equal); nil once stopped
 
 constructor TImageRequest.Create(const name:String8);
 begin
@@ -210,92 +212,66 @@ begin
   prepared.Free; // cancelled meanwhile
 end;
 
-// Takes jobs until the queue is empty, then frees its slot and exits
-function LoadWorker(ctx:TThreadContext):UIntPtr;
-var
-  slot:integer;
-  job:IQueuedImage;
+// A queued item holds one reference to its request in item.data: these take it over
+function TakeJob(const item:TWorkItem):IQueuedImage;
 begin
-  result:=0;
-  slot:=integer(UIntPtr(ctx.Parameter));
-  repeat
-    lock.Enter;
-    try
-      if stopped or (length(pending)=0) then begin
-        busy[slot]:=false;
-        exit;
-      end;
-      job:=pending[0];
-      Delete(pending,0,1);
-    finally
-      lock.Leave;
-    end;
-    job.Prepare;
-    job:=nil;
-  until false;
+  result:=nil;
+  pointer(result):=item.data;
 end;
 
-// Start one more worker if the queued jobs outnumber the running ones. Caller holds the lock.
-procedure AddWorkerIfNeeded;
-var
-  i,running:integer;
+// Worker thread: prepare one request
+procedure PrepareJob(const item:TWorkItem);
 begin
-  running:=0;
-  for i:=1 to MAX_WORKERS do
-    if busy[i] then inc(running);
-  if length(pending)<=running then exit;
-  for i:=1 to MAX_WORKERS do
-    if not busy[i] then begin
-      busy[i]:=true;
-      workers[i]:=Thread.Start('ImageLoad%',TThreadFunc(@LoadWorker),pointer(UIntPtr(i)));
-      exit;
-    end;
+  TakeJob(item).Prepare;
+end;
+
+// Dropped unprocessed (only when the pool is destroyed)
+class procedure TQueueHooks.Drop(const item:TWorkItem);
+begin
+  TakeJob(item).Cancel;
 end;
 
 function RequestImage(const fname:String8):IImageRequest;
 var
   job:IQueuedImage;
+  ref:pointer;
   accepted:boolean;
 begin
   job:=TImageRequest.Create(fname);
   result:=job;
+  ref:=nil;
+  IQueuedImage(ref):=job; // the reference the queued item holds
   lock.Enter;
   try
-    accepted:=not stopped;
-    if accepted then begin
-      SetLength(pending,length(pending)+1);
-      pending[high(pending)]:=job;
-      AddWorkerIfNeeded;
-    end;
+    accepted:=(pool<>nil) and pool.Add(0,0,ref);
   finally
     lock.Leave;
   end;
-  if not accepted then job.Cancel;
+  if not accepted then begin
+    IQueuedImage(ref):=nil;
+    job.Cancel;
+  end;
 end;
 
 procedure StopWorkers;
 var
-  i:integer;
-  jobs:array of IQueuedImage;
+  p:TWorkPool;
 begin
   lock.Enter;
   try
-    stopped:=true;
-    jobs:=pending;
-    pending:=nil;
+    p:=pool;
+    pool:=nil;
   finally
     lock.Leave;
   end;
-  for i:=0 to high(jobs) do jobs[i].Cancel;
-  for i:=1 to MAX_WORKERS do
-    if workers[i]<>nil then begin
-      workers[i].Wait;
-      workers[i]:=nil;
-    end;
+  // outside the lock: running workers need it to finish their requests
+  p.Free; // pending requests are cancelled through OnDrop
 end;
 
 initialization
   lock.Init('ImgLoadQueue');
+  pool:=TWorkPool.Create('ImageLoad',PrepareJob,MAX_WORKERS);
+  pool.OnDrop:=TQueueHooks.Drop;
 finalization
   StopWorkers;
   lock.Cleanup;
