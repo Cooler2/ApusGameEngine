@@ -439,6 +439,309 @@ begin
   EndTest;
 end;
 
+// ============================================================================
+// TLightweightEvent (several waiters, timing) and TCondVar
+// ============================================================================
+
+var
+  evShared:TLightweightEvent;
+  evReleased:integer; // waiters that saw the event set (atomic)
+
+  cvLock:TLock;
+  cvFlag:TCondVar;              // "cvFlagSet became true"
+  cvHasWork,cvHasRoom:TCondVar; // bounded queue conditions
+  cvFlagSet:boolean;            // under cvLock
+  cvWoken:integer;              // waiters that saw cvFlagSet (under cvLock)
+  // bounded queue for the producer/consumer test (under cvLock)
+  cvQueue:array[0..7] of integer;
+  cvQHead,cvQCount:integer;
+  cvProducersLeft:integer;
+  cvConsumedSum:int64;
+  cvConsumedCount:integer;
+  cvTimeouts:integer; // waits that timed out where a wakeup was due: lost wakeups
+
+const
+  CV_ITEMS_PER_PRODUCER=20000;
+  CV_SLICE=2000; // a correct wakeup arrives long before this; a lost one shows up as a timeout
+
+function EventWaiter(ctx:TThreadContext):UIntPtr;
+begin
+  if evShared.WaitFor(5000) then Atomic.Inc(evReleased);
+  result:=0;
+end;
+
+function EventSetter(ctx:TThreadContext):UIntPtr;
+begin
+  Sleep(50);
+  evShared.SetEvent;
+  result:=0;
+end;
+
+// Waits for cvFlagSet in one long slice: a lost Signal/Broadcast would take CV_SLICE ms
+function FlagWaiter(ctx:TThreadContext):UIntPtr;
+var
+  deadline:int64;
+begin
+  deadline:=GetTickCount64+5000;
+  cvLock.Enter;
+  while not cvFlagSet and (GetTickCount64<deadline) do
+    cvFlag.Wait(cvLock,CV_SLICE);
+  if cvFlagSet then inc(cvWoken);
+  cvLock.Leave;
+  result:=0;
+end;
+
+function QueueProducer(ctx:TThreadContext):UIntPtr;
+var
+  i:integer;
+begin
+  for i:=1 to CV_ITEMS_PER_PRODUCER do begin
+    cvLock.Enter;
+    while cvQCount=length(cvQueue) do
+      if not cvHasRoom.Wait(cvLock,CV_SLICE) then inc(cvTimeouts);
+    cvQueue[(cvQHead+cvQCount) mod length(cvQueue)]:=i;
+    inc(cvQCount);
+    cvHasWork.Signal; // one item - one consumer
+    cvLock.Leave;
+  end;
+  cvLock.Enter;
+  dec(cvProducersLeft);
+  if cvProducersLeft=0 then cvHasWork.Broadcast; // idle consumers must see the end
+  cvLock.Leave;
+  result:=0;
+end;
+
+function QueueConsumer(ctx:TThreadContext):UIntPtr;
+begin
+  cvLock.Enter;
+  repeat
+    while (cvQCount=0) and (cvProducersLeft>0) do
+      if not cvHasWork.Wait(cvLock,CV_SLICE) then inc(cvTimeouts);
+    if cvQCount=0 then break; // producers finished and the queue is drained
+    inc(cvConsumedSum,cvQueue[cvQHead]);
+    inc(cvConsumedCount);
+    cvQHead:=(cvQHead+1) mod length(cvQueue);
+    dec(cvQCount);
+    cvHasRoom.Signal; // one slot - one producer
+  until false;
+  cvLock.Leave;
+  result:=0;
+end;
+
+// SetEvent must release every waiter, not just one (regression: WakeByAddressSingle)
+procedure TestLightweightEventWaiters;
+var
+  th:array[0..3] of IThread;
+  i:integer;
+  t:int64;
+begin
+  StartTest('TLightweightEvent: SetEvent releases all waiters');
+  evShared.Init;
+  evReleased:=0;
+  for i:=0 to high(th) do
+    th[i]:=Thread.Start('EventWaiter%',TThreadFunc(@EventWaiter));
+  Sleep(50); // let them block
+  t:=GetTickCount64;
+  evShared.SetEvent;
+  for i:=0 to high(th) do th[i].Wait(3000);
+  Check(evReleased=length(th),'all waiters must be released, got '+IntToStr(evReleased));
+  Check(GetTickCount64-t<1000,'waiters must be released promptly');
+  EndTest;
+end;
+
+procedure TestLightweightEventTiming;
+var
+  th:IThread;
+  t,elapsed:int64;
+  ok:boolean;
+begin
+  StartTest('TLightweightEvent: set during wait, timeouts');
+  evShared.Init;
+  // set in the middle of a wait: returns true early
+  th:=Thread.Start('EventSetter',TThreadFunc(@EventSetter));
+  t:=GetTickCount64;
+  ok:=evShared.WaitFor(3000);
+  elapsed:=GetTickCount64-t;
+  th.Wait(3000);
+  Check(ok,'WaitFor must succeed when the event is set during the wait');
+  Check(elapsed<1000,'WaitFor must return soon after SetEvent, took '+IntToStr(elapsed));
+  // after ResetEvent a wait times out again, not much earlier or later than asked
+  evShared.ResetEvent;
+  t:=GetTickCount64;
+  ok:=evShared.WaitFor(100);
+  elapsed:=GetTickCount64-t;
+  Check(not ok,'WaitFor must time out after ResetEvent');
+  Check(elapsed>=80,'WaitFor(100) returned too early: '+IntToStr(elapsed));
+  Check(elapsed<600,'WaitFor(100) returned too late: '+IntToStr(elapsed));
+  Check(not evShared.WaitFor(0),'WaitFor(0) on a reset event must return false at once');
+  EndTest;
+end;
+
+procedure TestCondVarTimeout;
+var
+  t,elapsed:int64;
+  ok:boolean;
+begin
+  StartTest('TCondVar: timeout keeps the lock');
+  cvLock.Init('CondLock',100);
+  cvFlag.Init;
+  cvLock.Enter;
+  t:=GetTickCount64;
+  ok:=cvFlag.Wait(cvLock,60);
+  elapsed:=GetTickCount64-t;
+  Check(not ok,'Wait without Signal must time out');
+  Check(elapsed>=45,'Wait(60) returned too early: '+IntToStr(elapsed));
+  Check(cvLock.IsLocked and (cvLock.GetOwner=GetCurrentThreadID),'the lock must be held again after Wait');
+  cvLock.Leave;
+  Check(not cvLock.IsLocked,'the lock must be free after Leave');
+  // a Signal with no waiters is not remembered (the protected data is the memory)
+  cvFlag.Signal;
+  cvLock.Enter;
+  ok:=cvFlag.Wait(cvLock,30);
+  cvLock.Leave;
+  Check(not ok,'a Signal with no waiters must not wake a later Wait');
+  cvFlag.Cleanup;
+  cvLock.Cleanup;
+  EndTest;
+end;
+
+// Signal wakes one waiter, Broadcast wakes all of them
+procedure TestCondVarSignalBroadcast;
+var
+  th:array[0..3] of IThread;
+  i:integer;
+  t:int64;
+begin
+  StartTest('TCondVar: Signal and Broadcast');
+  cvLock.Init('CondLock',100);
+  cvFlag.Init;
+  // Signal: one waiter
+  cvFlagSet:=false;
+  cvWoken:=0;
+  th[0]:=Thread.Start('FlagWaiter%',TThreadFunc(@FlagWaiter));
+  Sleep(50); // let it block
+  t:=GetTickCount64;
+  cvLock.Enter;
+  cvFlagSet:=true;
+  cvFlag.Signal;
+  cvLock.Leave;
+  th[0].Wait(5000);
+  Check(cvWoken=1,'Signal: the waiter must see the flag');
+  Check(GetTickCount64-t<1000,'Signal: the waiter must wake promptly');
+  // Broadcast: all waiters
+  cvFlagSet:=false;
+  cvWoken:=0;
+  for i:=0 to high(th) do
+    th[i]:=Thread.Start('FlagWaiter%',TThreadFunc(@FlagWaiter));
+  Sleep(50);
+  t:=GetTickCount64;
+  cvLock.Enter;
+  cvFlagSet:=true;
+  cvFlag.Broadcast;
+  cvLock.Leave;
+  for i:=0 to high(th) do th[i].Wait(5000);
+  Check(cvWoken=length(th),'Broadcast: all waiters must wake, got '+IntToStr(cvWoken));
+  Check(GetTickCount64-t<1000,'Broadcast: waiters must wake promptly');
+  cvFlag.Cleanup;
+  cvLock.Cleanup;
+  EndTest;
+end;
+
+// Bounded queue with two conditions on one lock: every item arrives exactly once, no lost wakeups
+procedure TestCondVarProducerConsumer;
+var
+  th:array[0..4] of IThread;
+  i:integer;
+  n:int64;
+begin
+  StartTest('TCondVar: bounded queue, 2 producers / 3 consumers');
+  cvLock.Init('CondQueue',100);
+  cvHasWork.Init;
+  cvHasRoom.Init;
+  cvQHead:=0;
+  cvQCount:=0;
+  cvProducersLeft:=2;
+  cvConsumedSum:=0;
+  cvConsumedCount:=0;
+  cvTimeouts:=0;
+  for i:=0 to 2 do th[i]:=Thread.Start('QueueConsumer%',TThreadFunc(@QueueConsumer));
+  for i:=3 to 4 do th[i]:=Thread.Start('QueueProducer%',TThreadFunc(@QueueProducer));
+  for i:=0 to high(th) do th[i].Wait(30000);
+  n:=CV_ITEMS_PER_PRODUCER;
+  Check(cvConsumedCount=2*n,'all items must be consumed: '+IntToStr(cvConsumedCount));
+  Check(cvConsumedSum=n*(n+1),'each item must be consumed once (sum)');
+  Check(cvTimeouts=0,'lost wakeups: '+IntToStr(cvTimeouts)+' waits timed out');
+  cvHasWork.Cleanup;
+  cvHasRoom.Cleanup;
+  cvLock.Cleanup;
+  EndTest;
+end;
+
+// Wait checks the lock state and keeps the debug lock-order tracking consistent
+procedure TestCondVarLockChecks;
+var
+  outer,inner:TLock;
+  cond:TCondVar;
+  raised,saved:boolean;
+begin
+  StartTest('TCondVar: lock checks and debug tracking');
+  cond.Init;
+  outer.Init('CvOuter',10);
+  inner.Init('CvInner',20);
+  {$IFOPT C+}
+  // recursive hold: Wait would sleep with the lock still taken
+  outer.Enter;
+  outer.Enter;
+  raised:=false;
+  try
+    cond.Wait(outer,10);
+  except
+    raised:=true;
+  end;
+  Check(raised,'Wait with a recursively held lock must fail (ASSERT)');
+  outer.Leave;
+  outer.Leave;
+  Check(not outer.IsLocked,'the lock must be free after the failed Wait');
+  {$ENDIF}
+  saved:=debugCriticalSections;
+  debugCriticalSections:=true;
+  try
+    // the lock chain survives a wait: no level or order errors afterwards
+    raised:=false;
+    try
+      outer.Enter;
+      cond.Wait(outer,10);
+      inner.Enter; // the level check sees outer (10) as the innermost lock: 20 is fine
+      inner.Leave;
+      outer.Leave; // out-of-order error here if the chain was broken
+    except
+      raised:=true;
+    end;
+    Check(not raised,'Wait must keep the debug lock chain intact');
+    // waiting on the outer lock while an inner one is held is reported
+    outer.Enter;
+    inner.Enter;
+    raised:=false;
+    try
+      cond.Wait(outer,10);
+    except
+      on EError do raised:=true;
+    end;
+    Check(raised,'Wait on an outer lock with an inner one held must be reported');
+    try
+      inner.Leave; // the chain is already broken by the reported misuse
+    except
+    end;
+    outer.Leave;
+  finally
+    debugCriticalSections:=saved;
+  end;
+  outer.Cleanup;
+  inner.Cleanup;
+  cond.Cleanup;
+  EndTest;
+end;
+
 // Same as TestLockBasic but using a differently-named lock (redundant, kept for coverage).
 procedure TestCritSectFunctions;
 var
@@ -1062,6 +1365,14 @@ begin
     TestRWLock;
     TestRWLockD;
     TestLightweightEvent;
+    TestLightweightEventWaiters;
+    TestLightweightEventTiming;
+
+    // Condition variable tests
+    TestCondVarTimeout;
+    TestCondVarSignalBroadcast;
+    TestCondVarProducerConsumer;
+    TestCondVarLockChecks;
 
     // Utility tests
     TestWaitFor;

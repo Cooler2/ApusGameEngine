@@ -11,6 +11,7 @@
 //
 // Contains: TLock (critical section with debug), TRWLock (cross-platform RW-lock, lean),
 // TRWLockD (RW-lock with debug: name, caller tracking, assertions), TLightweightEvent,
+// TCondVar (condition variable over TLock),
 // Thread scope (Register/Unregister/Ping/GetName), WaitFor utility, deadlock detection via level checking.
 //
 // Copyright (C) 2004-2026 Ivan Polyacov, Apus Software (ivan@apus-software.com)
@@ -51,6 +52,10 @@ type
     function GetSysLockCount:integer; inline;
     function GetSysOwner:TThreadIdent; inline;
     function GetOwningThread:TThreadIdent; inline;
+    // bookkeeping right after the OS lock is taken / right before it is released
+    // (shared by Enter/Leave and TCondVar.Wait, which releases and retakes the OS lock itself)
+    procedure Acquired(callerAddr:pointer; threadID:TThreadIdent);
+    function Releasing:PLock; // returns the innermost lock if this one is left out of order
   public
     name:String8;       // section name
     procedure Init(const aName:String8; aLevel:integer=100);
@@ -121,7 +126,13 @@ type
    procedure LeaveWrite;
   end;
 
-  // Lightweight event using WaitOnAddress (Win10+) or futex (Linux)
+  // Lightweight manual-reset event: SetEvent releases EVERY waiter, the event stays set until
+  // ResetEvent. Meant for one-shot "done" signals (thread finished, request completed).
+  // Everything written before SetEvent is visible after a successful WaitFor.
+  // No OS object: Init is required (a forgotten Init on heap memory usually "works" by luck).
+  // Waits without polling: WaitOnAddress (Windows 8+), futex (Linux/Android), a shared table
+  // of pthread condition variables (macOS, iOS, other Unix).
+  // For "wake one waiter" (worker pools) use TCondVar, not this type.
   TLightweightEvent=record
   private
     state:integer; // 0=reset, 1=set
@@ -129,7 +140,34 @@ type
     procedure Init;
     procedure SetEvent;
     procedure ResetEvent;
+    // Returns true if the event is set, false on timeout (never returns early on a spurious wakeup)
     function WaitFor(timeoutMs:cardinal=$FFFFFFFF):boolean;
+  end;
+
+  // Condition variable bound to a TLock: lets a thread sleep until some condition over data
+  // protected by that lock changes. Wait atomically releases the lock and sleeps, then
+  // reacquires the lock before returning. Keeps no state: a Signal with no waiters is lost,
+  // the "memory" is the protected data itself. Spurious wakeups are possible: always wait in
+  // a loop that rechecks the condition under the lock:
+  //   lock.Enter;
+  //   while not Condition do cond.Wait(lock);
+  //   ... lock.Leave;
+  // Use one TCondVar per distinct condition ("has work", "has room"), all on the same lock.
+  // Windows: CONDITION_VARIABLE; Unix: pthread_cond_t (monotonic clock on Linux/Android,
+  // relative wait on macOS). Init/Cleanup are required; don't copy an initialized TCondVar.
+  TCondVar=record
+  private
+    // Windows: the CONDITION_VARIABLE itself (pointer-sized); Unix: a heap pthread_cond_t
+    // (its type lives in unixtype, which the interface does not use)
+    cv:pointer;
+  public
+    procedure Init;
+    procedure Cleanup;
+    // The calling thread must hold lock exactly once (ASSERT): a recursive hold would keep the
+    // lock taken while sleeping. Returns false on timeout; true when woken (possibly spuriously)
+    function Wait(var lock:TLock; timeoutMs:cardinal=$FFFFFFFF):boolean;
+    procedure Signal;    // wake one waiter (if any)
+    procedure Broadcast; // wake all waiters
   end;
 
   {$SCOPEDENUMS ON}
@@ -264,6 +302,7 @@ implementation
 uses Classes, Apus.Strings, Apus.Conv, Apus.Log
     {$IFDEF UNIX}, unixtype, BaseUnix{$ENDIF}
     {$IFDEF LINUX}, Syscall{$ENDIF}
+    {$IF DEFINED(LINUX) OR DEFINED(ANDROID)}, Linux{$IFEND}
     {$IFDEF ANDROID}, Apus.Android{$ENDIF};
 
 const
@@ -277,7 +316,130 @@ function WaitOnAddress(Address:pointer; CompareAddress:pointer; AddressSize:Nati
   stdcall; external 'API-MS-Win-Core-Synch-l1-2-0.dll' name 'WakeByAddressSingle';
   procedure WakeByAddressAll(Address:pointer);
   stdcall; external 'API-MS-Win-Core-Synch-l1-2-0.dll' name 'WakeByAddressAll';
+
+// Condition variables (Vista+); own names: the Windows units declare them with differing types
+procedure WinInitCondVar(cv:pointer); stdcall; external 'kernel32.dll' name 'InitializeConditionVariable';
+function WinSleepCondVarCS(cv:pointer; cs:pointer; ms:DWORD):BOOL; stdcall; external 'kernel32.dll' name 'SleepConditionVariableCS';
+procedure WinWakeCondVar(cv:pointer); stdcall; external 'kernel32.dll' name 'WakeConditionVariable';
+procedure WinWakeAllCondVar(cv:pointer); stdcall; external 'kernel32.dll' name 'WakeAllConditionVariable';
 {$ENDIF}
+
+{$IFDEF UNIX}
+  {$IF DEFINED(LINUX) OR DEFINED(ANDROID)}
+// Timed waits run on CLOCK_MONOTONIC: changing the wall clock must not break timeouts
+function pthread_condattr_setclock(attr:Ppthread_condattr_t; clockID:cint):cint;
+  cdecl; external {$IFDEF ANDROID}'c'{$ELSE}'pthread'{$ENDIF};
+  {$ELSEIF DEFINED(DARWIN)}
+// macOS/iOS have no pthread_condattr_setclock: a relative wait does not depend on the wall clock
+function pthread_cond_timedwait_relative_np(cond:Ppthread_cond_t; mutex:Ppthread_mutex_t; reltime:Ptimespec):cint;
+  cdecl; external 'c';
+function clock_gettime(clockID:longint; timeSpec:Ptimespec):longint; cdecl; external 'c';
+  {$IFEND}
+{$ENDIF}
+
+{$IF DEFINED(LINUX)}
+const
+  FUTEX_WAIT_PRIVATE=128; // FUTEX_WAIT or FUTEX_PRIVATE_FLAG
+  FUTEX_WAKE_PRIVATE=129; // FUTEX_WAKE or FUTEX_PRIVATE_FLAG
+{$IFEND}
+
+// Monotonic milliseconds from the OS clock. Not CoreTime.Ticks: tests may override that one
+// (TIME_OVERRIDE), and a frozen clock would make every timed wait endless
+function MonoMs:int64;
+{$IFDEF MSWINDOWS}
+begin
+  result:=GetTickCount64;
+end;
+{$ELSE}
+var
+  ts:timespec;
+begin
+  clock_gettime({$IFDEF DARWIN}6{$ELSE}CLOCK_MONOTONIC{$ENDIF},@ts);
+  result:=int64(ts.tv_sec)*1000+ts.tv_nsec div 1000000;
+end;
+{$ENDIF}
+
+{$IFDEF UNIX}
+// Creates a condvar on the clock CondTimedWait computes deadlines with
+procedure InitCond(cond:Ppthread_cond_t);
+{$IF DEFINED(LINUX) OR DEFINED(ANDROID)}
+var
+  attr:pthread_condattr_t;
+begin
+  pthread_condattr_init(@attr);
+  pthread_condattr_setclock(@attr,CLOCK_MONOTONIC);
+  pthread_cond_init(cond,@attr);
+  pthread_condattr_destroy(@attr);
+end;
+{$ELSE}
+begin
+  pthread_cond_init(cond,nil);
+end;
+{$IFEND}
+
+// Waits on cond with mutex held (the caller rechecks its condition). False on timeout
+function CondTimedWait(cond:Ppthread_cond_t; mutex:Ppthread_mutex_t; timeoutMs:cardinal):boolean;
+var
+  ts:timespec;
+  res:cint;
+  {$IF NOT DEFINED(DARWIN) AND NOT DEFINED(LINUX) AND NOT DEFINED(ANDROID)}
+  tv:timeval;
+  {$IFEND}
+begin
+  if timeoutMs=INFINITE then begin
+    pthread_cond_wait(cond,mutex);
+    exit(true);
+  end;
+  {$IFDEF DARWIN}
+  ts.tv_sec:=timeoutMs div 1000;
+  ts.tv_nsec:=(timeoutMs mod 1000)*1000000;
+  res:=pthread_cond_timedwait_relative_np(cond,mutex,@ts);
+  {$ELSE}
+  {$IF DEFINED(LINUX) OR DEFINED(ANDROID)}
+  clock_gettime(CLOCK_MONOTONIC,@ts); // the condvar is created with this clock
+  {$ELSE}
+  fpgettimeofday(@tv,nil); // other Unix: default (realtime) clock
+  ts.tv_sec:=tv.tv_sec;
+  ts.tv_nsec:=tv.tv_usec*1000;
+  {$IFEND}
+  inc(ts.tv_sec,timeoutMs div 1000);
+  inc(ts.tv_nsec,(timeoutMs mod 1000)*1000000);
+  if ts.tv_nsec>=1000000000 then begin
+    dec(ts.tv_nsec,1000000000);
+    inc(ts.tv_sec);
+  end;
+  res:=pthread_cond_timedwait(cond,mutex,@ts);
+  {$ENDIF}
+  result:=res<>ESysETIMEDOUT;
+end;
+{$ENDIF}
+
+{$IF DEFINED(UNIX) AND NOT DEFINED(LINUX)}
+// TLightweightEvent without futex: a waiter sleeps on a condvar picked by the event address.
+// SetEvent writes the state and then broadcasts under the same mutex, and a waiter checks the
+// state under that mutex, so no wakeup is lost. Events sharing a slot just wake each other
+// spuriously (WaitFor loops). No per-event OS object, so the event still needs only Init.
+const
+  PARK_SLOTS=16;
+var
+  parkMutex:array[0..PARK_SLOTS-1] of pthread_mutex_t;
+  parkCond:array[0..PARK_SLOTS-1] of pthread_cond_t;
+
+procedure InitParkingSlots;
+var
+  i:integer;
+begin
+  for i:=0 to PARK_SLOTS-1 do begin
+    pthread_mutex_init(@parkMutex[i],nil);
+    InitCond(@parkCond[i]);
+  end;
+end;
+
+function ParkSlot(addr:pointer):integer; inline;
+begin
+  result:=(UIntPtr(addr) shr 4) mod PARK_SLOTS;
+end;
+{$IFEND}
 
   {$IF DEFINED(UNIX) AND NOT DEFINED(ANDROID)}
 // pthread_join for POSIX thread wait (TThreadIdent carries the same bit pattern as pthread_t)
@@ -528,6 +690,39 @@ begin
   {$ENDIF}
 end;
 
+procedure TLock.Acquired(callerAddr:pointer; threadID:TThreadIdent);
+begin
+  {$IFNDEF MSWINDOWS}
+  owningThread:=threadID;
+  {$ENDIF}
+  caller:=0;
+  tryingThread:=0;
+  timeout:=0;
+  inc(lockCount);
+  owner:=UIntPtr(callerAddr);
+  if debugCriticalSections and (lockCount=1) then begin
+    prevSection:=debugTopLock;
+    debugTopLock:=@self;
+    tracked:=true;
+    if CurrentThread.data<>nil then PThreadData(CurrentThread.data)^.lastCS:=@self; // for GetStateInfo
+  end;
+end;
+
+function TLock.Releasing:PLock;
+begin
+  ASSERT(lockCount>0);
+  caller:=0;
+  owner:=0;
+  dec(lockCount);
+  result:=nil;
+  if tracked and (lockCount=0) then begin
+    tracked:=false;
+    if debugTopLock<>@self then result:=debugTopLock;
+    debugTopLock:=prevSection;
+    if CurrentThread.data<>nil then PThreadData(CurrentThread.data)^.lastCS:=prevSection;
+  end;
+end;
+
 procedure TLock.Enter(callerAddr:pointer=nil);
 var
   threadID:TThreadIdent;
@@ -563,37 +758,14 @@ begin
   {$ELSE}
   System.EnterCriticalSection(crs);
   {$ENDIF}
-  {$IFNDEF MSWINDOWS}
-  owningThread:=threadID;
-  {$ENDIF}
-  caller:=0;
-  tryingThread:=0;
-  timeout:=0;
-  inc(lockCount);
-  owner:=UIntPtr(callerAddr);
-  if debugCriticalSections and (lockCount=1) then begin
-    prevSection:=debugTopLock;
-    debugTopLock:=@self;
-    tracked:=true;
-    if CurrentThread.data<>nil then PThreadData(CurrentThread.data)^.lastCS:=@self; // for GetStateInfo
-  end;
+  Acquired(callerAddr,threadID);
 end;
 
 procedure TLock.Leave;
 var
   wrongOrder:PLock;
 begin
-  ASSERT(lockCount>0);
-  caller:=0;
-  owner:=0;
-  dec(lockCount);
-  wrongOrder:=nil;
-  if tracked and (lockCount=0) then begin
-    tracked:=false;
-    if debugTopLock<>@self then wrongOrder:=debugTopLock;
-    debugTopLock:=prevSection;
-    if CurrentThread.data<>nil then PThreadData(CurrentThread.data)^.lastCS:=prevSection;
-  end;
+  wrongOrder:=Releasing;
   {$IFDEF MSWINDOWS}
   Windows.LeaveCriticalSection(crs);
   {$ELSE}
@@ -888,14 +1060,22 @@ begin
 end;
 
 procedure TLightweightEvent.SetEvent;
+{$IF DEFINED(UNIX) AND NOT DEFINED(LINUX)}
+var
+  slot:integer;
+{$IFEND}
 begin
-  {$IFDEF MSWINDOWS}
-  Atomic.Exchange(state,1);
+  Atomic.Exchange(state,1); // full barrier: earlier writes are visible to a woken waiter
+  {$IF DEFINED(MSWINDOWS)}
   WakeByAddressAll(@state); // manual-reset event: release every waiter
+  {$ELSEIF DEFINED(LINUX)}
+  Do_SysCall(syscall_nr_futex,TSysParam(@state),FUTEX_WAKE_PRIVATE,High(integer));
   {$ELSE}
-  Atomic.Exchange(state,1);
-  // Linux: futex wake - requires a syscall, simplified version for now
-  {$ENDIF}
+  slot:=ParkSlot(@state);
+  pthread_mutex_lock(@parkMutex[slot]);
+  pthread_cond_broadcast(@parkCond[slot]);
+  pthread_mutex_unlock(@parkMutex[slot]);
+  {$IFEND}
 end;
 
 procedure TLightweightEvent.ResetEvent;
@@ -903,21 +1083,117 @@ begin
   Atomic.Exchange(state,0);
 end;
 
+// The OS wait may return early (spurious wakeup, a signal, a slot neighbour): loop until the
+// state is set, waiting only for the time that is left
 function TLightweightEvent.WaitFor(timeoutMs:cardinal=INFINITE):boolean;
 var
+  deadline,left:int64;
+  {$IF DEFINED(MSWINDOWS)}
   expected:integer;
-  startTime:int64;
-begin
-  expected:=0;
-  {$IFDEF MSWINDOWS}
-  if state=1 then exit(true);
-  result:=WaitOnAddress(@state,@expected,sizeof(integer),timeoutMs);
+  {$ELSEIF DEFINED(LINUX)}
+  ts:timespec;
+  pts:Ptimespec;
   {$ELSE}
-  // Linux: futex wait - requires a syscall, simple implementation for now
-  startTime:=CoreTime.Ticks;
-  while (state=0) and ((timeoutMs=INFINITE) or (CoreTime.Ticks-startTime<timeoutMs)) do
-    CoreTime.Sleep(1);
-  result:=state=1;
+  slot:integer;
+  {$IFEND}
+begin
+  if Atomic.Load(state)<>0 then exit(true);
+  if timeoutMs=0 then exit(false);
+  deadline:=0;
+  if timeoutMs<>INFINITE then deadline:=MonoMs+timeoutMs;
+  {$IF DEFINED(UNIX) AND NOT DEFINED(LINUX)}
+  slot:=ParkSlot(@state);
+  pthread_mutex_lock(@parkMutex[slot]);
+  {$IFEND}
+  repeat
+    if Atomic.Load(state)<>0 then break;
+    if timeoutMs=INFINITE then left:=INFINITE
+    else begin
+      left:=deadline-MonoMs;
+      if left<=0 then break;
+    end;
+    {$IF DEFINED(MSWINDOWS)}
+    expected:=0;
+    WaitOnAddress(@state,@expected,sizeof(integer),cardinal(left));
+    {$ELSEIF DEFINED(LINUX)}
+    pts:=nil;
+    if timeoutMs<>INFINITE then begin // FUTEX_WAIT takes a relative timeout
+      ts.tv_sec:=left div 1000;
+      ts.tv_nsec:=(left mod 1000)*1000000;
+      pts:=@ts;
+    end;
+    // returns at once if state is no longer 0, so a SetEvent between the check and here is not lost
+    Do_SysCall(syscall_nr_futex,TSysParam(@state),FUTEX_WAIT_PRIVATE,0,TSysParam(pts));
+    {$ELSE}
+    CondTimedWait(@parkCond[slot],@parkMutex[slot],cardinal(left));
+    {$IFEND}
+  until false;
+  {$IF DEFINED(UNIX) AND NOT DEFINED(LINUX)}
+  pthread_mutex_unlock(@parkMutex[slot]);
+  {$IFEND}
+  result:=Atomic.Load(state)<>0;
+end;
+
+{ TCondVar }
+
+procedure TCondVar.Init;
+begin
+  {$IFDEF MSWINDOWS}
+  WinInitCondVar(@cv);
+  {$ELSE}
+  GetMem(cv,sizeof(pthread_cond_t));
+  InitCond(cv);
+  {$ENDIF}
+end;
+
+procedure TCondVar.Cleanup;
+begin
+  {$IFNDEF MSWINDOWS}
+  if cv=nil then exit;
+  pthread_cond_destroy(cv);
+  FreeMem(cv);
+  {$ENDIF}
+  cv:=nil;
+end;
+
+function TCondVar.Wait(var lock:TLock; timeoutMs:cardinal=INFINITE):boolean;
+var
+  threadID:TThreadIdent;
+  ownerAddr:pointer;
+  wrongOrder:PLock;
+begin
+  threadID:=GetCurrentThreadID;
+  ASSERT((lock.lockCount=1) and (lock.GetOwningThread=threadID),
+    'TCondVar.Wait: the lock must be held exactly once by the calling thread');
+  // the OS releases and retakes the lock itself: do the Leave/Enter bookkeeping around it
+  ownerAddr:=pointer(lock.owner);
+  wrongOrder:=lock.Releasing;
+  {$IFDEF MSWINDOWS}
+  result:=WinSleepCondVarCS(@cv,@lock.crs,timeoutMs); // FALSE = timeout
+  {$ELSE}
+  result:=CondTimedWait(cv,Ppthread_mutex_t(@lock.crs),timeoutMs);
+  {$ENDIF}
+  lock.Acquired(ownerAddr,threadID);
+  // sleeping on an outer lock while an inner one is still held: the inner one stays taken
+  if wrongOrder<>nil then
+    raise EError.Create('TCondVar.Wait on CS %s while inner CS %s is held',[lock.name,wrongOrder.name]);
+end;
+
+procedure TCondVar.Signal;
+begin
+  {$IFDEF MSWINDOWS}
+  WinWakeCondVar(@cv);
+  {$ELSE}
+  pthread_cond_signal(cv);
+  {$ENDIF}
+end;
+
+procedure TCondVar.Broadcast;
+begin
+  {$IFDEF MSWINDOWS}
+  WinWakeAllCondVar(@cv);
+  {$ELSE}
+  pthread_cond_broadcast(cv);
   {$ENDIF}
 end;
 
@@ -1933,5 +2209,10 @@ begin
   raise EError.Create('TScopedLock cannot be assigned');
 end;
 {$ENDIF}
+
+{$IF DEFINED(UNIX) AND NOT DEFINED(LINUX)}
+initialization
+  InitParkingSlots;
+{$IFEND}
 
 end.
