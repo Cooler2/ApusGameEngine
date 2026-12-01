@@ -20,6 +20,10 @@ is removed. `Apus.WorkPool.TWorkPool` takes its place:
 - the buffer is unbounded by default (`capacity` limits it; `Add(...,waitMs)` waits for room
   without spinning); workers start on demand and exit after `IdleTimeout`;
 - `UpdatePriorities(func)` is `Reprioritize(func)`, and it takes a method too;
+- `Close` stops the pool (waiting `Add` returns false, `WaitIdle` returns) and waits for the
+  workers; `Free` closes too, but only when no other thread is inside a pool method. `Add`
+  returns false (data stays with the caller) also when no worker thread could be started;
+  exceptions in `OnDrop` are logged like handler ones;
 - thread priority (`SetThreadPriority`) is not supported yet; workers run at normal priority.
 
 ```pascal
@@ -36,6 +40,8 @@ lighter.Reprioritize(processor.CalcPriority);
 
 - `TCondVar`: condition variable over `TLock` (`Wait(lock,timeout)`, `Signal`, `Broadcast`).
   The lock must be held exactly once; always wait in a loop that rechecks the condition.
+  With `debugCriticalSections`, `Wait` while a lock taken after this one is held raises
+  `EError` at once, before sleeping.
 - `TLightweightEvent.WaitFor` no longer polls with `Sleep(1)` on Linux/macOS (futex on Linux,
   pthread condition variables elsewhere) and no longer returns early on a spurious wake-up:
   `true` means the event is set. This replaces the note of 2026-12-01 below.

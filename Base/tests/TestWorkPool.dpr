@@ -33,6 +33,8 @@ type
     procedure Handle(const item:TWorkItem);
     procedure Drop(const item:TWorkItem);
     function ReversePriority(const item:TWorkItem):single;
+    function RaisingPriority(const item:TWorkItem):single; // -key, raises on BAD_KEY
+    procedure RaisingDrop(const item:TWorkItem); // Drop, but raises on BAD_KEY
     function OrderKeys:string; // '3,2,1'
     function DroppedKeys:string;
   end;
@@ -102,6 +104,18 @@ end;
 function TRecorder.ReversePriority(const item:TWorkItem):single;
 begin
   result:=-item.key;
+end;
+
+function TRecorder.RaisingPriority(const item:TWorkItem):single;
+begin
+  if item.key=BAD_KEY then raise Exception.Create('deliberate priority failure');
+  result:=-item.key;
+end;
+
+procedure TRecorder.RaisingDrop(const item:TWorkItem);
+begin
+  if item.key=BAD_KEY then raise Exception.Create('deliberate OnDrop failure');
+  Drop(item);
 end;
 
 function KeyList(const items:array of TWorkItem):string;
@@ -406,6 +420,106 @@ begin
   EndTest;
 end;
 
+var
+  closePool:TWorkPool;
+  closeAddResult:integer; // -1 = not returned yet, 0 = false, 1 = true
+  closeIdleResult:integer;
+
+function CloseAdder(ctx:TThreadContext):UIntPtr;
+begin
+  closeAddResult:=ord(closePool.Add(2,0,nil,10000));
+  result:=0;
+end;
+
+function CloseIdleWaiter(ctx:TThreadContext):UIntPtr;
+begin
+  closeIdleResult:=ord(closePool.WaitIdle(10000));
+  result:=0;
+end;
+
+// Close releases a waiting Add and a waiting WaitIdle; the pool stays usable for queries
+procedure TestClose;
+var
+  adder,waiter,opener:IThread;
+  t:int64;
+begin
+  StartTest('Close with waiting Add and WaitIdle');
+  closePool:=GatedPool(1);
+  Check(closePool.Add(1),'one item fits');
+  closeAddResult:=-1;
+  closeIdleResult:=-1;
+  adder:=Thread.Start('CloseAdder',TThreadFunc(@CloseAdder));
+  waiter:=Thread.Start('CloseIdle',TThreadFunc(@CloseIdleWaiter));
+  Sleep(50); // both are waiting now (if not, they see the closed pool: the same result)
+  opener:=Thread.Start('OpenGate',TThreadFunc(@OpenGateLater));
+  t:=NowMs;
+  closePool.Close; // returns after the gate item finishes
+  Check(NowMs-t<3000,'Close must return once the running item finishes');
+  adder.Wait(5000);
+  waiter.Wait(5000);
+  opener.Wait(5000);
+  Check(closeAddResult=0,'a waiting Add must return false on Close, got '+IntToStr(closeAddResult));
+  Check(closeIdleResult=1,'WaitIdle must return true on Close, got '+IntToStr(closeIdleResult));
+  Check(rec.DroppedKeys='1','Close must drop the pending item, got '+rec.DroppedKeys);
+  Check(length(rec.order)=1,'only the gate item may run');
+  Check(not closePool.Add(3),'Add after Close must fail');
+  Check(closePool.State(1)=TWorkState.None,'State must work after Close');
+  Check(closePool.WaitIdle(0),'a closed pool is idle');
+  closePool.Close; // repeated: harmless
+  FreeAndNil(closePool);
+  Check(length(rec.dropped)=1,'Free after Close must drop nothing more');
+  FreeRec;
+  EndTest;
+end;
+
+// Exceptions from Reprioritize and OnDrop callbacks leave the pool consistent
+procedure TestCallbackExceptions;
+var
+  pool:TWorkPool;
+  i:integer;
+  raised:boolean;
+  th:IThread;
+begin
+  StartTest('Exceptions in priority and OnDrop callbacks');
+  pool:=GatedPool;
+  for i:=1 to 5 do pool.Add(i,i);
+  pool.Add(BAD_KEY,0);
+  for i:=6 to 7 do pool.Add(i,i);
+  // walked from the latest: 7 -> -7, 6 -> -6, then BAD_KEY raises; 1..5 keep their priorities
+  raised:=false;
+  try
+    pool.Reprioritize(rec.RaisingPriority);
+  except
+    raised:=true;
+  end;
+  Check(raised,'an exception in the priority function must reach the caller');
+  rec.gate.SetEvent;
+  Check(pool.WaitIdle(5000),'WaitIdle must succeed');
+  Check(rec.OrderKeys='5,4,3,2,1,13,6,7','the queue must follow the changed priorities, got '+rec.OrderKeys);
+  pool.Free;
+  FreeRec;
+
+  // OnDrop raises for one item on Free: the others are still dropped, workers still awaited
+  pool:=GatedPool;
+  pool.OnDrop:=rec.RaisingDrop;
+  pool.Add(1);
+  pool.Add(BAD_KEY);
+  pool.Add(2);
+  th:=Thread.Start('OpenGate',TThreadFunc(@OpenGateLater));
+  raised:=false;
+  try
+    pool.Free;
+  except
+    raised:=true;
+  end;
+  th.Wait(5000);
+  Check(not raised,'an OnDrop exception must not escape Free');
+  Check(rec.DroppedKeys='2,1','the other items must still be dropped, got '+rec.DroppedKeys);
+  Check(length(rec.order)=1,'the running item must finish before Free returns');
+  FreeRec;
+  EndTest;
+end;
+
 procedure TestThreadLimitAndIdleExit;
 var
   pool:TWorkPool;
@@ -502,6 +616,8 @@ begin
     TestHandlerException;
     TestWaitIdleTimeout;
     TestDestroyNonEmpty;
+    TestClose;
+    TestCallbackExceptions;
     TestThreadLimitAndIdleExit;
     TestStress;
 

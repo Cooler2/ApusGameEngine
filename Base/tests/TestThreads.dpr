@@ -683,6 +683,7 @@ var
   outer,inner:TLock;
   cond:TCondVar;
   raised,saved:boolean;
+  t0:int64;
 begin
   StartTest('TCondVar: lock checks and debug tracking');
   cond.Init;
@@ -718,21 +719,28 @@ begin
       raised:=true;
     end;
     Check(not raised,'Wait must keep the debug lock chain intact');
-    // waiting on the outer lock while an inner one is held is reported
+    // waiting on the outer lock while an inner one is held is reported before sleeping
     outer.Enter;
     inner.Enter;
     raised:=false;
+    t0:=GetTickCount64;
     try
-      cond.Wait(outer,10);
+      cond.Wait(outer,3000);
     except
       on EError do raised:=true;
     end;
     Check(raised,'Wait on an outer lock with an inner one held must be reported');
+    Check(GetTickCount64-t0<1000,'the misuse must be reported without sleeping');
+    Check(outer.IsLocked and inner.IsLocked,'the failed Wait must keep both locks held');
+    // the lock chain is intact: leaving in the right order raises nothing
+    raised:=false;
     try
-      inner.Leave; // the chain is already broken by the reported misuse
+      inner.Leave;
+      outer.Leave;
     except
+      raised:=true;
     end;
-    outer.Leave;
+    Check(not raised,'the failed Wait must keep the debug lock chain intact');
   finally
     debugCriticalSections:=saved;
   end;

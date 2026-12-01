@@ -67,8 +67,10 @@ type
 
   // Pool of on-demand worker threads over a priority queue of keyed items.
   // All methods are thread-safe. Handlers run in worker threads, outside the pool lock:
-  // they may call Add, Cancel, State etc. of their own pool (but not WaitIdle, Free or a
-  // waiting Add). An exception in a handler is logged; the pool keeps working.
+  // they may call Add, Cancel, State etc. of their own pool (but not WaitIdle, Close, Free or
+  // a waiting Add). An exception in a handler or in OnDrop is logged; the pool keeps working.
+  // Lifetime: Close stops the pool and releases threads waiting in it; Free only when no other
+  // thread is inside a pool method any more (e.g. Close, then join the producers, then Free).
   TWorkPool=class
   private
     fName:String8;
@@ -105,33 +107,41 @@ type
     procedure RemovePending(e:PWorkEntry); // unqueue, unlink, update its key state; e is freed
     procedure TakePending(var dropped:array of TWorkItem; var count:integer);
     procedure CheckIdle;
-    procedure StartWorker;
+    function StartWorker:boolean;
     // workers
     procedure WorkerLoop(slot:PWorkerSlot);
     procedure RunHandler(const item:TWorkItem);
-    procedure DropItems(const items:array of TWorkItem; count:integer);
+    procedure DropItems(const items:array of TWorkItem; count:integer); // OnDrop for each, exceptions logged
   public
     // name: thread names ('name1', 'name2'...)
     // maxThreads>0: exact limit; <=0: CPU count + maxThreads (0 = all cores, -1 = all but one), at least 1
     // capacity: max pending items, 0 = unbounded
     constructor Create(const name:String8; handler:TWorkMethod; maxThreads:integer=-1; capacity:integer=0); overload;
     constructor Create(const name:String8; handler:TWorkProc; maxThreads:integer=-1; capacity:integer=0); overload;
-    // Cancels pending items (OnDrop is called for them), waits for running ones.
-    // Must not be called from a handler of this pool (ASSERT)
+    // Closes the pool (see Close) and frees it. No other thread may be inside a pool method:
+    // a waiting Add or WaitIdle would touch freed memory. Not from a handler of this pool (ASSERT)
     destructor Destroy; override;
+    // Stop the pool: later Add calls fail, waiting Add calls return false, pending items are
+    // dropped (OnDrop), running ones finish; returns when all workers have exited. WaitIdle
+    // returns once the running items finish. Cancel, State etc. still work. Repeated calls
+    // just wait for the workers again. Not from a handler of this pool (ASSERT)
+    procedure Close;
 
     // Queue work. Rules for a nonzero key:
     //  - pending with the same key: the item is replaced (new priority and data; the old item
     //    goes to OnDrop unless its data is the same pointer), no extra queue slot is used;
     //  - running with the same key: queued again, but it does not start until the running one
     //    finishes - one key never runs in two threads at once.
-    // Returns false if the pool is being destroyed, or the queue is full and no room appeared
-    // within waitMs. waitMs>0 from a handler of this pool is not allowed (ASSERT): it could wait for itself
+    // Returns false (the item is not taken, data stays with the caller) if the pool is closed,
+    // the queue is full and no room appeared within waitMs, or no worker thread could be
+    // started (logged). waitMs>0 from a handler of this pool is not allowed (ASSERT): it could
+    // wait for itself
     function Add(key:int64; priority:single=0; data:pointer=nil; waitMs:cardinal=0):boolean;
     function Cancel(key:int64):boolean; // drop the pending item (OnDrop), a running one is not touched
     procedure CancelAll; // drop all pending items (OnDrop), running ones finish
     // Recompute priorities of all pending items. func is called under the pool lock:
-    // keep it short and don't call the pool from it
+    // keep it short and don't call the pool from it. If func raises, the priorities computed
+    // so far stay and the queue order still follows them
     procedure Reprioritize(func:TPriorityMethod); overload;
     procedure Reprioritize(func:TPriorityFunc); overload;
     // Wait until nothing is pending or running. False on timeout.
@@ -142,7 +152,7 @@ type
     property Pending:integer read GetPending; // items waiting to run (including held-back ones)
     property Running:integer read GetRunning; // handlers running right now
     // Called (outside the lock) for each item that leaves the pool unprocessed: cancelled,
-    // replaced by Add with the same key, or dropped on Destroy. Lets the client free data.
+    // replaced by Add with the same key, or dropped on Close/Destroy. Lets the client free data.
     // Set it before adding work
     property OnDrop:TWorkMethod read fOnDrop write fOnDrop;
     // An idle worker exits after this time (ms); default 5000. Workers start on demand
@@ -212,38 +222,52 @@ end;
 
 destructor TWorkPool.Destroy;
 var
-  dropped:array of TWorkItem;
-  count,i:integer;
+  i:integer;
 begin
   ASSERT(workerOf<>self,'TWorkPool: Free from a handler of this pool');
   if slots=nil then begin // constructor failed before Init
     inherited;
     exit;
   end;
-  lock.Enter;
-  try
-    closing:=true;
-    SetLength(dropped,pendingCount);
-    count:=0;
-    TakePending(dropped,count);
-    hasWork.Broadcast; // idle workers exit
-    hasRoom.Broadcast; // waiting Add calls give up
-  finally
-    lock.Leave;
-  end;
-  DropItems(dropped,count);
-  // no new workers start once closing is set: the slots don't change anymore
+  Close;
   for i:=0 to high(slots) do
-    if slots[i].thread<>nil then begin
-      slots[i].thread.Wait;
-      slots[i].thread:=nil;
-    end;
+    slots[i].thread:=nil;
   ASSERT((runningCount=0) and (pendingCount=0) and (keys.count=0));
   idle.Cleanup;
   hasRoom.Cleanup;
   hasWork.Cleanup;
   lock.Cleanup;
   inherited;
+end;
+
+procedure TWorkPool.Close;
+var
+  dropped:array of TWorkItem;
+  threads:array of IThread;
+  count,i:integer;
+begin
+  ASSERT(workerOf<>self,'TWorkPool.Close from a handler of this pool');
+  count:=0;
+  lock.Enter;
+  try
+    if not closing then begin
+      closing:=true;
+      SetLength(dropped,pendingCount);
+      TakePending(dropped,count);
+      CheckIdle;         // WaitIdle callers: nothing is pending now
+      hasWork.Broadcast; // idle workers exit
+      hasRoom.Broadcast; // waiting Add calls give up
+    end;
+    // no new workers start once closing is set: the slots don't change anymore
+    SetLength(threads,length(slots));
+    for i:=0 to high(slots) do
+      threads[i]:=slots[i].thread;
+  finally
+    lock.Leave;
+  end;
+  for i:=0 to high(threads) do
+    if threads[i]<>nil then threads[i].Wait;
+  DropItems(dropped,count);
 end;
 
 function TWorkPool.GetPending:integer;
@@ -382,20 +406,34 @@ begin
   if (pendingCount=0) and (runningCount=0) then idle.Broadcast;
 end;
 
-// Start one more worker in a free slot (caller holds the lock and checked the limit)
-procedure TWorkPool.StartWorker;
+// Start one more worker in a free slot (caller holds the lock and checked the limit).
+// False (logged) if the thread could not be created: the slot stays free
+function TWorkPool.StartWorker:boolean;
 var
   i:integer;
 begin
+  result:=false;
   for i:=0 to high(slots) do
     if not slots[i].busy then begin
       // the slot's previous worker has left the loop and is exiting: let it finish
-      // before its handle is dropped, so Destroy never misses a thread that touches the pool
-      if slots[i].thread<>nil then slots[i].thread.Wait;
+      // before its handle is dropped, so Close never misses a thread that touches the pool
+      if slots[i].thread<>nil then begin
+        slots[i].thread.Wait;
+        slots[i].thread:=nil;
+      end;
       slots[i].busy:=true;
       inc(threadCount);
-      slots[i].thread:=Thread.Start(fName+'%',TThreadFunc(@WorkerFunc),@slots[i]);
-      exit;
+      try
+        slots[i].thread:=Thread.Start(fName+'%',TThreadFunc(@WorkerFunc),@slots[i]);
+      except
+        on e:Exception do begin
+          slots[i].busy:=false;
+          dec(threadCount);
+          Log.Error('WorkPool %s: can''t start a worker: %s',[fName,ExceptionMsg(e)]);
+          exit;
+        end;
+      end;
+      exit(true);
     end;
 end;
 
@@ -465,7 +503,13 @@ begin
     if (st=nil) or not st.running then begin
       HeapPush(e);
       hasWork.Signal;
-      if (heapCount>idleWorkers) and (threadCount<length(slots)) then StartWorker;
+      if (heapCount>idleWorkers) and (threadCount<length(slots)) and not StartWorker
+        and (threadCount=0) then begin
+        // no thread will ever take it: don't accept the item, data stays with the caller
+        RemovePending(e);
+        CheckIdle;
+        exit;
+      end;
     end; // else held back: the worker that finishes this key queues it
     result:=true;
   finally
@@ -518,13 +562,16 @@ var
 begin
   lock.Enter;
   try
-    e:=first;
-    while e<>nil do begin
-      e.item.priority:=func(e.item);
-      ASSERT(e.item.priority=e.item.priority,'TWorkPool.Reprioritize: NaN priority');
-      e:=e.next;
+    try
+      e:=first;
+      while e<>nil do begin
+        e.item.priority:=func(e.item);
+        ASSERT(e.item.priority=e.item.priority,'TWorkPool.Reprioritize: NaN priority');
+        e:=e.next;
+      end;
+    finally
+      HeapRebuild; // even if func raised: the heap must match the priorities changed so far
     end;
-    HeapRebuild;
   finally
     lock.Leave;
   end;
@@ -536,13 +583,16 @@ var
 begin
   lock.Enter;
   try
-    e:=first;
-    while e<>nil do begin
-      e.item.priority:=func(e.item);
-      ASSERT(e.item.priority=e.item.priority,'TWorkPool.Reprioritize: NaN priority');
-      e:=e.next;
+    try
+      e:=first;
+      while e<>nil do begin
+        e.item.priority:=func(e.item);
+        ASSERT(e.item.priority=e.item.priority,'TWorkPool.Reprioritize: NaN priority');
+        e:=e.next;
+      end;
+    finally
+      HeapRebuild; // even if func raised: the heap must match the priorities changed so far
     end;
-    HeapRebuild;
   finally
     lock.Leave;
   end;
@@ -679,7 +729,12 @@ var
 begin
   if not Assigned(fOnDrop) then exit;
   for i:=0 to count-1 do
-    fOnDrop(items[i]);
+    try
+      fOnDrop(items[i]);
+    except
+      on e:Exception do // the rest must still be dropped
+        Log.Error('WorkPool %s: OnDrop failed on key %d: %s',[fName,items[i].key,ExceptionMsg(e)]);
+    end;
 end;
 
 end.

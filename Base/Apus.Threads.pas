@@ -164,7 +164,9 @@ type
     procedure Init;
     procedure Cleanup;
     // The calling thread must hold lock exactly once (ASSERT): a recursive hold would keep the
-    // lock taken while sleeping. Returns false on timeout; true when woken (possibly spuriously)
+    // lock taken while sleeping. With debugCriticalSections, waiting while a lock taken after
+    // this one is still held raises EError at once (nothing is released, the lock stays held).
+    // Returns false on timeout; true when woken (possibly spuriously)
     function Wait(var lock:TLock; timeoutMs:cardinal=$FFFFFFFF):boolean;
     procedure Signal;    // wake one waiter (if any)
     procedure Broadcast; // wake all waiters
@@ -1165,18 +1167,20 @@ begin
   threadID:=GetCurrentThreadID;
   ASSERT((lock.lockCount=1) and (lock.GetOwningThread=threadID),
     'TCondVar.Wait: the lock must be held exactly once by the calling thread');
+  // sleeping on an outer lock while an inner one is held: the inner one would stay taken,
+  // and a thread that needs it to signal would deadlock. Report it before sleeping
+  if lock.tracked and (debugTopLock<>@lock) then
+    raise EError.Create('TCondVar.Wait on CS %s while inner CS %s is held',[lock.name,debugTopLock.name]);
   // the OS releases and retakes the lock itself: do the Leave/Enter bookkeeping around it
   ownerAddr:=pointer(lock.owner);
   wrongOrder:=lock.Releasing;
+  ASSERT(wrongOrder=nil);
   {$IFDEF MSWINDOWS}
   result:=WinSleepCondVarCS(@cv,@lock.crs,timeoutMs); // FALSE = timeout
   {$ELSE}
   result:=CondTimedWait(cv,Ppthread_mutex_t(@lock.crs),timeoutMs);
   {$ENDIF}
   lock.Acquired(ownerAddr,threadID);
-  // sleeping on an outer lock while an inner one is still held: the inner one stays taken
-  if wrongOrder<>nil then
-    raise EError.Create('TCondVar.Wait on CS %s while inner CS %s is held',[lock.name,wrongOrder.name]);
 end;
 
 procedure TCondVar.Signal;
