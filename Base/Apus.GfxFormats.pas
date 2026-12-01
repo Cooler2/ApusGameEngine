@@ -26,6 +26,10 @@ interface
  // format the data is stored in (e.g. a 16-bit or 4-bit PNG is reported as an 8 bit per channel one)
  function CheckFileFormat(fname:string):TImageFileType;
  function CheckImageFormat(data:ByteArray):TImageFileType;
+ // Raise EError if data can't hold the image its header describes: DDS/PVR (copied as is,
+ // so their size is checked here; other formats are checked by their decoders).
+ // imgInfo is kept
+ procedure ValidateImageData(const data:ByteArray);
 
  // Load TGA image from data stream into, if image was created before, image conversion will be applied
  procedure LoadTGA(data:ByteArray;var image:TRawImage;allocate:boolean=false);
@@ -148,6 +152,45 @@ type
   end;
  {$ENDIF}
 
+// Raise if data can't hold the top level of the DDS/PVR image described by info
+procedure CheckEncodedSize(const data:ByteArray;fileType:TImageFileType;const info:TImageFileInfo);
+ var
+  headerSize:integer;
+  size:int64;
+  name:string;
+ begin
+  if fileType=ifDDS then name:='DDS' else name:='PVR';
+  if (info.width<=0) or (info.height<=0) or (info.width>65536) or (info.height>65536) then
+   raise EError.Create(name+': bad image size %dx%d',[info.width,info.height]);
+  if fileType=ifDDS then begin
+   if not (info.format in [ipfDXT1..ipfDXT5]) then
+    raise EError.Create('DDS: unsupported pixel format (DXT1/DXT3/DXT5 only)');
+   headerSize:=4+sizeof(DDSheader);
+   size:=int64((info.width+3) div 4)*((info.height+3) div 4)*PixelSize[info.format] div 8; // 4x4 blocks
+  end else begin
+   if info.format=ipfNone then
+    raise EError.Create('PVR: unsupported pixel format');
+   headerSize:=sizeof(PVRheader);
+   size:=int64(info.width)*info.height*PixelSize[info.format] div 8;
+  end;
+  if headerSize+size>length(data) then
+   raise EError.Create(name+' image data is truncated: %d bytes, %d needed',[length(data),headerSize+size]);
+ end;
+
+procedure ValidateImageData(const data:ByteArray);
+ var
+  info:TImageFileInfo;
+  fileType:TImageFileType;
+ begin
+  info:=imgInfo;
+  try
+   fileType:=CheckImageFormat(data);
+   if fileType in [ifDDS,ifPVR] then CheckEncodedSize(data,fileType,imgInfo);
+  finally
+   imgInfo:=info;
+  end;
+ end;
+
 procedure LoadPVR(data:ByteArray;var image:TRawImage;allocate:boolean=false);
  var
   head:^PVRheader;
@@ -156,6 +199,7 @@ procedure LoadPVR(data:ByteArray;var image:TRawImage;allocate:boolean=false);
   sp,dp:PByte;
  begin
   CheckImageFormat(data);
+  CheckEncodedSize(data,ifPVR,imgInfo);
   head:=@data[0];
   pb:=@data[0];
   inc(pb,head.headerLength);
@@ -193,11 +237,15 @@ procedure LoadDDS(data:ByteArray;var image:TRawImage;allocate:boolean=false);
   pc:=@data[0];
   inc(pc);
   info:=ImgInfo;
-  CheckImageFormat(data);
-  width:=imgInfo.width;
-  height:=imgInfo.height;
-  format:=imgInfo.format;
-  imgInfo:=info;
+  try
+   CheckImageFormat(data);
+   CheckEncodedSize(data,ifDDS,imgInfo);
+   width:=imgInfo.width;
+   height:=imgInfo.height;
+   format:=imgInfo.format;
+  finally
+   imgInfo:=info;
+  end;
   if format in [ipfDXT1..ipfDXT5] then begin
    width:=(width+3) div 4;
    height:=(height+3) div 4;

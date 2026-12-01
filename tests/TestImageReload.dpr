@@ -324,6 +324,8 @@ var
  path:String8;
  tex,again:TTexture;
  c:cardinal;
+ raised:boolean;
+ prepared:TPreparedFileImage;
 begin
  StartTest('A DDS mip chain is loaded from the file');
  path:=dir+'mips.dds';
@@ -347,6 +349,18 @@ begin
  tex:=LoadImageFromFile(path,liffTexture or liffNoFail);
  Check(tex=nil,'a truncated chain is rejected');
  FreeImage(tex);
+ // the top level itself is cut: refused already when the file is prepared (TakePixels
+ // would otherwise copy past the end of the data)
+ Files.Save(path,Copy(Files.LoadAsBytes(path),0,128+3*8));
+ raised:=false;
+ prepared:=nil;
+ try
+  prepared:=TPreparedFileImage.Prepare(path,false);
+ except
+  on EError do raised:=true;
+ end;
+ prepared.Free;
+ Check(raised,'a truncated top level is rejected on prepare');
  EndTest;
 end;
 

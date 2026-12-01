@@ -417,6 +417,12 @@ function ReadPreparedImage(const ref,path:String8;decode:boolean):TPreparedFileI
    if not (result.fFormat in [ifTGA,ifJPEG,ifPNG,ifWebP,ifDDS,ifPVR]) then
     raise EError.Create('Image format not supported: '+path);
    result.fInfo:=imgInfo; // filled by CheckImageFormat on this thread
+   if result.fFormat in [ifDDS,ifPVR] then // kept encoded: check now that the data is all there
+    try
+     ValidateImageData(result.fData);
+    except
+     on e:Exception do raise EError.Create(ExceptionMsg(e)+': '+path);
+    end;
    if result.fFormat=ifJPEG then result.fRawAlpha:=ReadRawAlpha(path);
    if decode and not (result.fFormat in [ifDDS,ifPVR]) then result.Decode;
   except

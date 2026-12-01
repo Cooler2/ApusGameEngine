@@ -335,6 +335,97 @@ begin
   EndTest;
 end;
 
+// build a PVR (v2) file: 52-byte header + 16-bit 565 pixel data
+function MakePVR(width,height:cardinal;dataSize:integer):ByteArray;
+begin
+  SetLength(result,52+dataSize);
+  FillChar(result[0],length(result),0);
+  PutLE(result,0,52);     // headerLength
+  PutLE(result,4,height);
+  PutLE(result,8,width);
+  PutLE(result,16,$13);   // flags: 565
+  PutLE(result,20,dataSize);
+  PutLE(result,24,16);    // bpp
+  PutLE(result,44,$21525650); // 'PVR!'
+  PutLE(result,48,1);     // numSurf
+end;
+
+// True if the call raised EError
+function RaisesError(proc:TProcedure):boolean;
+begin
+  result:=false;
+  try
+    proc;
+  except
+    on EError do result:=true;
+  end;
+end;
+
+var
+  loadData:ByteArray;
+  loadImage:TRawImage;
+
+procedure LoadDDSAllocate;
+begin
+  loadImage:=nil;
+  LoadDDS(loadData,loadImage,true);
+end;
+
+procedure LoadDDSInto;
+begin
+  LoadDDS(loadData,loadImage,false);
+end;
+
+procedure LoadPVRAllocate;
+begin
+  loadImage:=nil;
+  LoadPVR(loadData,loadImage,true);
+end;
+
+procedure LoadPVRInto;
+begin
+  LoadPVR(loadData,loadImage,false);
+end;
+
+procedure Validate;
+begin
+  ValidateImageData(loadData);
+end;
+
+// a file shorter than its header says is refused before any pixel is copied
+procedure TestTruncatedData;
+var
+  target:TRawImage;
+begin
+  StartTest('Truncated DDS and PVR data');
+  loadData:=MakeDDS(8,8,'DXT5',1,64);
+  Check(not RaisesError(Validate),'a complete DDS passes the check');
+  loadData:=MakeDDS(8,8,'DXT5',1,63);
+  CheckImageFormat(MakeDDS(4,4,'DXT1',1,8));
+  Check(RaisesError(Validate),'a truncated DDS fails the check');
+  Check(imgInfo.width=4,'ValidateImageData keeps imgInfo');
+  Check(RaisesError(LoadDDSAllocate),'LoadDDS (allocate) refuses a truncated DDS');
+  Check(loadImage=nil,'no image is created');
+  loadImage:=TBitmapImage.Create(2,2,ipfDXT5);
+  Check(RaisesError(LoadDDSInto),'LoadDDS (into an image) refuses a truncated DDS');
+  loadImage.Free;
+  loadData:=MakeDDS(8,8,'ABCD',1,64);
+  Check(RaisesError(Validate),'a DDS without DXT data fails the check');
+
+  loadData:=MakePVR(4,4,32);
+  Check(CheckImageFormat(loadData)=ifPVR,'PVR signature is recognized');
+  Check(not RaisesError(Validate),'a complete PVR passes the check');
+  loadData:=MakePVR(4,4,31);
+  Check(RaisesError(Validate),'a truncated PVR fails the check');
+  Check(RaisesError(LoadPVRAllocate),'LoadPVR (allocate) refuses a truncated PVR');
+  target:=TBitmapImage.Create(4,4,ipf565);
+  loadImage:=target;
+  Check(RaisesError(LoadPVRInto),'LoadPVR (into an image) refuses a truncated PVR');
+  target.Free;
+  loadImage:=nil;
+  EndTest;
+end;
+
 begin
   try
     writeln('Testing [GfxFormats] module');
@@ -347,6 +438,7 @@ begin
     {$IFDEF WEBP}TestWebPDecode;{$ENDIF}
     TestDDSHeader;
     TestDDSData;
+    TestTruncatedData;
 
     writeln;
     if testsFailed=0 then
