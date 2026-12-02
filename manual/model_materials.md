@@ -53,16 +53,32 @@ When drawing both sides of a procedural surface, set `paint.doubleSided` and
 
 ## Static AEM models
 
-Load the asset with `TModelAsset.LoadAEM`. After graphics initialization, call
-`TModelStockMaterials.LoadFromFiles(asset)` to prepare the textures through the VFS
-relative to the AEM file. Call `materials.UploadTextures` and `asset.Upload` on
-the graphics thread to upload the textures and geometry. All instances of the
-same asset can share the materials object. Free it and the instances before
-freeing the asset, with graphics resources still available.
+Stock materials load in the same two steps as the asset. In the scene `Load`, with no
+graphics needed:
 
-If the game prepares its own textures, pass one `TModelMaterialBinding` per asset
-binding to `TModelStockMaterials.Create`. The constructor copies the entries and
-retains the textures. The game can upload them individually during preparation.
+```pascal
+asset:=TModelAsset.LoadAEM('models/crate.aem');
+materials:=TModelStockMaterials.Create(asset); // one material per asset binding
+materials.Prepare; // reads and decodes the texture files through the VFS
+```
+
+In the scene `InitGfx`, on the graphics thread:
+
+```pascal
+materials.Upload; // creates the textures and makes them resident
+asset.Upload;
+```
+
+Texture paths are relative to the AEM file. A color map is loaded as sRGB, a normal
+map as linear, both with mipmaps. A file that fails to load is logged, and the part is
+drawn without that map. `Upload` without `Prepare` loads the files itself, on the
+graphics thread. Repeated `Upload` calls are cheap. All instances of the same asset
+can share the materials object. Free it and the instances before freeing the asset,
+with graphics resources still available.
+
+To use the game's own material or textures for a binding, call
+`materials.SetMaterial(binding,material)` or `materials.SetTextures(binding,colorMap,normalMap)`.
+`SetTextures` retains the textures and replaces the texture hints of that binding.
 
 Set the render target, projection and light camera before the depth pass. Use the
 same binder in the main pass after restoring the main camera and setting the
@@ -85,13 +101,12 @@ gfx.SetCullMode(TCullMode.DrawAll); // choose the culling mode for the next batc
 ```
 
 Cutout uses the product of material, color map and enabled vertex alpha, compared
-with `alphaCutoff` in both passes. `LoadFromFiles` warns when it encounters a
+with `alphaCutoff` in both passes. `Create` warns when it encounters a
 separate opacity hint. Pack that mask into the color map's alpha channel for
 stock materials, or sample it in a custom shader.
 AEM 0.0 materials get the defaults in the [format description](../aem_format.md).
-If an imported part uses Blend, `LoadFromFiles` warns and prepares it as Cutout.
-For a transparent pass, supply the original Blend material in a prepared binding
-or through your own binder.
+Stock materials draw Blend as Cutout. `Create` warns about an imported Blend part.
+For a transparent pass, draw such parts through your own binder.
 The shader outputs coverage as alpha. The caller controls the pass order, depth
 writes and blend mode. RGB is sRGB-encoded for the existing framebuffer, where
 blending takes place in gamma space.

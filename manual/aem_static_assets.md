@@ -330,9 +330,9 @@ that bind their own materials.
 | --- | --- | --- |
 | Load the model | `TModelAsset.LoadAEM(path)` | scene `Load`; no graphics context is needed |
 | Read material data | read slots, parameters and texture hints | scene `Load`, after `LoadAEM` |
-| Prepare render materials | `TModelStockMaterials.LoadFromFiles(asset)` or prepare textures in game code | scene `InitGfx` in the examples |
+| Prepare render materials | `TModelStockMaterials.Create(asset)` and `materials.Prepare`, or prepare textures in game code | scene `Load`; no graphics context is needed |
 | Create instances | `TModelInstance.Create(asset)`, set `Transform` | anywhere after loading |
-| Upload textures and geometry | `materials.UploadTextures` and `asset.Upload` | scene `InitGfx` (render thread) |
+| Upload textures and geometry | `materials.Upload` and `asset.Upload` | scene `InitGfx` (render thread) |
 | Draw | `instance.Draw(binder)` | scene `Render` |
 | Release | free the textures, the instances, then the asset | render thread, before the graphics system is released |
 
@@ -386,8 +386,10 @@ advance, in an array indexed by binding:
 4. Load the textures you need ([Images and textures](ch21_resource_system.md)).
 
 Reading slots, texture hints and material parameters needs no graphics context. The
-examples prepare textures in `InitGfx`. Prepare the bindings of all LOD levels before
-the first draw.
+example below loads textures in `InitGfx`, which is the simplest way. To read and decode
+the files in `Load` instead, use `TPreparedFileImage.Prepare` there and
+`CreateFileTexture` in `InitGfx`, as `TModelStockMaterials` does. Prepare the bindings
+of all LOD levels before the first draw.
 
 ### Complete example
 

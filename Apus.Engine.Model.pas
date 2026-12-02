@@ -85,36 +85,52 @@ type
     procedure Draw(const bindPart:TModelMaterialBinder);
   end;
 
-  // Prepared resources for one AEM material binding. Either texture may be nil.
-  TModelMaterialBinding=record
-    material:TModelMaterial;
-    colorMap,normalMap:TTexture;
-  end;
-
-  // Holds strong texture references for one asset. Share it between its instances.
+  // Material table of one asset for the stock PBR shader (shader.UsePBR).
+  // Loading follows the asset: Create and Prepare need no graphics and can run in
+  // the scene Load, Upload runs on the graphics thread (scene InitGfx).
+  // Share the object between the asset's instances. Free it on the graphics
+  // thread before the graphics system is released, and before its asset.
   TModelStockMaterials=class
+  private type
+    TMap=record
+      path:String8; // hinted file, cleared once handled
+      prepared:TObject; // TPreparedFileImage (Apus.Engine.ImageTools uses the API)
+      texture:TTexture;
+    end;
+    TStockBinding=record
+      material:TModelMaterial;
+      colorMap,normalMap:TMap;
+    end;
   private
-    fBindings:array of TModelMaterialBinding;
+    fAsset:TModelAsset;
+    fBindings:array of TStockBinding;
   public
-    // Copy bindings indexed by TModelDrawPart.bindingIndex and retain their textures.
-    // Supply one entry per asset binding and use textures that support TTexture.AddRef.
-    // The constructor performs no file I/O or GL calls.
-    constructor Create(const bindings:array of TModelMaterialBinding);
-    // Read the asset texture hints through the VFS and prepare their textures synchronously.
-    // Call after graphics initialization. Use UploadTextures to upload them before drawing.
-    class function LoadFromFiles(asset:TModelAsset):TModelStockMaterials; static;
-    // Release the retained textures on the graphics thread before teardown.
+    // One material per asset binding, with the parameters and texture hints of
+    // the asset. Blend is drawn as Cutout. No file I/O, no graphics calls.
+    constructor Create(asset:TModelAsset);
     destructor Destroy; override;
-    // Make all prepared textures resident with a current graphics context.
-    procedure UploadTextures;
-    // Select UsePBR and prepare the textures before drawing. Returns true for every part.
-    // Sets DrawAll for two-sided parts and DrawCCW otherwise. The caller selects
-    // its preferred culling mode after the batch.
+    // Read and decode the hinted texture files through the VFS, relative to the
+    // asset file. Any thread, no graphics needed. A file that fails to load is
+    // logged and leaves its map empty. Do not call it concurrently with Upload.
+    procedure Prepare;
+    // Create the textures and make them resident. Graphics thread. Maps not
+    // prepared yet are loaded here synchronously. Repeated calls are cheap.
+    procedure Upload;
+    // Replace a binding's material with the game's own. Blend is drawn as Cutout.
+    procedure SetMaterial(binding:integer;const material:TModelMaterial);
+    // Use the game's own textures for a binding instead of its texture hints.
+    // The textures are retained, nil leaves the map empty.
+    procedure SetTextures(binding:integer;colorMap,normalMap:TTexture);
+    function Material(binding:integer):TModelMaterial;
+    // Select the binding's material and maps for the current shader (UsePBR) and
+    // set DrawAll for two-sided parts, DrawCCW otherwise. The caller selects its
+    // culling mode after the batch. Returns true for every part.
     function BindPart(const part:TModelDrawPart):boolean;
+    property Asset:TModelAsset read fAsset;
   end;
 
 implementation
-uses Math, Apus.Strings, Apus.Files, Apus.Log, Apus.Engine.API,
+uses SysUtils, Math, Apus.Strings, Apus.Files, Apus.Log, Apus.Engine.API,
   Apus.Engine.Graphics, Apus.Engine.ImageTools;
 
 constructor TModelAsset.Create(const fileName:String8);
@@ -204,91 +220,143 @@ begin
   result:=fData.bindings[bindingIndex].material;
 end;
 
-procedure ReleaseBindingTextures(var bindings:array of TModelMaterialBinding);
-var
-  i:integer;
+const
+  COLOR_MAP_FLAGS=liffTexture or liffMipMaps or liffSRGB;
+  NORMAL_MAP_FLAGS=liffTexture or liffMipMaps or liffNoAtlas; // linear
+
+function StockMaterial(asset:TModelAsset;binding:integer;const material:TModelMaterial):TModelMaterial;
 begin
-  for i:=0 to high(bindings) do begin
-    FreeImage(bindings[i].colorMap);
-    FreeImage(bindings[i].normalMap);
+  result:=material;
+  if result.alphaMode=TModelAlphaMode.Blend then begin
+    Log.Warn('AEM %s binding %d uses Blend. Stock materials draw it as Cutout.',
+      [asset.SourcePath,binding]);
+    result.alphaMode:=TModelAlphaMode.Cutout;
   end;
 end;
 
-constructor TModelStockMaterials.Create(const bindings:array of TModelMaterialBinding);
-var
-  i:integer;
+procedure ClearMap(var map:TModelStockMaterials.TMap);
 begin
-  inherited Create;
-  SetLength(fBindings,length(bindings));
-  for i:=0 to high(bindings) do begin
-    fBindings[i].material:=bindings[i].material;
-    fBindings[i].colorMap:=bindings[i].colorMap.AddRef;
-    fBindings[i].normalMap:=bindings[i].normalMap.AddRef;
+  map.path:='';
+  FreeAndNil(map.prepared);
+  FreeImage(map.texture);
+end;
+
+procedure PrepareMap(var map:TModelStockMaterials.TMap);
+begin
+  if (map.path='') or (map.prepared<>nil) or (map.texture<>nil) then exit;
+  try
+    map.prepared:=TPreparedFileImage.Prepare(map.path);
+  except
+    on e:Exception do begin
+      Log.Warn('Model texture %s - loading failed: %s',[map.path,ExceptionMsg(e)]);
+      map.path:='';
+    end;
   end;
 end;
 
-class function TModelStockMaterials.LoadFromFiles(asset:TModelAsset):TModelStockMaterials;
+procedure UploadMap(var map:TModelStockMaterials.TMap;flags:cardinal);
+begin
+  if map.prepared<>nil then begin
+    try
+      map.texture:=CreateFileTexture(TPreparedFileImage(map.prepared),flags or liffNoFail);
+    finally
+      FreeAndNil(map.prepared);
+    end;
+  end else
+  if (map.path<>'') and (map.texture=nil) then
+    map.texture:=LoadImageFromFile(map.path,flags or liffNoFail);
+  map.path:='';
+  gfx.resMan.MakeOnline(map.texture);
+end;
+
+constructor TModelStockMaterials.Create(asset:TModelAsset);
 var
-  bindings:array of TModelMaterialBinding;
   i:integer;
   folder,path:String8;
 begin
+  inherited Create;
+  Assert(asset<>nil,'Stock materials require an asset');
+  fAsset:=asset;
   folder:=Files.GetPath(asset.SourcePath);
-  SetLength(bindings,asset.MaterialBindingCount);
-  try
-    for i:=0 to high(bindings) do begin
-      bindings[i].material:=asset.Material(i);
-      if bindings[i].material.alphaMode=TModelAlphaMode.Blend then begin
-        Log.Warn('AEM %s binding %d uses Blend. Stock materials draw it as Cutout.',
-          [asset.SourcePath,i]);
-        bindings[i].material.alphaMode:=TModelAlphaMode.Cutout;
-      end;
+  SetLength(fBindings,asset.MaterialBindingCount);
+  for i:=0 to high(fBindings) do
+    with fBindings[i] do begin
+      material:=StockMaterial(asset,i,asset.Material(i));
       if asset.TextureHint(i,'opacity')<>'' then
         Log.Warn('AEM %s binding %d has a separate opacity map. Pack it into the color map alpha for stock materials.',
           [asset.SourcePath,i]);
       path:=asset.TextureHint(i,'color');
-      if path='' then path:=asset.TextureHint(i,'basecolor'); // AEM 0.0
-      if path<>'' then
-        bindings[i].colorMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+path,
-          liffTexture or liffMipMaps or liffSRGB or liffNoFail);
+      if path<>'' then colorMap.path:=folder+path;
       path:=asset.TextureHint(i,'normal');
-      if path<>'' then
-        bindings[i].normalMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+path,
-          liffTexture or liffMipMaps or liffNoAtlas or liffNoFail);
+      if path<>'' then normalMap.path:=folder+path;
     end;
-    result:=TModelStockMaterials.Create(bindings);
-  finally
-    ReleaseBindingTextures(bindings);
-  end;
 end;
 
 destructor TModelStockMaterials.Destroy;
+var
+  i:integer;
 begin
-  ReleaseBindingTextures(fBindings);
+  for i:=0 to high(fBindings) do begin
+    ClearMap(fBindings[i].colorMap);
+    ClearMap(fBindings[i].normalMap);
+  end;
   inherited;
 end;
 
-procedure TModelStockMaterials.UploadTextures;
+procedure TModelStockMaterials.Prepare;
+var
+  i:integer;
+begin
+  for i:=0 to high(fBindings) do begin
+    PrepareMap(fBindings[i].colorMap);
+    PrepareMap(fBindings[i].normalMap);
+  end;
+end;
+
+procedure TModelStockMaterials.Upload;
 var
   i:integer;
 begin
   Assert(gfx<>nil,'Model texture upload requires initialized graphics');
   for i:=0 to high(fBindings) do begin
-    gfx.resMan.MakeOnline(fBindings[i].colorMap);
-    gfx.resMan.MakeOnline(fBindings[i].normalMap);
+    UploadMap(fBindings[i].colorMap,COLOR_MAP_FLAGS);
+    UploadMap(fBindings[i].normalMap,NORMAL_MAP_FLAGS);
   end;
 end;
 
+procedure TModelStockMaterials.SetMaterial(binding:integer;const material:TModelMaterial);
+begin
+  Assert((binding>=0) and (binding<length(fBindings)),'Invalid model material binding index');
+  fBindings[binding].material:=StockMaterial(fAsset,binding,material);
+end;
+
+procedure TModelStockMaterials.SetTextures(binding:integer;colorMap,normalMap:TTexture);
+begin
+  Assert((binding>=0) and (binding<length(fBindings)),'Invalid model material binding index');
+  // retain first: a new texture can be the current one
+  colorMap:=colorMap.AddRef;
+  normalMap:=normalMap.AddRef;
+  ClearMap(fBindings[binding].colorMap);
+  ClearMap(fBindings[binding].normalMap);
+  fBindings[binding].colorMap.texture:=colorMap;
+  fBindings[binding].normalMap.texture:=normalMap;
+end;
+
+function TModelStockMaterials.Material(binding:integer):TModelMaterial;
+begin
+  Assert((binding>=0) and (binding<length(fBindings)),'Invalid model material binding index');
+  result:=fBindings[binding].material;
+end;
+
 function TModelStockMaterials.BindPart(const part:TModelDrawPart):boolean;
-var
-  binding:^TModelMaterialBinding;
 begin
   Assert((part.bindingIndex>=0) and (part.bindingIndex<Length(fBindings)),
     'Binding index does not belong to this stock material set');
-  binding:=@fBindings[part.bindingIndex];
-  shader.Material(binding^.material,binding^.colorMap,binding^.normalMap);
-  if binding^.material.doubleSided then gfx.SetCullMode(TCullMode.DrawAll)
-    else gfx.SetCullMode(TCullMode.DrawCCW);
+  with fBindings[part.bindingIndex] do begin
+    shader.Material(material,colorMap.texture,normalMap.texture);
+    if material.doubleSided then gfx.SetCullMode(TCullMode.DrawAll)
+      else gfx.SetCullMode(TCullMode.DrawCCW);
+  end;
   result:=true;
 end;
 

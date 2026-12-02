@@ -1,5 +1,6 @@
 ﻿// Headless test for AEM material parameters: version 0.0 defaults, the exported
-// samples in demo/ModelMaterials (AEM 0.1) and rejection of invalid parameters.
+// samples in demo/ModelMaterials (AEM 0.1), rejection of invalid parameters and
+// the CPU side of stock materials.
 {$APPTYPE CONSOLE}
 program TestAemLoader;
 uses
@@ -289,6 +290,53 @@ begin
   EndTest;
 end;
 
+// The CPU side of stock materials: no graphics are initialized in this test.
+procedure TestStockMaterials;
+var
+  asset:TModelAsset;
+  materials:TModelStockMaterials;
+  m:TModelMaterial;
+  copyName:String8;
+begin
+  StartTest('Stock materials without graphics');
+  asset:=LoadSample('Cutout');
+  materials:=nil;
+  try
+    materials:=TModelStockMaterials.Create(asset);
+    Check(materials.Asset=asset,'bound to its asset');
+    m:=materials.Material(0);
+    Check((m.alphaMode=TModelAlphaMode.Cutout) and m.doubleSided,'parameters from the asset');
+    m.alphaMode:=TModelAlphaMode.Blend;
+    materials.SetMaterial(0,m);
+    Check(materials.Material(0).alphaMode=TModelAlphaMode.Cutout,'Blend is drawn as Cutout');
+    materials.Prepare; // reads and decodes textures/grid.png
+    materials.Prepare; // nothing left to prepare
+  finally
+    materials.Free; // frees the prepared image that was never uploaded
+    asset.Free;
+  end;
+
+  // A texture file that is missing is logged and leaves the map empty
+  copyName:=tempDir+'TestAemLoader_nomaps.aem';
+  Files.Save(copyName,Files.LoadAsBytes(root+SAMPLES+'Checker.aem'));
+  asset:=TModelAsset.LoadAEM(copyName);
+  materials:=nil;
+  try
+    materials:=TModelStockMaterials.Create(asset);
+    try
+      materials.Prepare;
+      Check(true,'missing texture file');
+    except
+      on e:Exception do Check(false,'missing texture file: '+e.Message);
+    end;
+  finally
+    materials.Free;
+    asset.Free;
+    Files.Delete(copyName);
+  end;
+  EndTest;
+end;
+
 procedure TestVersions;
 var
   data:ByteArray;
@@ -322,6 +370,7 @@ begin
   TestSamples;
   TestInvalidParams;
   TestVersions;
+  TestStockMaterials;
   writeln;
   if testsFailed=0 then
     writeln('All tests passed ('+IntToStr(testsTotal)+')')

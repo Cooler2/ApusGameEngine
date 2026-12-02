@@ -269,6 +269,7 @@ begin
     for j:=0 to high(model.bindings[i].hints) do
       with model.bindings[i].hints[j] do begin
         role:=r.Text;
+        if (minorVersion=0) and (role='basecolor') then role:='color'; // renamed in 0.1
         path:=r.Text;
         if (role='') or not RelativeTexturePath(path) then r.Invalid('invalid texture hint');
         for k:=0 to j-1 do

@@ -6,6 +6,20 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Model stock materials load like the asset (2026-12-02)
+
+- `TModelStockMaterials` follows the steps of `TModelAsset`: `Create(asset)` and `Prepare`
+  need no graphics (scene `Load`), `Upload` runs on the graphics thread (scene `InitGfx`).
+  `Upload` alone also works: it loads the maps that were not prepared.
+- **Removed:** `LoadFromFiles` (use `Create(asset)` + `Prepare`), `UploadTextures` (use
+  `Upload`), `TModelMaterialBinding` and `Create(bindings)`. A game's own material or
+  textures go in with `SetMaterial`/`SetTextures`; the table always has one entry per
+  asset binding.
+- **Behaviour change:** Blend is drawn as Cutout for every material in the table, including
+  one set by the game (`Create(bindings)` passed Blend to the shader).
+- `Apus.Engine.AEMLoader`: an AEM 0.0 texture hint with role `basecolor` is reported as
+  `color`, the role name since 0.1. Stock materials no longer look for `basecolor`.
+
 ## Image loading: one pipeline, explicit background requests (2026-12-01)
 
 - `Apus.Engine.ImgLoadQueue` is rewritten. `RequestImage(name):IImageRequest` prepares a

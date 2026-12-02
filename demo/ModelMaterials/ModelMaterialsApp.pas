@@ -36,6 +36,7 @@ type
     procedure DrawSample(index:integer;x,y,z:single);
     procedure DrawWorld(mainPass:boolean);
   public
+    procedure Load; override;
     procedure InitGfx; override;
     procedure ReleaseGraphics;
     procedure Render; override;
@@ -72,7 +73,8 @@ begin
   inherited;
   materialScene:=TMaterialScene.Create('Materials');
   SetEventHandler('Engine\BeforeDoneGraph',ReleaseSceneGraphics);
-  materialScene.SetStatus(TSceneStatus.ssActive);
+  // Show the scene once its Load has finished (waits in a separate thread)
+  game.SwitchToScene('Materials');
 end;
 
 function UploadMesh(mesh:TMesh):TGpuMesh;
@@ -86,25 +88,41 @@ begin
   end;
 end;
 
+function ModelFolder:String8;
+begin
+  result:=MODEL_DIR;
+  if not Files.Exists(result+'Checker.aem') then result:='../demo/ModelMaterials/'+result;
+end;
+
+// Runs outside the render thread, before the scene is shown: read and decode
+// everything that needs no graphics.
+procedure TMaterialScene.Load;
+var
+  i:integer;
+begin
+  for i:=0 to high(samples) do begin
+    // The CPU mesh and the material descriptions from AEM
+    samples[i].asset:=TModelAsset.LoadAEM(ModelFolder+SAMPLE_NAMES[i]+'.aem');
+    // A material table for this asset; Prepare reads and decodes its texture files
+    samples[i].materials:=TModelStockMaterials.Create(samples[i].asset);
+    samples[i].materials.Prepare;
+    // A placement borrows the asset. Several placements can share the same materials.
+    samples[i].model:=TModelInstance.Create(samples[i].asset);
+  end;
+  inherited;
+end;
+
 procedure TMaterialScene.InitGfx;
 var
   i,x,y:integer;
-  folder:String8;
   gridGeometry:TMesh;
 begin
   inherited;
-  folder:=MODEL_DIR;
-  if not Files.Exists(folder+'Checker.aem') then folder:='../demo/ModelMaterials/'+folder;
+  // Only the GPU work is left here: create the textures from the prepared
+  // images and upload them and the geometry before the first frame.
   for i:=0 to high(samples) do begin
-    // Load the CPU mesh and material descriptions from AEM. The factory reads
-    // the referenced texture files and prepares a material table for this asset.
-    samples[i].asset:=TModelAsset.LoadAEM(folder+SAMPLE_NAMES[i]+'.aem');
-    samples[i].materials:=TModelStockMaterials.LoadFromFiles(samples[i].asset);
-    // Upload textures and geometry explicitly here, before the first frame.
-    samples[i].materials.UploadTextures;
+    samples[i].materials.Upload;
     samples[i].asset.Upload;
-    // A placement borrows the asset. Several placements can share the same binder.
-    samples[i].model:=TModelInstance.Create(samples[i].asset);
   end;
   // The floor, spheres and right-hand grid also use PBR, with materials set in code.
   floorMesh:=UploadMesh(MeshShapes.Plane(14,10,1,1));
@@ -115,7 +133,7 @@ begin
     if gridGeometry.positions[i].y>0 then gridGeometry.colors[i]:=$FFFFFFFF
       else gridGeometry.colors[i]:=$8CFFFFFF;
   grid:=UploadMesh(gridGeometry);
-  gridMap:=Apus.Engine.ImageTools.LoadImageFromFile(folder+'textures/grid.png',
+  gridMap:=Apus.Engine.ImageTools.LoadImageFromFile(ModelFolder+'textures/grid.png',
     liffTexture or liffMipMaps or liffSRGB);
   // Generate a linear tangent-space normal map with a repeating tilt along X.
   normalMap:=AllocImage(16,16,ipfARGB,aiTexture or aiAutoMipmap,'DemoNormal');
