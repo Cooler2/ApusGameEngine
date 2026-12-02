@@ -80,7 +80,9 @@ Nothing is consulted implicitly: `LoadImage` never looks into the queue. The tex
 uploaded on first use or by `gfx.resMan.MakeOnline`, so a scene can request in `Load` and
 take the textures in `InitGfx`. A request always reads its file; sharing with images
 loaded meanwhile happens when it is taken. Workers (at most two) run only while the queue
-has work.
+has work. The queue is used through its own unit and is not re-exported by
+`Apus.Engine.API`, like the other `ImageTools` building blocks (`TPreparedFileImage`,
+`CreateFileTexture`).
 
 **Two meanings of Upload.** On a GPU resource (`TTexture.Upload`, vertex and index
 buffers, `TGpuMesh.Upload`) it transfers the given data now, and every call transfers it
@@ -283,8 +285,12 @@ entries and all views see the new pixels, size and format. Code keeps its pointe
 
 Contract: render thread, between frames (for UI handlers: `window.QueueCall`), a single
 render window (`multiWindowMode` raises). The caller suspends image creation/destruction.
-Images prepared before the data layer switch (`TPreparedFileImage`, `ImgLoadQueue`
-requests) hold the old pixels: cancel such requests and request again.
+Background preparation (`RequestImage`, `TModelStockMaterials.Prepare`) may go on: it only
+reads files and creates no textures. Data prepared before the call may come from the old
+layer, so the reload marks it outdated (`TPreparedFileImage.Outdated`), and
+`CreateFileTexture` (`TakeTexture`, `TModelStockMaterials.Upload`) reads such a file again
+on the render thread. Code that takes the pixels itself (`Take`, `TakePixels`) checks
+`Outdated` and requests again.
 
 Not covered: images taken from loaded atlases (the atlas lookup comes first; a whole atlas
 loaded from a file is reloaded and its views get new UVs), render targets, texture arrays,

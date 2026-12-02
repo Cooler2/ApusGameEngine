@@ -22,6 +22,7 @@ interface
    fData:ByteArray;     // encoded file, nil once decoded
    fRawAlpha:ByteArray; // legacy JPEG alpha sidecar (name.raw), unpacked
    fPixels:TRawImage;   // decoded pixels, nil until decoded
+   fEpoch:integer;      // reloadEpoch when the file was chosen
    procedure Decode;
   public
    // Read the file: a reference without extension selects its file (see LoadImageFromFile).
@@ -39,6 +40,9 @@ interface
    property Reference:String8 read fReference; // as requested, normalized
    property Path:String8 read fPath;           // the file actually read
    property Info:TImageFileInfo read fInfo;    // size, pixel format and mip levels of the file
+   // A ReloadFileImages call started after the file was chosen: the data may come from
+   // a replaced data layer. CreateFileTexture reads such a file again.
+   function Outdated:boolean;
   end;
 
  // Load an image from a file into a texture (in the optimal format, if not specified explicitly).
@@ -48,7 +52,8 @@ interface
 
  // The same for an image prepared in advance (e.g. by ImgLoadQueue): an already loaded image of
  // its reference or file is shared, otherwise a texture is created from the prepared data
- // and registered. The caller keeps the prepared object.
+ // and registered. The caller keeps the prepared object. Data prepared before a
+ // ReloadFileImages call (prepared.Outdated) is not used: the file is read again.
  function CreateFileTexture(prepared:TPreparedFileImage;flags:cardinal=0;
    ForceFormat:TImagePixelFormat=ipfNone):TTexture;
 
@@ -61,8 +66,9 @@ interface
  // on failure (missing/corrupt file, a cropped view outside the new size) it raises and
  // the images keep their content. Returns the number of images reloaded.
  // Render thread, between frames, single render window; the caller suspends image
- // creation/destruction for the time of the call. Images prepared before the data layer
- // switch (TPreparedFileImage, ImgLoadQueue requests) still hold the old pixels.
+ // creation/destruction for the time of the call. Background preparation may go on:
+ // images prepared before the call are marked outdated (TPreparedFileImage.Outdated),
+ // and CreateFileTexture reads them again.
  // Not reloaded: images taken from atlases, textures that were not loaded from a file.
  function ReloadFileImages(const prefix:String8=''):integer;
 
@@ -150,6 +156,8 @@ var
   aFiles:array[1..max_subimages] of String8; // uppercase, no extension
   aHash:array[1..max_subimages] of cardinal;
   aSubCount:integer;
+
+  reloadEpoch:integer; // ReloadFileImages calls so far (see TPreparedFileImage.Outdated)
 
   // "file name" -> cardinal(TJpegImage) - for jpeg preloading
   jpegImageHash:THash;
@@ -434,11 +442,19 @@ function ReadPreparedImage(const ref,path:String8;decode:boolean):TPreparedFileI
 class function TPreparedFileImage.Prepare(const fname:String8;decode:boolean):TPreparedFileImage;
  var
   ref,path:String8;
+  epoch:integer;
  begin
+  epoch:=reloadEpoch; // before the file is chosen: the extension may change with the layer
   ref:=Files.FixName(fname);
   path:=ref;
   if ExtractFileExt8(path)='' then path:=FindProperFile(path);
   result:=ReadPreparedImage(ref,path,decode);
+  result.fEpoch:=epoch;
+ end;
+
+function TPreparedFileImage.Outdated:boolean;
+ begin
+  result:=fEpoch<>reloadEpoch;
  end;
 
 destructor TPreparedFileImage.Destroy;
@@ -631,6 +647,10 @@ function LoadFailed(const fname:String8;flags:cardinal;e:Exception):TTexture;
 
 function CreateFileTexture(prepared:TPreparedFileImage;flags:cardinal;ForceFormat:TImagePixelFormat):TTexture;
  begin
+  if prepared.Outdated then begin
+   Log.Msg(prepared.Reference+' was prepared before a reload: loading it again');
+   exit(LoadImageFromFile(prepared.Reference,flags,ForceFormat));
+  end;
   try
    result:=FileTexture(prepared,flags,ForceFormat);
   except
@@ -681,6 +701,7 @@ var
  i,n:integer;
 begin
  if multiWindowMode then raise EWarning.Create('File image reload requires a single render window');
+ Atomic.Inc(reloadEpoch); // images prepared so far may hold the old layer's data
  all:=TTexture.FileImages;
  // the images to reload
  key:=TTexture.SourceKey(prefix);

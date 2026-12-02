@@ -19,6 +19,10 @@ mechanical renames of both.
   one set by the game (`Create(bindings)` passed Blend to the shader).
 - `Apus.Engine.AEMLoader`: an AEM 0.0 texture hint with role `basecolor` is reported as
   `color`, the role name since 0.1. Stock materials no longer look for `basecolor`.
+- **Behaviour change:** `ReloadFileImages` marks every image prepared before the call as
+  outdated (`TPreparedFileImage.Outdated`); `CreateFileTexture` (and so `TakeTexture`)
+  reads such a file again instead of registering the old layer's pixels. Background
+  preparation no longer has to be stopped or its requests re-made around a reload.
 
 ## Image loading: one pipeline, explicit background requests (2026-12-01)
 

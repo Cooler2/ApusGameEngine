@@ -459,6 +459,34 @@ begin
  EndTest;
 end;
 
+// Data prepared before a data layer switch must not become a texture: the reload
+// marks it outdated, and the texture is read from the file again
+procedure TestOutdatedPrepared;
+var
+ path:String8;
+ prepared:TPreparedFileImage;
+ tex:TTexture;
+begin
+ StartTest('An image prepared before a reload is read again');
+ path:=dir+'stale.png';
+ WriteImage(path,4,4,$FF101010);
+ prepared:=TPreparedFileImage.Prepare(path);
+ tex:=nil;
+ try
+  Check(not prepared.Outdated,'fresh after preparation');
+  WriteImage(path,4,4,$FF202020); // the new data layer
+  ReloadFileImages(dir+'nothing/'); // any reload, even one that reloads no image
+  Check(prepared.Outdated,'outdated after a reload');
+  tex:=CreateFileTexture(prepared);
+  Check((tex<>nil) and (Pixel(tex)=$FF202020),'the texture has the new pixels');
+  Check(TTexture.FindByFile(path)=tex,'registered as a file image');
+ finally
+  FreeImage(tex);
+  prepared.Free;
+ end;
+ EndTest;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
  inherited;appSetup.title:='TestImageReload';requestBackend.graphicsAPI:=gaOpenGL2;
@@ -486,6 +514,7 @@ begin
    TestSRGBLoadAndReload;
    TestAtlasLookup;
    TestImageQueue;
+   TestOutdatedPrepared;
    TestDDSMipChain;
   finally
    FreeImage(cornerView);FreeImage(partView);FreeImage(fullView);FreeImage(shared);FreeImage(root);
