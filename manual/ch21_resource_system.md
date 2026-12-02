@@ -78,9 +78,17 @@ file on a worker thread and returns an `IImageRequest`: poll `Status` or `WaitFo
 `Take` the prepared image or `TakeTexture(flags)` (that is `CreateFileTexture`), or `Cancel`.
 Nothing is consulted implicitly: `LoadImage` never looks into the queue. The texture is
 uploaded on first use or by `gfx.resMan.MakeOnline`, so a scene can request in `Load` and
-take the textures in `Initialize`. A request always reads its file; sharing with images
+take the textures in `InitGfx`. A request always reads its file; sharing with images
 loaded meanwhile happens when it is taken. Workers (at most two) run only while the queue
 has work.
+
+**Two meanings of Upload.** On a GPU resource (`TTexture.Upload`, vertex and index
+buffers, `TGpuMesh.Upload`) it transfers the given data now, and every call transfers it
+again. On a loaded asset (`TModelAsset.Upload`, `TModelStockMaterials.Upload`) it makes
+everything the asset needs resident on the GPU: run it on the graphics thread, usually in
+`InitGfx`; repeated calls do nothing. Before that, the asset is loaded and prepared without
+graphics, usually in `Load`. A file texture needs no explicit call: it becomes resident on
+first use, or earlier through `gfx.resMan.MakeOnline`.
 
 **Flags.** `liffSysMem`, `liffTexture`, `liffPow2`, `liffMipMaps` select storage
 properties; `liffAllowChange` asks for a mutable copy; `liffNoFail` returns `nil` instead

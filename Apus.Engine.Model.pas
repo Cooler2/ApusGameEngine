@@ -62,8 +62,9 @@ type
     // return the defaults listed in aem_format.md. This needs no graphics context.
     function Material(bindingIndex:integer):TModelMaterial;
 
-    // Upload once on the graphics thread with an active context. Free the asset
-    // on that thread before the graphics resources are torn down.
+    // Make the geometry resident on the GPU. Graphics thread, with an active
+    // context; repeated calls do nothing. Free the asset on that thread before
+    // the graphics resources are torn down.
     procedure Upload;
   end;
 
