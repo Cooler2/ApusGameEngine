@@ -1,5 +1,5 @@
 # Engine5 Feature Roadmap
-Last updated: 2026-11-01
+Last updated: 2026-12-02
 
 Language policy: this roadmap is maintained in English.
 
@@ -15,19 +15,19 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | ID | Feature | Status | Readiness | Remaining |
 |----|---------|--------|-----------|-----------|
 | R-01 | Core GL Pipeline Modernization | done | 100% | — |
-| R-02 | Multi-Window / Multi-Monitor / DPI | in-progress | ~75% | Window locking, cross-thread entry and hot DPI change (UI scale + text follow without lag) landed; UI style caches safe for window render threads (2026-11-01). Left: multi-monitor placement/fullscreen and live DPI acceptance; F-9 (scene/UI lifetime after window close), F-11 (SDL second `AddWindow` hang), F-14 (intermittent lock timeout), F-15 (cross-window texture lifetime), F-27 (DPI monitor move shrinks a fixed window); overlay refresh bug |
-| R-03 | Native AEM Pipeline + Blender Export | in-progress | ~15% | Static AEM 0.1 materials render with the stock PBR shader in ModelMaterials. The static workflow and stock materials are documented. Remaining: Racing grandstand acceptance, skeletal export and runtime, compact encoding. |
+| R-02 | Multi-Window / Multi-Monitor / DPI | in-progress | ~75% | Window locking, cross-thread entry and hot DPI change (UI scale + text follow without lag) landed; UI style caches safe for window render threads (2026-11-01). Mutable GL programs are isolated per render context (2026-11-30). Left: multi-monitor placement/fullscreen and live DPI acceptance; F-9 (scene/UI lifetime after window close), F-11 (SDL second `AddWindow` hang), F-14 (intermittent lock timeout), F-15 (cross-window texture lifetime), F-27 (DPI monitor move shrinks a fixed window); overlay refresh bug |
+| R-03 | Native AEM Pipeline + Blender Export | in-progress | ~15% | Static AEM 0.1 and stock PBR verified in ModelMaterials and on the Racing grandstand across all three LODs (Win64/OpenGL). Stock materials prepare on the CPU and upload on the graphics thread. Left: mobile GLES, Delphi, skeletal export and runtime, compact encoding |
 | R-04 | Robot Interaction Layer | done | 100% | — |
 | R-05 | CSS-Like UI Style System | in-progress | ~70% | Token/theme foundation, selective key inheritance and skin/content keys landed; partial real-screen validation (port B-16). Drawer rework agreed 2026-11-01 (`Work/R-05_drawers_rework.md`, PaintRaw E-38/E-39); stage 1 done 2026-11-02: element states with a fixed priority and transitions (`:checked` apart from `:pressed`), blended values, a style box for any drawer (`ResolveStyleBox`/`DrawStyleBox`/`DrawElementBox`), parts (`header { }`), default tokens, `PixelWidth`. Next: underlay/overlay drawing phases, variants, text by style, style sheets in files. Left also: distinct `selected` state, resolver profiling/caching if needed, broader real-project acceptance, automated visual regression |
 | R-06 | 3D Material: Normal Mapping | done | 100% | Shipped: ComputeTangents/Normals, stock-shader TBN, demo port, CI smoke; visual handedness sign-off passed |
 | R-07 | Geometry Overhaul (Single-First + Spatial) | in-progress | ~90% | Geometry/Spatial tests in CI on Win/Linux/macOS, benchmarks and vector SSE done. Left: UNIX branches of the matrix SSE paths (Pascal fallback works), Delphi check of the asm, an explicit list of active consumers still to migrate (legacy excluded) |
 | R-08 | UI Hit-Test for Out-of-Bounds Children | done | 100% | — |
-| R-09 | GL Performance Modernization | in-progress | ~45% | Done: telemetry, state-cache wins, fixed texture units, capability-gated DSA and `clearTexture`, `-GLBASELINE` clamp (no measured win claimed yet). Left: representative NSight baseline with a measured bottleneck; opt-in batching (Track C) if justified; redraw on changes (`window.KeepRendering(ms)`, PaintRaw E-11) |
+| R-09 | GL Performance Modernization | in-progress | ~45% | Done: telemetry, state-cache wins, fixed texture units, capability-gated DSA and `clearTexture`, `-GLBASELINE` clamp (no measured win claimed yet). Left: representative NSight baseline with a measured bottleneck; opt-in batching (Track C) if justified; redraw on changes (`window.KeepRendering(ms)`, PaintRaw E-11); Simple shader follow-ups |
 | R-10 | UI Widget System Refactor | done | 100% | — |
 | R-11 | Headless/NOGFX CI Backend | idea | 0% | NoGfx platform stub, headless frame pump, CI integration |
 | R-12 | Graphics: Text + Streaming Buffers | planned | ~5% | Ring-buffer streaming, persistent text cache, profiling |
-| R-13 | Robot API Input Simulation | in-progress | ~90% | Virtual mouse and keyboard (holds, modifiers, text, ordered queue, physical-input isolation) done and checked by tests and Racing. Left: `ui.focus`; startup without taking focus (RQ-13). Element-level shortcuts are optional |
-| R-14 | UI Widget Expansion | in-progress | ~20% | `TUITable` and `TUIFileDialog` merged into engine5 (2026-11-01, branch `feature/r-14-file-dialog`, accepted by PaintRaw e2e). Next: the window frame through the style box path with a soft shadow (stage 2 of `Work/R-05_drawers_rework.md`, PaintRaw E-32), a table cell/row callback; popup menu (`Work/R-14_popup_menu.md`) interface sketch awaits review; then the other widget types. Mouse resize (PaintRaw E-10, `Work/R-14_ui_resize.md`): `minSize/maxSize`, edges dragged by `SetResizable`, `TUISplitter.canResize`, the navigation column of the file dialog, `tests/TestUIResize`; left: panel stack container and sidebar/dock host (PaintRaw `panel-resizing.md`) |
+| R-13 | Robot API Input Simulation | in-progress | ~90% | Virtual mouse and keyboard (holds, modifiers, text, ordered queue, physical-input isolation) checked by tests and Racing. `-ROBOT=VIRTUAL` starts without taking focus on native Windows (RQ-13). Left: `ui.focus`; SDL activation behavior is platform-dependent. Element-level shortcuts are optional |
+| R-14 | UI Widget Expansion | in-progress | ~20% | Table and file dialog shipped and accepted by PaintRaw. Edge resize and splitter landed (PaintRaw E-10), including resizable navigation and favorites/recent Places in the file dialog. Color picker shipped and checked in Racing (RQ-40). Left: window frame via style boxes, table callbacks, panel stack and sidebar/dock host, Color Combo and other widget types |
 | R-15 | Demo Suite Restructuring | in-progress | ~35% | Done: TextDemo, InputDemo, Draw2D (absorbed NinePatch), automatic FPC builds of all active demos in CI. Left: directory restructure, HelloEngine (local folder has data only), merged input/gamepad, platform and advanced-graphics demos, GUI SoundDemo, EngineTest distribution, Delphi acceptance |
 | R-16 | Console Modernization | in-progress | ~90% | Left: scroll rework (sticky-bottom, `ScrollToEnd` unit fix); runtime acceptance on native Windows and SDL (Enter/Escape already handled in `TUIEditBox.onKey`, title-bar DPI fixed) |
 | R-17 | 3D Game Architecture Probe | design | ~5% | Seam-ordered probe plan exists (`Work/R-17_probe_plan_seam_ordered.md`): realistic multiplicity, several cameras/passes/materials, inline baseline, written abstraction verdicts. Racing findings are input, not acceptance |
@@ -51,8 +51,9 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-35 | Resource Sets: Overlay Data Roots + In-Place Texture Reload | done | 100% | Port blocker B-28. In-place reload done (2026-10-17): `ReloadFileImages` (single render window, between frames, image creation/destruction suspended), `Files.SelectFile`/`SelectNewest`, `tests/TestImageReload`. Overlay roots: the port switches themes through its own ZIP/folder provider on the public `IFileProvider` chain, so no engine work is needed for it; a stock overlay/PAK provider goes with B-03. Android context restore is R-24's integration |
 | R-36 | UI Actions: Commands with Scoped Hotkeys | in-progress | ~40% | Step 1 done (`Work/R-36_actions_step1.md`): `Apus.Engine.Actions` - scene actions over the existing hotkey table (one `UpdateActions` hook, menu lines and buttons follow them, exact modifier match). Left: element/window actions, scoped bindings, Robot `ui.actions`, the input-pipeline redesign (v3 doc `Work/R-36_actions_menus_design.md`) |
 | R-37 | Store Entitlements: Store-Neutral API + Mobile Stores | planned | ~5% | Split from R-34 (2026-10-22). Design only: ownership query by a game product id + "entitlements changed" signal; StoreKit (R-30) and Play Billing (R-24) backends, Steam as one more backend. Waits for mobile work |
-| R-38 | UI Inspector (F12-like) | paused | ~40% | Paused 2026-10-27 after steps 1-2, resume point in `Work/ui_inspector.md` section 0. Steps 1-2 merged into engine5 (2026-10-27): `Apus.Engine.UIInspector`, a second engine window (Ctrl+Shift+I in debug builds, console `inspector`) with the element tree and live fields (view/edit) from the UIScript field table, `tests/TestUIInspector`. Left: click-to-pick with highlight, style panel from resolver lookups, conveniences; plan `Work/ui_inspector.md` section 7 |
-| R-39 | Gradient Fills for UI Shapes | in progress | ~90% | Drawing and styles done (2026-11-01): `TFill` (solid/linear/edge, up to 4 stops or a ramp), SDF shape shader on a tight mesh for `RoundRect` (fill + border, per-corner radii), `FillRect`/`FillRRect`/`Polygon` with a fill (vertex colors when exact); styles: `fill`/`border-color`/`fill-shade` take `linear(...)`/`edge(...)`, per-corner `radius`, `TFill.Mix` in transitions with a cross-fade fallback. Next: soft `box-shadow` (own shadow profile in the shader, drawn as a band, `Work/R-05_drawers_rework.md` 2.7); a style demo; later an ellipse shape |
+| R-38 | UI Inspector (F12-like) | in-progress | ~70% | Inspect live elements and fields, pick by click and highlight geometry, edit style declarations and tokens, browse by scene and copy edits. Left: trace where resolved style values come from. Optional: forced states and shared style editing |
+| R-39 | Gradient Fills for UI Shapes | in progress | ~90% | Drawing and styles done (2026-11-01): `TFill` (solid/linear/edge, up to 4 stops or a ramp), SDF shape shader on a tight mesh for `RoundRect` (fill + border, per-corner radii), `FillRect`/`FillRRect`/`Polygon` with a fill (vertex colors when exact); styles: `fill`/`border-color`/`fill-shade` take `linear(...)`/`edge(...)`, per-corner `radius`, `TFill.Mix` in transitions with a cross-fade fallback. Stock boxes already support a mesh-based `box-shadow`. Left: the SDF shadow profile (`Work/R-05_drawers_rework.md` 2.7), a style demo and later an ellipse shape |
+| R-40 | Local GL Program Binary Cache | idea | 0% | Optional disk cache for generated GL programs. Measure repeat-launch gains and verify GLSL fallback. |
 
 ## GL Version Policy (locked 2026-07-03)
 
@@ -109,7 +110,7 @@ Two tiers, not a version ladder:
 
 ### I. Assets & Resource Management
 - [ ] I1. Allocation/free cycle control
-- [ ] I2. Loading queues and priorities
+- [ ] I2. Loading queues and priorities. The [file-image pipeline](manual/ch21_resource_system.md) now supports explicit background preparation via `RequestImage` / `IImageRequest`, backed by `Apus.WorkPool`. Callers take the prepared image or create a texture when needed. DDS textures use the mip chain from the file.
 - [ ] I3. Unified resource ownership rules
 
 ### J. Audio
@@ -126,7 +127,7 @@ Two tiers, not a version ladder:
 - [ ] L1. Engine5 project template
 - [ ] L2. Migration-path documentation (Engine4 -> Engine5)
 - [ ] L3. Pre-release check suite
-- [ ] L4. Consumer onboarding and fail-early diagnostics (from the Racing MaterialLab first-contact feedback, 2026-11-17; detailed list with code references in `Work/engine_friendliness_2026-11-17.md`). Entry page `manual/using_the_engine.md` (draft: review, track in git, link from both READMEs). Fail early: validate UI element names in the constructor instead of the `UI\ItemCreated` handler whose exception EventMan swallows; name the owner in `Duplicate object name`. Opposite key-handler result conventions (`TUIElement.onKey` false = consumed, `TGameScene.onKeyDown` true = consumed). Readable failures: line info in `ExceptionMsg` stack traces, collapse a repeated frame error, a toast for the first swallowed error in debug builds. Doc fixes: `TTexture.SetFilter` comment, `IShader.Build` error contract, signal lists in widget class comments. Tactical: scrollbar drag rounds to an integer (`TUIScrollBar`)
+- [ ] L4. Consumer onboarding and fail-early diagnostics (from the Racing MaterialLab first-contact feedback, 2026-11-17; detailed list with code references in `Work/engine_friendliness_2026-11-17.md`). Entry page [Using the Engine](manual/using_the_engine.md) is tracked. Review it and link it from the READMEs. Fail early: validate UI element names in the constructor instead of the `UI\ItemCreated` handler whose exception EventMan swallows; name the owner in `Duplicate object name`. Opposite key-handler result conventions (`TUIElement.onKey` false = consumed, `TGameScene.onKeyDown` true = consumed). Readable failures: line info in `ExceptionMsg` stack traces, collapse a repeated frame error, a toast for the first swallowed error in debug builds. Doc fixes: `TTexture.SetFilter` comment, `IShader.Build` error contract, signal lists in widget class comments. Tactical: scrollbar drag rounds to an integer (`TUIScrollBar`)
 
 ## 3) Feature Cards
 
@@ -143,6 +144,7 @@ Two tiers, not a version ladder:
   - [ ] Window placement and fullscreen behavior validated on multiple monitors.
   - [ ] Runtime DPI change triggers correct viewport/UI scaling without restart.
   - [x] Style caches safe for window render threads (2026-11-01): the fill cache (`Apus.Engine.Style`) and the `url()`/unsupported image lists (`Apus.Engine.DefaultStyle`) are guarded by leaf locks, `transpBgnd`/`blendModeChanged` are per render thread. Left: the shared hint render target `hintImage` and the lazy `tickImage` in DefaultStyle; style catalog/token changes during rendering.
+  - [x] Isolate mutable GL programs per render context (2026-11-30, `acc51da1`). `TestWindowSceneShow` checks that the main and secondary windows use distinct shape programs.
   - Known open bug: main-window debug overlay refresh incorrect in multi-window mode (secondary updates fine).
 - Plan: `Work/R-02_multiwindow_plan.md`
 
@@ -153,9 +155,10 @@ Two tiers, not a version ladder:
 - Out of scope: full DCC ecosystem beyond Blender in first iteration.
 - Acceptance Criteria:
   - [x] Stage 1: Blender exports static AEM directly. The engine loads all three grandstand levels and renders the baked atlases in a standalone OpenGL scene.
-  - [ ] Stage 1: Racing loads and renders the grandstand with material slots, baked maps and LODs.
+  - [x] Stage 1: Racing loads and renders the grandstand with material slots, baked maps and all three LODs. Verified on Win64/OpenGL in Racing `4cf0ac1` with EngineRev `d44fa201` (2026-11-29), including the LOD transitions on Homeland.
   - [x] Stage 1: The [static AEM guide](manual/aem_static_assets.md) covers Blender preparation, AEM export, and game-side loading, placement and rendering.
   - [x] Stage 1: [Stock materials](manual/model_materials.md) render procedural meshes and static AEM 0.1 assets with sRGB color maps, GGX and cutout shadows. ModelMaterials was exercised on desktop GL and desktop GLES with the baseline feature set.
+  - [x] Stage 1: Prepare stock material textures through the VFS in scene `Load` (`TModelStockMaterials.Create(asset)` and `Prepare`), then call `Upload` in `InitGfx`. Games can supply their own textures per binding via `SetTextures`. Engine support for staged preparation is in `694c21a2` (Racing RQ-50). See [Stock materials](manual/model_materials.md).
   - [ ] Stage 1: Run ModelMaterials on a mobile GLES target and check the Delphi build.
   - [ ] Stage 2: Blender export and the runtime support at least one production-like skeletal asset. CharAnimation runs through AEM, and the manual covers rig setup, clip export and playback.
   - [ ] Ultra-compact encoding mode documented and loadable.
@@ -167,7 +170,7 @@ Two tiers, not a version ladder:
 - File-based protocol, all commands, FPS telemetry, UI diagnostics. Protocol: `robot_api_protocol.md`.
 
 ### [R-05] CSS-Like UI Style System
-- Status: in-progress (~80%) | Priority: P1 | Area: UI
+- Status: in-progress (~70%) | Priority: P1 | Area: UI
 - Value: Declarative, reusable UI styling via inherited text-defined styles.
 - Scope: CSS-like text syntax for styles (`color: #fff; font: bold 14`), style inheritance from parent elements, `@ref` includes, state blocks (`hover:`, `pressed:`, `disabled:`), patch operations (`+key:val` / `-key`), named style catalog (`Styles['btn'] := '...'`), animated transitions via Tweenings. Drawer objects resolve styles instead of per-element draw procedures.
 - Out of scope: full web-CSS parity; advanced layout features (→ R-14).
@@ -177,6 +180,7 @@ Two tiers, not a version ladder:
   - [ ] Resolver performance profiled; caching added if needed.
   - [ ] Visual regression tests via Robot API `pixel` command.
   - [x] Drawer rework stage 1 (2026-11-02): per-element state runtime with a fixed priority and a `pressed`/`checked` split, `ResolveStyleBox`/`DrawStyleBox`/`DrawElementBox`, blended values, default tokens under the theme, parts (`header { }`), `PixelWidth`; the file dialog buttons use it.
+  - [x] Stock widgets use shared semantic theme tokens (2026-11-28). The standard focus mark follows the control contour, with a marker beside checkbox and radio labels. See [Standard widget themes](manual/using_the_engine.md#standard-widget-themes).
   - [ ] Drawer rework (`Work/R-05_drawers_rework.md`, 2026-11-01): stage 3 underlay/overlay phases (`box-shadow`, `outline`, `glow`, a border over the children by an explicit key); stage 5 text by style, typed values and units; stage 6 style sheets in files (PaintRaw E-38).
   - Deferred: `$varName` substitution via `Apus.Publics`.
 - Design: `Work/R-05_notes.md`; drawer rework: `Work/R-05_drawers_rework.md`
@@ -214,7 +218,7 @@ Two tiers, not a version ladder:
 - Clip-threaded `FindElementAt` with `escapingOnly` mode for deep `noParentClip` descendants. Details: `Work/R-08_hittest_overlay_notes.md`.
 
 ### [R-09] GL Performance Modernization (Diagnose-First)
-- Status: in-progress (~40%) | Priority: P1 | Area: Render
+- Status: in-progress (~45%) | Priority: P1 | Area: Render
 - Value: CPU/GPU efficiency improvements driven by measurement, not speculative batching.
 - Key finding: no cheap 4.x wins remain standalone — real per-draw cost is `glBufferSubData` stream sync, which pays off only with R-12 (persistent ring-buffer) + Track C. **Next blocker: NSight baseline (author runs it).**
 - Tracks:
@@ -228,6 +232,11 @@ Two tiers, not a version ladder:
   - [ ] One texture for fills and text: a white texel in the glyph-cache texture, so `FillRect`/shapes and text do not alternate textures (R-39 bench: ~6.5 us per fill+caption pair goes to the texture switch alone, more than the cost of the fill).
   - [ ] `debugGL` is always `true` (`Apus.Engine.OpenGL.pas:99`): `glGetError` after GL calls in every build; R-39 bench: x1.8 on consecutive `FillRect`, x7.6 on consecutive `RoundRect`. Turn it off in release builds.
   - [ ] Redraw on changes (PaintRaw E-11): `window.KeepRendering(ms)` - an atomic max of a render deadline, a consumable next-frame request (`0`), a guaranteed final frame, one decision method for the main and the extra windows; style transitions call it themselves, endless animations extend it from the drawer; children outside the clip are not drawn; then `TUIScene.Process` returns `false` when idle. Design: `Work/R-05_drawers_rework.md` 2.6.
+  - [ ] Simple stock shader fixes, found in R-03 (`Work/R-03_stock_materials.md`, section 14). The PBR shader is covered by R-03.
+    - Lighting is applied only when both ambient and direct light are set (`HasAll(LIGHT_AMBIENT_ON+LIGHT_DIRECT_ON)` in `BuildFragmentShader`).
+    - `PointLight` sets `LIGHT_POINT_ON`. The shader still needs to apply the point light.
+    - `Material(color,shininess)` applies only the RGB tint. Shininess and material alpha are unused.
+    - Stage 0 defaults to `Modulate2x`, which applies a gain of `255/128` to the texture modulation. Decide on a default for mesh draws.
 - Journal: `Work/R-09_notes.md`
 
 ### [R-10] UI Widget System Refactor
@@ -264,15 +273,16 @@ Two tiers, not a version ladder:
 - Scope: extend the existing file-based Robot API (R-04) with input simulation. Enables scripted test flows: open dialog → fill field → click button → verify state via `ui.element`.
 - Done (a different shape than planned: OS-free virtual input per window instead of element-level commands; spec `robot_api_protocol.md`, "Virtual input"):
   - [x] virtual mouse: `input.mode`/`reset`/`state`/`wait`, `mouse.move/down/up/click/wheel` through the regular routing (hit-test, hover, capture)
-  - [x] virtual keyboard (2026-10-20): `key.down/up/tap` (`KEY`/`SCAN`, `MODS`, `HOLD` ms), `key.type` (text to the focused element) through the `KBD\` pipeline; scancodes are USB HID on every platform (`Scan.*`)
+  - [x] Virtual keyboard (2026-10-20). `key.down/up/tap` (`KEY`/`SCAN`, `MODS`, `HOLD` ms) and `key.type` use regular window input dispatch. Scancodes are USB HID on every platform (`Scan.*`).
+  - [x] `-ROBOT=VIRTUAL` starts with physical input isolated. Startup without taking focus was checked in Racing on native Windows (RQ-13). SDL activation limits are documented in the [Robot API protocol](robot_api_protocol.md#run-without-a-user--robotvirtual).
 - Remaining:
   - [ ] `ui.focus` command (programmatic focus set)
   - [ ] element-level shortcuts if scripts need them (`ui.click` by name = `ui.element` + `mouse.click` today)
 
 ### [R-14] UI Widget Expansion
-- Status: design (~5%) — popup menu first, `Work/R-14_popup_menu.md` | Priority: P1 | Area: UI
+- Status: in-progress (~20%) | Priority: P1 | Area: UI
 - Value: Extend the UI toolkit with commonly needed widgets absent from the current set.
-- New widgets (priority order):
+- Widget list:
   1. **TUIProgressBar** — display-only bar (value/min/max/fill direction)
   2. **TUISection** — collapsing/expanding section header with arrow indicator
   3. **TUINumericField** — Blender-style display+drag+edit for float/int
@@ -280,12 +290,13 @@ Two tiers, not a version ladder:
   5. **TUIMenu** — menu bar + popup/context menus with keyboard nav
   6. **TUISpinner** — numeric EditBox with ▲▼ step buttons
   7. **TUITreeView** — hierarchical list with expand/collapse
-  8. **TUIColorPicker** — first local implementation 2026-11-15 (`Apus.Engine.UIColorPicker`, Racing RQ-40): color button, replaceable mouse-only picker with optional alpha and RGB/HEX readouts, shared five-color ARGB MRU, preview/commit/cancel; demo/UI includes a custom HEX editor. API and consumer acceptance pending; Color Combo follows separately. See `manual/ui_color_picker.md`
+  8. **TUIColorPicker** — shipped 2026-11-15 (`Apus.Engine.UIColorPicker`). Color button with a replaceable picker, optional alpha, RGB/HEX readouts, a shared five-color ARGB MRU and preview/commit/cancel. `demo/UI` includes a custom HEX editor. Racing checked the picker under RQ-40. Color Combo remains open. See [Color Picker](manual/ui_color_picker.md).
   9. **TUIFileDialog** — modal open/save (own module, custom UI not OS-native; done, merged into engine5 2026-11-01)
   10. **TUITable** — columns, sorting, single selection (own module `UITable`, done, merged into engine5 2026-11-01; the file dialog lists folders with it)
 - Label/button enhancements: icon support (texture region beside text), Ctrl+C text copy from focused static labels.
 - Module split: `UIWidgets` (primitives) + `UIComposite` (composites that own child widgets) + `UIColorPicker` + `UIFileDialog`.
 - Out of scope: animation on Section; TreeView drag-drop; OS-native file dialog.
+- Mouse resize (PaintRaw E-10, `Work/R-14_ui_resize.md`). `SetResizable` with min/max size, `TUISplitter.canResize`, and edge-resizable file-dialog navigation and Places panes (`TestUIResize`). Favorites precede recent folders. Remaining work includes the panel stack and sidebar/dock host (`panel-resizing.md` in PaintRaw). The popup-menu sketch in `Work/R-14_popup_menu.md` awaits review.
 - Next (2026-11-01, `Work/R-05_drawers_rework.md`): the window frame through the shared style box path with a soft shadow (PaintRaw E-32 p. 3, E-39 p. 21; frame geometry agrees with the drag/resize zones of `GetAreaType`) as the first consumer of the drawer rework; a cell/row callback for `TUITable` (E-39 p. 17); a dialog request with roles in `MessageScene` (E-32 p. 6); an engine icon set (E-39 p. 20).
 
 ### [R-15] Demo Suite Restructuring
@@ -573,7 +584,7 @@ Two tiers, not a version ladder:
 - Wanted by the port: switch the graphics theme at runtime (`Mods/<theme>/` first, base data second; ~30 themes, most replace only `Cards.pak`/`Faces.pak` and a loading background, one re-skins the whole UI), already loaded images update while every holder keeps its reference, switching back restores the originals. Engine 2 did it by reloading every texture with its saved load options and swapping object instances in memory.
 - Scope split (agreed 2026-10-03):
   1. **Overlay data roots in `Files`** ("look in `Mods/X/` first, then the base data"), added and removed at runtime - engine, cheap, the same provider-chain mechanism as the B-03 PAK provider (the port's themes are mostly PAKs); also serves mods, DLC content, localized images, HD packs. Built together with B-03.
-  2. **Reloading already loaded file-sourced textures in place** (every holder keeps its object) - engine, but not for themes: its first real consumers are GL context restore on Android (R-24, nothing exists for it today) and asset hot-reload during development; themes get it for free. Needs a design doc first (data ownership of `TTexture` and its clones, the render-thread swap point, size/format change), reviewed by Codex; not planned before R-24 needs it.
+  2. **Reloading file-sourced textures in place** — shipped for one render window between frames. The caller suspends image creation/destruction and cancels requests and discards images prepared against the old data roots before requesting them again. Android context restore remains under R-24. See the [resource system guide](manual/ch21_resource_system.md).
   3. **The theme itself** (theme list, dictionary, combat script, UI lock while reloading) - game policy, not engine.
 - Engine 2 swapped object instances in memory (`SwapTextures`) - not portable: the reload must change `TTexture` contents through the normal API.
 - Known hard parts: render-thread swap vs async loaders, shared immutable sources, `ClonePart` clones that copy parent UVs, size/format change of a replaced file, atlases and UI caches.
@@ -598,11 +609,12 @@ Two tiers, not a version ladder:
 - Out of scope: purchase/checkout UI, server-side receipt validation, leaderboards/workshop.
 
 ### [R-38] UI Inspector (F12-like)
-- Status: paused (~40%) since 2026-10-27, author's decision; resume point (state, branch, what changed in the engine for step 3) in `Work/ui_inspector.md` section 0. Steps 0-2 done and merged into engine5 2026-10-27: UIScript field fixes and field table, `Apus.Engine.UIInspector` window (tree + live fields, Ctrl+Shift+I / console `inspector`, linked by GameApp in debug builds), `tests/TestUIScript`, `tests/TestUIInspector`; next: step 3 (pick + highlight); plan in `Work/ui_inspector.md` section 7 | Priority: P2 | Area: UI / Tooling
+- Status: in-progress (~70%) | Priority: P2 | Area: UI / Tooling
 - Value: debugging UI layout and styles without query-answer console sessions: see the element tree, pick an element by clicking it in the game, see its frames, view and edit its fields and style live.
 - Shape: in-process, a separate engine window (`TGame.AddWindow`) working on live elements under the inspected window's lock - no browser, server or tree snapshots. Fields come from the console publication (`Apus.Engine.UIScript`), edits go through the same `SetValue` as console commands. The inspector UI uses engine widgets with its own literal style (no tokens), so the inspected app's theme edits cannot break it.
-- Threads: one-way lock rule - the inspector, under its own window lock, takes the inspected window's lock, never the reverse; the pick click reaches the inspector via `QueueCall`, the highlight is drawn by the inspected window from the inspector core's selection.
-- Steps: 1 - field table in UIScript (one list of names for `GetField`, `ListFields` and console autocompletion); 2 - inspector window: tree and fields; 3 - pick (the existing Ctrl+middle-click debug pick also selects in the inspector) and highlight; 4 - style panel built from a trace of resolver lookups while the selected element draws (value, source: own style / `:state` / `@ref` / parent / token / drawer default); 5 - conveniences: copy edits as code, forced states, token edits.
+- Threads: the inspector takes the inspected window's lock for live access. Click-picks are handed off through the pending selection, and the inspected window draws the highlight.
+- Done (2026-10-27 to 2026-11-30). UIScript field table, separate debug inspector window (`Ctrl+Shift+I` or `inspector`), scene tree and live properties. `Ctrl+Alt+left-click` in the inspected window selects and flashes the element (`dc1e8da1`). The style editor shows the active states and lets users edit declarations and tokens with text fields and color controls. It also offers a scrollable raw style view and copy commands for style and token changes (`4c263b29`, `b7b3c07f`). `TestUIScript` and `TestUIInspector` cover the field and inspector basics.
+- Remaining (`Work/ui_inspector.md` sections 6–7). Trace resolver lookups to show where each effective value comes from. Optional follow-ups are forced states and editing shared named styles.
 - Out of scope: mobile (no second window; an overlay on the same core if ever needed), remote inspection, layout editing by dragging.
 
 ### [R-39] Gradient Fills for UI Shapes
@@ -622,4 +634,15 @@ Two tiers, not a version ladder:
 - Done (2026-11-01): `TFill`/`TCornerRadii` in `Apus.Engine.Types` (`ramp` is a `TObject` holding a `TTexture`: textures live in a higher unit; `fuAngle` units keep the CSS angle until the bbox is known); `TShader.UniformLocation`/`SetUniformVec4Array` - a location-based upload path; the shape shader in `Apus.Engine.Draw` (`p[14]` in one `glUniform4fv`: 8 vec4 without a border, 14 with it; ramps on texture units 0/1); `RoundRect` (3 overloads), `FillRect`/`FillRRect`/`Polygon` with `TFill`; `FillGradrect` is a wrapper; Draw2D shows gradients, per-corner radii and an edge-gradient frame. Removed: `WithGradient`/`NoGradient`, `TColorGradient`/`TMonoGradient`, `TRoundRectExtParams`, the center-based `RoundRect`. Tests: `TestFill` (CPU, CI), `TestFillShapes` (GL vs a CPU reference, local). Bench re-run: the engine `RoundRect` matches prototype D (S1 1.78 vs 1.91 ms, S3x4K GPU 0.25 vs 0.15 ms; the old `RoundRect` was 1.52 ms).
 - Behavior changes: the fill blends premultiplied (a fade to transparent no longer darkens); `borderWidth` is no longer clamped to `radius-1` (borders on sharp corners); `fillColor=0` just means no fill.
 - Styles done (2026-11-01): `ParseStyleFill` in `Apus.Engine.Style` (`<color>` / `none` / `linear(<angle>, <stop>... [, repeat|reflect])` / `linear(<angle>, url(<image>))` / `edge(<width>, <stop>...)`, CSS-like stop positions, tokens inside the parts; a direct-mapped parse cache keyed by the text and `stylesRevision`; `StyleImageResolver` hook for ramps), `ParseStyleRadii`, `ResolveBlockFill`; `TUIElement.GetStyleFill`/`GetBaseStyleFill`/`GetStateStyleFill`. DefaultStyle box path: `fill`, `border-color`, `fill-shade`, `inner-fill`, `inner-border-color` are fills, `radius`/`inner-radius` take 1-4 values; states blend through `TFill.Mix`, a non-interpolable state fill becomes a cross-fade layer (exact for opaque fills); derived button state fills via `TFill.Add/Sub/MixWith`; edge widths scale with `globalScale`. The procedural button's hardcoded shade is now the default `fill-shade`, composited into a solid fill as one gradient (still one vertex-colored `FillRect`, no program switch). Toasts take fills too. Tests: `TestStyle` (+5 cases: parsing, tokens, cache, radii), `TestStyleFill` (GL, local: default button, gradient + border, per-corner radius, edge scale, shade layer, cross-fade).
-- Next: soft `box-shadow` (offset, blur, spread, color) by the shape shader with its own shadow profile (the linear `Edge` falloff is not a blur; `Edge` semantics stay), drawn as a band around the box rather than a full quad, the area under a translucent body excluded; check different corner radii, negative spread, `blur=0` (`Work/R-05_drawers_rework.md` 2.7, PaintRaw E-32 p. 4). Then show the style fills in a demo (StyleDemo button sketches can now match their procedural references); later an ellipse shape (a pill needs none: radii are clamped to half the smaller side, so `radius: 999` gives semicircle ends - also in the geometry `FillRRect`/`RRect` since 2026-11-01).
+- `ResolveStyleBox` reads `box-shadow` (color, offset, blur and spread). `DrawStyleBox` renders it in the shadow layer with a mesh and piecewise-linear falloff. Stock button depth and press feedback use this path (`7d2c6124`).
+- Implement the SDF shadow profile in `Work/R-05_drawers_rework.md` 2.7 (PaintRaw E-32 p. 4). Draw a band around the box and keep the area below a translucent box clear. Check different corner radii, negative spread and `blur=0`. Add a style-fill demo and consider an ellipse shape (`radius: 999` already gives pill ends).
+
+### [R-40] Local GL Program Binary Cache
+- Status: idea (0%) | Priority: P2 | Area: Render
+- Value: reduce shader build time on repeat launches by reusing locally compiled and linked GL programs.
+- Scope: start with generated stock shaders. Use `glGetProgramBinary` and `glProgramBinary` when the backend exposes the capability and at least one binary format. Save the result of a successful link in a local cache.
+- Cache identity: use the generated shader sources, link settings and GL implementation identity. Compile and link from GLSL when the capability is unavailable or a cache entry is missing, incompatible, unreadable or rejected by the driver.
+- Acceptance Criteria:
+  - [ ] On a representative demo or game scene, compare shader build time and frame times on a cold launch and a repeat launch. Record cache hits and verify identical output.
+  - [ ] Exercise the GLSL path with the capability disabled, with an invalid entry, and after changing a shader source.
+- Related work: R-09 for performance measurement and Racing RQ-51 for preparing the required variants before first use on a cold launch.
