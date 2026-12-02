@@ -18,17 +18,15 @@ interface
    miplevels:integer;
   end;
 
- threadvar
-  imgInfo:TImageFileInfo; // info about last checked image
-
- // Guess image format and extract key image parameters into imgInfo without unpacking the whole image.
- // imgInfo.format is the format the corresponding Loadxxx routine will produce, not necessarily the
+ // Guess image format and extract key image parameters into info without unpacking the whole image.
+ // info.format is the format the corresponding Loadxxx routine will produce, not necessarily the
  // format the data is stored in (e.g. a 16-bit or 4-bit PNG is reported as an 8 bit per channel one)
- function CheckFileFormat(fname:string):TImageFileType;
- function CheckImageFormat(data:ByteArray):TImageFileType;
+ function CheckImageFormat(const data:ByteArray;out info:TImageFileInfo):TImageFileType; overload;
+ function CheckImageFormat(const data:ByteArray):TImageFileType; overload;
+ function CheckFileFormat(fname:string;out info:TImageFileInfo):TImageFileType; overload;
+ function CheckFileFormat(fname:string):TImageFileType; overload;
  // Raise EError if data can't hold the image its header describes: DDS/PVR (copied as is,
  // so their size is checked here; other formats are checked by their decoders).
- // imgInfo is kept
  procedure ValidateImageData(const data:ByteArray);
 
  // Load TGA image from data stream into, if image was created before, image conversion will be applied
@@ -182,13 +180,8 @@ procedure ValidateImageData(const data:ByteArray);
   info:TImageFileInfo;
   fileType:TImageFileType;
  begin
-  info:=imgInfo;
-  try
-   fileType:=CheckImageFormat(data);
-   if fileType in [ifDDS,ifPVR] then CheckEncodedSize(data,fileType,imgInfo);
-  finally
-   imgInfo:=info;
-  end;
+  fileType:=CheckImageFormat(data,info);
+  if fileType in [ifDDS,ifPVR] then CheckEncodedSize(data,fileType,info);
  end;
 
 procedure LoadPVR(data:ByteArray;var image:TRawImage;allocate:boolean=false);
@@ -197,28 +190,29 @@ procedure LoadPVR(data:ByteArray;var image:TRawImage;allocate:boolean=false);
   pb:PByte;
   linesize,y:integer;
   sp,dp:PByte;
+  info:TImageFileInfo;
  begin
-  CheckImageFormat(data);
-  CheckEncodedSize(data,ifPVR,imgInfo);
+  CheckImageFormat(data,info);
+  CheckEncodedSize(data,ifPVR,info);
   head:=@data[0];
   pb:=@data[0];
   inc(pb,head.headerLength);
   if allocate then begin
    // Allocate new image
-   image:=Apus.Images.TBitmapImage.Create(imginfo.width,imginfo.height,imginfo.format,palNone,0);
-   move(pb^,image.data^,imginfo.width*imginfo.height*PixelSize[imginfo.format] div 8);
+   image:=Apus.Images.TBitmapImage.Create(info.width,info.height,info.format,palNone,0);
+   move(pb^,image.data^,info.width*info.height*PixelSize[info.format] div 8);
   end else begin
-   linesize:=pixelsize[imginfo.format]*imginfo.width div 8;
+   linesize:=pixelsize[info.format]*info.width div 8;
    // conversion may be required
-   for y:=0 to imginfo.height-1 do begin
+   for y:=0 to info.height-1 do begin
     sp:=pb;
-    if head.flags and $10000=0 then inc(sp,y*imginfo.width*PixelSize[imginfo.format] div 8)
-     else inc(sp,(imginfo.height-1-y)*imginfo.width*PixelSize[imginfo.format] div 8); // vertical flip
+    if head.flags and $10000=0 then inc(sp,y*info.width*PixelSize[info.format] div 8)
+     else inc(sp,(info.height-1-y)*info.width*PixelSize[info.format] div 8); // vertical flip
 
     dp:=image.data; inc(dp,y*image.pitch);
-    if imginfo.format<>image.PixelFormat then begin
+    if info.format<>image.PixelFormat then begin
      // Copy data with format conversion
-     ConvertLine(sp^,dp^,imginfo.format,image.PixelFormat,imginfo.width);
+     ConvertLine(sp^,dp^,info.format,image.PixelFormat,info.width);
     end else // Just copy data
      move(sp^,dp^,linesize);
    end; // for
@@ -236,16 +230,11 @@ procedure LoadDDS(data:ByteArray;var image:TRawImage;allocate:boolean=false);
  begin
   pc:=@data[0];
   inc(pc);
-  info:=ImgInfo;
-  try
-   CheckImageFormat(data);
-   CheckEncodedSize(data,ifDDS,imgInfo);
-   width:=imgInfo.width;
-   height:=imgInfo.height;
-   format:=imgInfo.format;
-  finally
-   imgInfo:=info;
-  end;
+  CheckImageFormat(data,info);
+  CheckEncodedSize(data,ifDDS,info);
+  width:=info.width;
+  height:=info.height;
+  format:=info.format;
   if format in [ipfDXT1..ipfDXT5] then begin
    width:=(width+3) div 4;
    height:=(height+3) div 4;
@@ -687,20 +676,35 @@ const
    result:=Conv.ToHex(width)+' '+Conv.ToHex(height)+' '+data;
   end;
 
-function CheckFileFormat(fname:string):TImageFileType;
+function CheckFileFormat(fname:string;out info:TImageFileInfo):TImageFileType;
   var
    buf:ByteArray;
   begin
+   Mem.Fill(info,sizeof(info),0);
    result:=ifUnknown;
    try
     buf:=Files.LoadAsBytes(String8(fname));
-    if length(buf)>0 then result:=CheckImageFormat(buf);
+    if length(buf)>0 then result:=CheckImageFormat(buf,info);
    except
     result:=ifUnknown;
    end;
   end;
 
- function CheckImageFormat(data:ByteArray):TImageFileType;
+function CheckFileFormat(fname:string):TImageFileType;
+  var
+   info:TImageFileInfo;
+  begin
+   result:=CheckFileFormat(fname,info);
+  end;
+
+ function CheckImageFormat(const data:ByteArray):TImageFileType;
+  var
+   info:TImageFileInfo;
+  begin
+   result:=CheckImageFormat(data,info);
+  end;
+
+ function CheckImageFormat(const data:ByteArray;out info:TImageFileInfo):TImageFileType;
   var
    pc:^cardinal;
    dds:^DDSheader;
@@ -710,12 +714,12 @@ function CheckFileFormat(fname:string):TImageFileType;
    riffSize,chunkSize:UInt64;
   begin
    result:=ifUnknown;
+   info.miplevels:=1;
+   info.width:=0;
+   info.height:=0;
+   info.format:=ipfNone;
+   info.palformat:=palNone;
    if length(data)=0 then exit;
-   imginfo.miplevels:=1;
-   imginfo.width:=0;
-   imginfo.height:=0;
-   imginfo.format:=ipfNone;
-   imginfo.palformat:=palNone;
    // WebP RIFF header with a VP8, VP8L, or VP8X image chunk.
    if (length(data)>=25) and
       (data[0]=82) and (data[1]=73) and (data[2]=70) and (data[3]=70) and
@@ -728,22 +732,22 @@ function CheckFileFormat(fname:string):TImageFileType;
     if (data[12]=86) and (data[13]=80) and (data[14]=56) then begin
      if (data[15]=88) and (chunkSize>=10) and (length(data)>=30) then begin // VP8X
       if (data[20] and 2)<>0 then exit; // animated WebP needs a separate decoder
-      imgInfo.width:=1+data[24]+(data[25] shl 8)+(data[26] shl 16);
-      imgInfo.height:=1+data[27]+(data[28] shl 8)+(data[29] shl 16);
+      info.width:=1+data[24]+(data[25] shl 8)+(data[26] shl 16);
+      info.height:=1+data[27]+(data[28] shl 8)+(data[29] shl 16);
      end else
      if (data[15]=76) and (chunkSize>=5) and (data[20]=47) then begin // VP8L
-      imgInfo.width:=1+data[21]+((data[22] and 63) shl 8);
-      imgInfo.height:=1+(data[22] shr 6)+(data[23] shl 2)+((data[24] and 15) shl 10);
+      info.width:=1+data[21]+((data[22] and 63) shl 8);
+      info.height:=1+(data[22] shr 6)+(data[23] shl 2)+((data[24] and 15) shl 10);
      end else
      if (data[15]=32) and (chunkSize>=10) and (length(data)>=30) and
         (data[23]=$9D) and (data[24]=$01) and (data[25]=$2A) then begin // VP8
-      imgInfo.width:=data[26]+((data[27] and 63) shl 8);
-      imgInfo.height:=data[28]+((data[29] and 63) shl 8);
+      info.width:=data[26]+((data[27] and 63) shl 8);
+      info.height:=data[28]+((data[29] and 63) shl 8);
      end;
     end;
-    if (imgInfo.width>0) and (imgInfo.height>0) and
-       (UInt64(imgInfo.width)*UInt64(imgInfo.height)<=UInt64(High(integer)) div 4) then begin
-     imgInfo.format:=ipfARGB;
+    if (info.width>0) and (info.height>0) and
+       (UInt64(info.width)*UInt64(info.height)<=UInt64(High(integer)) div 4) then begin
+     info.format:=ipfARGB;
      result:=ifWebP;
     end;
     exit;
@@ -751,19 +755,19 @@ function CheckFileFormat(fname:string):TImageFileType;
    // Check for PNG
    if (length(data)>=4) and (data[0]=$89) and (data[1]=$50) and (data[2]=$4E) and (data[3]=$47) then begin
     result:=ifPNG;
-    imginfo.palformat:=palNone;
-    imginfo.miplevels:=0;
+    info.palformat:=palNone;
+    info.miplevels:=0;
     for i:=4 to length(data)-20 do
      if data[i]=$49 then begin
       if (i+13<length(data)) and (data[i+1]=$48) and (data[i+2]=$44) and (data[i+3]=$52) then begin
-       imginfo.width:=(data[i+4] shl 24) or (data[i+5] shl 16) or (data[i+6] shl 8) or data[i+7];
-       imginfo.height:=(data[i+8] shl 24) or (data[i+9] shl 16) or (data[i+10] shl 8) or data[i+11];
+       info.width:=(data[i+4] shl 24) or (data[i+5] shl 16) or (data[i+6] shl 8) or data[i+7];
+       info.height:=(data[i+8] shl 24) or (data[i+9] shl 16) or (data[i+10] shl 8) or data[i+11];
        // Report the format LoadPNG will actually produce, not the one stored in the file:
        // the bit depth (data[i+12]) is irrelevant as any depth is converted to 8 bits per channel
        case data[i+13] of // color type
-        0:imginfo.format:=ipfMono8;   // grayscale
-        2:imginfo.format:=ipfXRGB;    // truecolor
-        else imginfo.format:=ipfARGB; // palette (3), grayscale+alpha (4), truecolor+alpha (6)
+        0:info.format:=ipfMono8;   // grayscale
+        2:info.format:=ipfXRGB;    // truecolor
+        else info.format:=ipfARGB; // palette (3), grayscale+alpha (4), truecolor+alpha (6)
        end;
        break;
       end;
@@ -775,16 +779,16 @@ function CheckFileFormat(fname:string):TImageFileType;
     pvr:=@data[0];
     if (pvr.headerLength=52) and (pvr.pvrTag=$21525650) then begin
      result:=ifPVR;
-     imginfo.width:=pvr.width;
-     imginfo.height:=pvr.height;
-     imginfo.miplevels:=pvr.mipMaps;
+     info.width:=pvr.width;
+     info.height:=pvr.height;
+     info.miplevels:=pvr.mipMaps;
      case pvr.flags and $FF of
-      0,$10:imgInfo.format:=ipf4444r;
-      1,$11:imgInfo.format:=ipf1555;
-      2,$13:imgInfo.format:=ipf565;
-      3,$14 :imgInfo.format:=ipf555;
-      $19,$D:imgInfo.format:=ipfPVRTC;
-      else imgInfo.format:=ipfNone;
+      0,$10:info.format:=ipf4444r;
+      1,$11:info.format:=ipf1555;
+      2,$13:info.format:=ipf565;
+      3,$14 :info.format:=ipf555;
+      $19,$D:info.format:=ipfPVRTC;
+      else info.format:=ipfNone;
      end;
      exit;
     end;
@@ -795,24 +799,24 @@ function CheckFileFormat(fname:string):TImageFileType;
     if pc^=$20534444 then begin
      result:=ifDDS;
      inc(pc); dds:=pointer(pc);
-     Mem.Fill(imginfo,sizeof(imginfo),0);
-     imginfo.width:=dds.dwWidth;
-     imginfo.height:=dds.dwheight;
-     if dds.ddpfPixelFormat.dwFourCC=$31545844 then imginfo.format:=ipfDXT1 else
-     if dds.ddpfPixelFormat.dwFourCC=$32545844 then imginfo.format:=ipfDXT2 else
-     if dds.ddpfPixelFormat.dwFourCC=$33545844 then imginfo.format:=ipfDXT3 else
-     if dds.ddpfPixelFormat.dwFourCC=$35545844 then imginfo.format:=ipfDXT5;
-     imginfo.miplevels:=dds.dwMipMapCount;
+     Mem.Fill(info,sizeof(info),0);
+     info.width:=dds.dwWidth;
+     info.height:=dds.dwheight;
+     if dds.ddpfPixelFormat.dwFourCC=$31545844 then info.format:=ipfDXT1 else
+     if dds.ddpfPixelFormat.dwFourCC=$32545844 then info.format:=ipfDXT2 else
+     if dds.ddpfPixelFormat.dwFourCC=$33545844 then info.format:=ipfDXT3 else
+     if dds.ddpfPixelFormat.dwFourCC=$35545844 then info.format:=ipfDXT5;
+     info.miplevels:=dds.dwMipMapCount;
      exit;
     end;
    end;
    // Check for jpeg
    if (length(data)>=2) and (data[0]=$ff) and (data[1]=$D8) then begin
     result:=ifJPEG;
-    Mem.Fill(imginfo,sizeof(imginfo),0);
-    imgInfo.format:=ipfRGB;
-    imgInfo.palformat:=palNone;
-    imgInfo.miplevels:=0;
+    Mem.Fill(info,sizeof(info),0);
+    info.format:=ipfRGB;
+    info.palformat:=palNone;
+    info.miplevels:=0;
     i:=2;
     while i<length(data) do begin
      if data[i]=$FF then begin
@@ -820,8 +824,8 @@ function CheckFileFormat(fname:string):TImageFileType;
       j:=data[i+2]*256+data[i+3];
       if data[i+1] in [$C0,$C2] then begin // SOF0 or SOF2
        if i+8>=length(data) then break;
-       imgInfo.height:=Max(imgInfo.height,integer(data[i+5])*256+integer(data[i+6]));
-       imgInfo.width:=Max(imgInfo.width,integer(data[i+7])*256+integer(data[i+8]));
+       info.height:=Max(info.height,integer(data[i+5])*256+integer(data[i+6]));
+       info.width:=Max(info.width,integer(data[i+7])*256+integer(data[i+8]));
       end;
       inc(i,j+2);
      end else
@@ -835,18 +839,18 @@ function CheckFileFormat(fname:string):TImageFileType;
     if (tga.imgtype in [1,2,3,9,10,11]) and (tga.bpp in [8,16,24,32]) and
        (tga.paltype<2) and (tga.palsize<=256) then begin
      result:=ifTGA;
-     imginfo.width:=tga.imgwidth;
-     imginfo.height:=tga.imgheight;
+     info.width:=tga.imgwidth;
+     info.height:=tga.imgheight;
      case tga.bpp of
-      8:imginfo.format:=ipf8Bit;
-      16:imginfo.format:=ipf1555;
-      24:imginfo.format:=ipfRGB;
-      32:imginfo.format:=ipfARGB;
+      8:info.format:=ipf8Bit;
+      16:info.format:=ipf1555;
+      24:info.format:=ipfRGB;
+      32:info.format:=ipfARGB;
      end;
-     if tga.paltype=0 then imginfo.palformat:=palNone else
+     if tga.paltype=0 then info.palformat:=palNone else
       case tga.palentrysize of
-       24:imginfo.palformat:=palRGB;
-       32:imginfo.palformat:=palARGB;
+       24:info.palformat:=palRGB;
+       32:info.palformat:=palARGB;
       end;
      exit;
     end;
@@ -1299,14 +1303,15 @@ function CheckFileFormat(fname:string):TImageFileType;
  var
   width,height,y:integer;
   pixels:ByteArray;
+  info:TImageFileInfo;
  {$ENDIF}
  begin
   {$IFDEF WEBP}
-  if (length(data)=0) or (CheckImageFormat(data)<>ifWebP) then
+  if (length(data)=0) or (CheckImageFormat(data,info)<>ifWebP) then
    raise EWarning.Create('Invalid or unsupported WebP image');
   if WebPGetInfo(@data[0],length(data),width,height)=0 then
    raise EWarning.Create('Invalid WebP image');
-  if (width<>imgInfo.width) or (height<>imgInfo.height) then
+  if (width<>info.width) or (height<>info.height) then
    raise EWarning.Create('WebP dimensions do not match the header');
   if (NativeUInt(width)*NativeUInt(height)>NativeUInt(High(integer)) div 4) then
    raise EWarning.Create('WebP image is too large');
@@ -1329,12 +1334,16 @@ function CheckFileFormat(fname:string):TImageFileType;
  end;
 
  procedure LoadPNG(data:ByteArray;var image:TRawImage);
+  {$IFDEF LODEPNG}
+  var
+   info:TImageFileInfo;
+  {$ENDIF}
   begin
-   CheckImageFormat(data);
    {$IFDEF LODEPNG}
+   CheckImageFormat(data,info);
    // 2 modes supported: 8bpp for 1-channel images, 32bpp - for anything else
    // (the 8bpp mode writes raw bytes, so it can't be used for a target of a different format)
-   if (imgInfo.format in [ipfA8,ipfMono8]) and
+   if (info.format in [ipfA8,ipfMono8]) and
       ((image=nil) or (image.PixelFormat in [ipfA8,ipfMono8])) then
     LoadPNG8(data,image)
    else

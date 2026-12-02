@@ -4,6 +4,17 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## GfxFormats: image info is returned, `imgInfo` removed (2026-12-02)
+
+- **Removed:** `threadvar imgInfo`. `CheckImageFormat(data,info)` and
+  `CheckFileFormat(fname,info)` return the size, pixel format and mip levels in `info`;
+  the one-parameter forms return the file type only. Replace
+  `CheckImageFormat(data); ... imgInfo.width` with
+  `CheckImageFormat(data,info); ... info.width`.
+- Before, every loader overwrote `imgInfo` as scratch (`LoadPVR`, `LoadPNG`, `LoadWebP`;
+  `LoadDDS` and `ValidateImageData` saved and restored it), so a value read after such a
+  call could belong to another image. The loaders now use their own local copy.
+
 ## WorkPool replaces ProdCons (2026-12-02)
 
 `Apus.ProdCons` (`TProducerConsumer`, `TProducerConsumerFIFO`, `TProducerConsumerPriority`)

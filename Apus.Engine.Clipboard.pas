@@ -125,6 +125,7 @@ function PastePNG(format:cardinal):TBitmapImage;
   h:THandle;
   p:pointer;
   data:ByteArray;
+  info:TImageFileInfo;
   img:TRawImage;
  begin
   result:=nil;
@@ -138,8 +139,8 @@ function PastePNG(format:cardinal):TBitmapImage;
   finally
    GlobalUnlock(h);
   end;
-  if CheckImageFormat(data)<>ifPNG then exit;
-  img:=TBitmapImage.Create(imgInfo.width,imgInfo.height,ipfARGB);
+  if CheckImageFormat(data,info)<>ifPNG then exit;
+  img:=TBitmapImage.Create(info.width,info.height,ipfARGB);
   try
    LoadPNG(data,img);
    result:=TBitmapImage(img);

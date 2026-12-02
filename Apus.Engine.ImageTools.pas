@@ -421,10 +421,9 @@ function ReadPreparedImage(const ref,path:String8;decode:boolean):TPreparedFileI
    result.fPath:=path;
    result.fData:=Files.LoadAsBytes(path);
    if length(result.fData)<30 then raise EError.Create('Bad image file: '+path);
-   result.fFormat:=CheckImageFormat(result.fData);
+   result.fFormat:=CheckImageFormat(result.fData,result.fInfo);
    if not (result.fFormat in [ifTGA,ifJPEG,ifPNG,ifWebP,ifDDS,ifPVR]) then
     raise EError.Create('Image format not supported: '+path);
-   result.fInfo:=imgInfo; // filled by CheckImageFormat on this thread
    if result.fFormat in [ifDDS,ifPVR] then // kept encoded: check now that the data is all there
     try
      ValidateImageData(result.fData);

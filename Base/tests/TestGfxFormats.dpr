@@ -8,6 +8,9 @@ uses
 
 {$INCLUDE Test.inc}
 
+var
+  info:TImageFileInfo; // filled by CheckImageFormat
+
 // store a 32-bit big-endian value (PNG byte order)
 procedure PutBE(var data:ByteArray;offset:integer;value:cardinal);
 begin
@@ -86,19 +89,21 @@ end;
 
 function PNGFormat(width,height:cardinal;bitDepth,colorType:byte):TImagePixelFormat;
 begin
-  CheckImageFormat(MakePNG(width,height,bitDepth,colorType));
-  result:=imgInfo.format;
+  CheckImageFormat(MakePNG(width,height,bitDepth,colorType),info);
+  result:=info.format;
 end;
 
 // CheckImageFormat must report the format LoadPNG will produce, not the stored one
 procedure TestPNGHeader;
 begin
   StartTest('PNG header');
-  Check(CheckImageFormat(MakePNG(16,8,8,6))=ifPNG,'PNG signature is recognized');
-  CheckImageFormat(MakePNG(16,8,8,6));
-  Check((imgInfo.width=16) and (imgInfo.height=8),'IHDR dimensions');
-  CheckImageFormat(MakePNG(70000,100000,8,6));
-  Check((imgInfo.width=70000) and (imgInfo.height=100000),'dimensions above 65535 (full 32 bit fields)');
+  info.width:=99;
+  Check((CheckImageFormat(nil,info)=ifUnknown) and (info.width=0),'empty data clears the info');
+  Check(CheckImageFormat(MakePNG(16,8,8,6),info)=ifPNG,'PNG signature is recognized');
+  CheckImageFormat(MakePNG(16,8,8,6),info);
+  Check((info.width=16) and (info.height=8),'IHDR dimensions');
+  CheckImageFormat(MakePNG(70000,100000,8,6),info);
+  Check((info.width=70000) and (info.height=100000),'dimensions above 65535 (full 32 bit fields)');
   Check(PNGFormat(4,4,8,0)=ipfMono8,'8 bit grayscale -> Mono8');
   Check(PNGFormat(4,4,4,0)=ipfMono8,'4 bit grayscale -> Mono8');
   Check(PNGFormat(4,4,16,0)=ipfMono8,'16 bit grayscale -> Mono8 (no 16 bit support)');
@@ -237,22 +242,22 @@ var
   data:ByteArray;
 begin
   StartTest('WebP header');
-  Check(CheckImageFormat(MakeWebP(1024,768))=ifWebP,'VP8X signature');
-  Check((imgInfo.width=1024) and (imgInfo.height=768),'VP8X dimensions');
-  Check(imgInfo.format=ipfARGB,'WebP output is RGBA');
-  Check(CheckImageFormat(MakeWebPPixel)=ifWebP,'lossless VP8L signature');
-  Check((imgInfo.width=1) and (imgInfo.height=1),'VP8L dimensions');
-  Check(CheckImageFormat(MakeWebPLossyAlpha)=ifWebP,'VP8X lossy+alpha signature');
-  Check((imgInfo.width=2) and (imgInfo.height=2),'VP8X lossy+alpha dimensions');
-  Check(CheckImageFormat(MakeWebP(100000,1000))=ifWebP,'24-bit dimensions');
-  Check((imgInfo.width=100000) and (imgInfo.height=1000),'large dimensions');
-  Check(CheckImageFormat(MakeWebP(16,16,true))=ifUnknown,'animation rejected');
+  Check(CheckImageFormat(MakeWebP(1024,768),info)=ifWebP,'VP8X signature');
+  Check((info.width=1024) and (info.height=768),'VP8X dimensions');
+  Check(info.format=ipfARGB,'WebP output is RGBA');
+  Check(CheckImageFormat(MakeWebPPixel,info)=ifWebP,'lossless VP8L signature');
+  Check((info.width=1) and (info.height=1),'VP8L dimensions');
+  Check(CheckImageFormat(MakeWebPLossyAlpha,info)=ifWebP,'VP8X lossy+alpha signature');
+  Check((info.width=2) and (info.height=2),'VP8X lossy+alpha dimensions');
+  Check(CheckImageFormat(MakeWebP(100000,1000),info)=ifWebP,'24-bit dimensions');
+  Check((info.width=100000) and (info.height=1000),'large dimensions');
+  Check(CheckImageFormat(MakeWebP(16,16,true),info)=ifUnknown,'animation rejected');
   data:=MakeWebP(16,16);
   SetLength(data,24);
-  Check(CheckImageFormat(data)=ifUnknown,'truncated header rejected');
+  Check(CheckImageFormat(data,info)=ifUnknown,'truncated header rejected');
   data:=MakeWebP(16,16);
   data[8]:=0;
-  Check(CheckImageFormat(data)=ifUnknown,'RIFF without WEBP rejected');
+  Check(CheckImageFormat(data,info)=ifUnknown,'RIFF without WEBP rejected');
   EndTest;
 end;
 
@@ -303,14 +308,14 @@ end;
 procedure TestDDSHeader;
 begin
   StartTest('DDS header');
-  Check(CheckImageFormat(MakeDDS(64,32,'DXT5',3,2048))=ifDDS,'DDS signature is recognized');
-  Check(imgInfo.format=ipfDXT5,'DXT5 FourCC is read from offset 84');
-  Check((imgInfo.width=64) and (imgInfo.height=32),'surface dimensions');
-  Check(imgInfo.miplevels=3,'mip level count');
-  CheckImageFormat(MakeDDS(8,8,'DXT1',1,32));
-  Check(imgInfo.format=ipfDXT1,'DXT1 FourCC');
-  CheckImageFormat(MakeDDS(8,8,'DXT3',1,64));
-  Check(imgInfo.format=ipfDXT3,'DXT3 FourCC');
+  Check(CheckImageFormat(MakeDDS(64,32,'DXT5',3,2048),info)=ifDDS,'DDS signature is recognized');
+  Check(info.format=ipfDXT5,'DXT5 FourCC is read from offset 84');
+  Check((info.width=64) and (info.height=32),'surface dimensions');
+  Check(info.miplevels=3,'mip level count');
+  CheckImageFormat(MakeDDS(8,8,'DXT1',1,32),info);
+  Check(info.format=ipfDXT1,'DXT1 FourCC');
+  CheckImageFormat(MakeDDS(8,8,'DXT3',1,64),info);
+  Check(info.format=ipfDXT3,'DXT3 FourCC');
   EndTest;
 end;
 
@@ -401,9 +406,7 @@ begin
   loadData:=MakeDDS(8,8,'DXT5',1,64);
   Check(not RaisesError(Validate),'a complete DDS passes the check');
   loadData:=MakeDDS(8,8,'DXT5',1,63);
-  CheckImageFormat(MakeDDS(4,4,'DXT1',1,8));
   Check(RaisesError(Validate),'a truncated DDS fails the check');
-  Check(imgInfo.width=4,'ValidateImageData keeps imgInfo');
   Check(RaisesError(LoadDDSAllocate),'LoadDDS (allocate) refuses a truncated DDS');
   Check(loadImage=nil,'no image is created');
   loadImage:=TBitmapImage.Create(2,2,ipfDXT5);
@@ -413,7 +416,7 @@ begin
   Check(RaisesError(Validate),'a DDS without DXT data fails the check');
 
   loadData:=MakePVR(4,4,32);
-  Check(CheckImageFormat(loadData)=ifPVR,'PVR signature is recognized');
+  Check(CheckImageFormat(loadData,info)=ifPVR,'PVR signature is recognized');
   Check(not RaisesError(Validate),'a complete PVR passes the check');
   loadData:=MakePVR(4,4,31);
   Check(RaisesError(Validate),'a truncated PVR fails the check');
