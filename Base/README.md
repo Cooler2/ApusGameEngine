@@ -1,4 +1,4 @@
-# Apus Engine — Base Library
+﻿# Apus Engine — Base Library
 
 This directory contains the platform-independent utility library used by the Apus Game Engine.
 All modules are written in Pascal (compatible with Delphi 12+ and FPC 3.2+).
@@ -13,7 +13,7 @@ All modules are written in Pascal (compatible with Delphi 12+ and FPC 3.2+).
 | **Graphics** | Colors, FastGFX, Images, GfxFormats, GfxFilters, Regions | Image processing, pixel formats |
 | **Text** | UnicodeFont, FreeTypeFont, GlyphCache | Font rendering and glyph caching |
 | **Animation** | AnimatedValues, Tweenings | Value interpolation and easing |
-| **Networking** | Socket, TCP, HttpRequests, HttpServer, WebSocket, GeoIP | Network communication (`WebSocket`: RFC 6455 protocol without sockets) |
+| **Networking** | Socket, TCP, HttpRequests, HttpServer, WebSocket, WSClient, GeoIP | Network communication (`WebSocket`: RFC 6455 protocol without sockets; `WSClient`: `ws://` client transport) |
 | **Platform** | Android | Android integration |
 | **Utilities** | Utils, Files, Log, Logging, Threads, WorkPool, Profiling, StackTrace, CPU, MemoryLeakUtils | General-purpose tools |
 | **Specialized** | Crypto, RSA, Database, Translation, HtmlTree, Config, ControlFiles, Publics | Domain-specific modules (`Config`: configuration documents, see `manual/config_files.md`; `ControlFiles`: the CTL2 predecessor; `Publics`: named variables and expression evaluation) |

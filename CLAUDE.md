@@ -1,4 +1,4 @@
-# CLAUDE.md
+﻿# CLAUDE.md
 
 This file provides guidance to Claude Code when working on the Apus Game Engine refactoring.
 
@@ -65,7 +65,7 @@ function Foo(const st:UnicodeString):...;
 ```
 This replaces the old `ADDANSI` pattern. Use `{$IFDEF UNICODE}` directly.
 
-### Base Library (`Base/Apus.*.pas`) - 57 modules
+### Base Library (`Base/Apus.*.pas`) - 58 modules
 
 Full table with descriptions: `Base/README.md`; per-module build/test status: `Base/engine5_status.md`.
 
@@ -76,7 +76,7 @@ Full table with descriptions: `Base/README.md`; per-module build/test status: `B
 - **Graphics**: Colors, FastGFX, Images, GfxFormats, GfxFilters, Regions
 - **Text**: UnicodeFont, FreeTypeFont, GlyphCache
 - **Animation**: AnimatedValues, Tweenings
-- **Network**: Socket, TCP, HttpRequests, HttpServer, WebSocket, GeoIP (Network - deprecated)
+- **Network**: Socket, TCP, HttpRequests, HttpServer, WebSocket, WSClient, GeoIP (Network - deprecated)
 - **Platform**: Android
 - **Utilities**: Utils, Files, Log, Logging, Threads, WorkPool, Profiling, StackTrace, CPU, MemoryLeakUtils
 - **Specialized**: Crypto, RSA, Database, Translation, HtmlTree, Config, ControlFiles, Publics

@@ -8,6 +8,7 @@ uses
   Apus.Conv,
   Apus.TCP,
   Apus.WebSocket,
+  Apus.WSClient,
   Apus.HttpServer;
 
 {$INCLUDE Test.inc}
@@ -43,6 +44,18 @@ type
     size:integer;
     procedure onDataReceived(var buf:TBuffer); override;
     function response:String8; // what has arrived so far
+  end;
+
+  // Records the events of a TWsClient
+  TClientLog=class
+    log:String8;          // 'open;', 'msg:<text>;', 'bin:<size>;', 'close:<code> <reason>;'
+    opens,closes:integer;
+    lastBinary:ByteArray;
+    reconnectUrl:String8; // onClose connects here once, then clears it
+    procedure Reset;
+    procedure OnOpen(client:TWsClient);
+    procedure OnMessage(client:TWsClient;const msg:TWsMessage);
+    procedure OnClose(client:TWsClient;code:word;const reason:String8);
   end;
 
 function ProtocolOfferedTest(const offered,protocol:String8):boolean;
@@ -89,6 +102,8 @@ begin
       gServer.WsSetDeadline(ctx.Handle,500);
     end;
   end
+  else if (ctx.uri='') and ctx.IsWebSocket and (ctx.Param('token')='secret') then
+    ctx.AcceptWebSocket // the root: for ws://host:port?query
   else if ctx.uri='wsbadproto' then
     ctx.AcceptWebSocket('nope') // a programmer error: not offered by the client
   else if ctx.uri='ip' then
@@ -418,6 +433,40 @@ begin
   while not gWsClosed and (CoreTime.Ticks<deadline) do PumpBoth(client,readClient);
 end;
 
+{ TClientLog }
+
+procedure TClientLog.Reset;
+begin
+  log:=''; opens:=0; closes:=0; lastBinary:=nil; reconnectUrl:='';
+end;
+
+procedure TClientLog.OnOpen(client:TWsClient);
+begin
+  inc(opens);
+  log:=log+'open;';
+end;
+
+procedure TClientLog.OnMessage(client:TWsClient;const msg:TWsMessage);
+begin
+  if msg.opcode=TWsOpcode.Text then log:=log+'msg:'+msg.Text+';'
+  else begin
+    lastBinary:=msg.data;
+    log:=log+'bin:'+IntToStr(length(msg.data))+';';
+  end;
+end;
+
+procedure TClientLog.OnClose(client:TWsClient;code:word;const reason:String8);
+var url:String8;
+begin
+  inc(closes);
+  log:=log+'close:'+IntToStr(code)+' '+reason+';';
+  if reconnectUrl<>'' then begin
+    url:=reconnectUrl;
+    reconnectUrl:='';
+    client.Connect(url);
+  end;
+end;
+
 // A raw upgrade request; headers - Host and the rest, each with CRLF
 function UpgradeRequest(const path,headers:String8):String8;
 begin
@@ -701,6 +750,240 @@ begin
   EndTest;
 end;
 
+// ---------------------------------------------------------------------------
+//  TWsClient against the server
+// ---------------------------------------------------------------------------
+var
+  gClientLog:TClientLog;
+
+function WsUrl(const path:String8):String8;
+begin
+  result:='ws://127.0.0.1:'+IntToStr(SERVER_PORT)+path;
+end;
+
+procedure ResetWsGlobals;
+begin
+  gWsHandle:=0;
+  gWsClosed:=false;
+  gWsCloseCount:=0;
+  gWsCloseCode:=0;
+  gWsCloseReason:='';
+end;
+
+function NewClient:TWsClient;
+begin
+  ResetWsGlobals;
+  gClientLog.Reset;
+  result:=TWsClient.Create;
+  result.onOpen:=gClientLog.OnOpen;
+  result.onMessage:=gClientLog.OnMessage;
+  result.onClose:=gClientLog.OnClose;
+end;
+
+procedure PumpClient(client:TWsClient);
+begin
+  gServer.Poll;
+  client.Poll;
+  Sleep(1);
+end;
+
+// Pump until the client reaches the state or the time is out
+function WaitState(client:TWsClient;st:TWsClientState;timeoutMs:integer=3000):boolean;
+var deadline:int64;
+begin
+  deadline:=CoreTime.Ticks+timeoutMs;
+  while (client.state<>st) and (CoreTime.Ticks<deadline) do PumpClient(client);
+  result:=client.state=st;
+end;
+
+// Pump until the event log contains the text or the time is out
+function WaitLog(client:TWsClient;const text:String8;timeoutMs:integer=3000):boolean;
+var deadline:int64;
+begin
+  deadline:=CoreTime.Ticks+timeoutMs;
+  while not gClientLog.log.Contains(text) and (CoreTime.Ticks<deadline) do PumpClient(client);
+  result:=gClientLog.log.Contains(text);
+end;
+
+// Polled mode: pump until Receive gives a message or the time is out
+function WaitReceive(client:TWsClient;out msg:TWsMessage;timeoutMs:integer=3000):boolean;
+var deadline:int64;
+begin
+  deadline:=CoreTime.Ticks+timeoutMs;
+  repeat
+    if client.Receive(msg) then exit(true);
+    PumpClient(client);
+  until CoreTime.Ticks>=deadline;
+  result:=false;
+end;
+
+procedure PumpFor(client:TWsClient;ms:integer);
+var deadline:int64;
+begin
+  deadline:=CoreTime.Ticks+ms;
+  while CoreTime.Ticks<deadline do PumpClient(client);
+end;
+
+procedure TestWsClientEcho;
+var
+  client:TWsClient;
+  wb:TWriteBuffer;
+  buf:TBuffer;
+  handle:THttpReqHandle;
+begin
+  StartTest('WsClient: connect, echo, client-initiated close');
+  client:=NewClient;
+  try
+    Check(client.state=TWsClientState.Idle,'idle');
+    client.Connect(WsUrl('/ws'),'chat, game.v1','Cookie: session=secret'#13#10);
+    Check(client.state=TWsClientState.Connecting,'connecting');
+    Check(WaitState(client,TWsClientState.Open),'open: '+client.closeReason);
+    Check((gClientLog.log='open;') and (client.httpStatus=101) and (client.protocol='game.v1'),
+      'onOpen, 101, the selected subprotocol: '+gClientLog.log);
+    Check((client.Session<>nil) and (client.url=WsUrl('/ws')),'session and url');
+    handle:=gWsHandle;
+    client.SendText('hello');
+    Check(WaitLog(client,'msg:echo:hello;'),'text echo: '+gClientLog.log);
+    wb.Init(16);
+    wb.WriteInt(12345);
+    wb.WriteStr('abc');
+    client.Send(wb);
+    Check(WaitLog(client,'bin:'+IntToStr(wb.position)+';'),'binary echo from TWriteBuffer: '+gClientLog.log);
+    buf.CreateFrom(gClientLog.lastBinary);
+    Check((buf.ReadInt=12345) and (buf.ReadString='abc'),'binary content');
+    client.Close(WS_CLOSE_NORMAL,'done');
+    Check(client.state=TWsClientState.Closing,'closing at once');
+    client.SendText('ignored'); // not Open: dropped
+    Check(WaitState(client,TWsClientState.Closed),'closed');
+    Check((gClientLog.closes=1) and (client.closeCode=WS_CLOSE_NORMAL) and (client.closeReason='done'),
+      'onClose with our code and reason: '+gClientLog.log);
+    PumpFor(client,200);
+    Check(gWsClosed and (gWsCloseCode=WS_CLOSE_NORMAL) and (gWsCloseReason='done'),'server saw our close');
+    Check(not gServer.IsAlive(handle),'server released the connection');
+    Check((gClientLog.closes=1) and (gClientLog.opens=1) and (client.PendingBytes=0),'events once');
+  finally
+    client.Free;
+  end;
+  EndTest;
+
+  StartTest('WsClient: server-initiated close, lost connection');
+  client:=NewClient;
+  try
+    client.Connect(WsUrl('/ws?token=secret'));
+    Check(WaitState(client,TWsClientState.Open) and (client.protocol=''),'open without a subprotocol');
+    client.SendText('a');
+    client.SendText('close'); // the router answers with WsClose(1000,'bye')
+    Check(WaitState(client,TWsClientState.Closed),'closed');
+    Check(gClientLog.log='open;msg:echo:a;close:1000 bye;','messages first, then the close: '+gClientLog.log);
+    PumpFor(client,200);
+    Check(gClientLog.closes=1,'onClose once');
+  finally
+    client.Free;
+  end;
+  client:=NewClient;
+  try
+    client.Connect(WsUrl('/ws?token=secret'));
+    if WaitState(client,TWsClientState.Open) then begin
+      gServer.Close(gWsHandle); // TCP dropped without a close handshake
+      Check(WaitState(client,TWsClientState.Closed),'closed');
+      Check((client.closeCode=WS_CLOSE_ABNORMAL) and (gClientLog.closes=1),'1006: '+gClientLog.log);
+    end else
+      Check(false,'not open');
+  finally
+    client.Free;
+  end;
+  EndTest;
+end;
+
+procedure TestWsClientFailures;
+var
+  client:TWsClient;
+  msg:TWsMessage;
+  bad:String8;
+  raised:boolean;
+const
+  BAD_URLS:array[0..9] of String8=('wss://127.0.0.1/','http://127.0.0.1/','ws://','ws://:80/',
+    'ws://h:0/','ws://h:99999/','ws://h:8x/','ws://user@h/','ws://[::1]/','ws://h/a b');
+begin
+  StartTest('WsClient: refused upgrade, no answer, no server');
+  client:=NewClient;
+  try
+    client.Connect(WsUrl('/ws')); // no credentials
+    Check(WaitState(client,TWsClientState.Closed),'closed');
+    Check((gClientLog.opens=0) and (gClientLog.closes=1) and (client.closeCode=WS_CLOSE_ABNORMAL) and
+      (client.httpStatus=403),'403: '+gClientLog.log);
+  finally
+    client.Free;
+  end;
+  client:=NewClient;
+  try
+    client.connectTimeout:=300;
+    client.Connect(WsUrl('/defer')); // the server parks the request: no answer
+    Check(WaitState(client,TWsClientState.Closed,2000),'closed');
+    Check((client.closeCode=WS_CLOSE_ABNORMAL) and (client.httpStatus=0) and
+      (client.closeReason='No answer to the upgrade request'),'timeout: '+gClientLog.log);
+  finally
+    client.Free;
+  end;
+  client:=NewClient;
+  try
+    client.connectTimeout:=5000;
+    client.Connect('ws://127.0.0.1:'+IntToStr(SERVER_PORT+1)+'/'); // nobody listens
+    Check(WaitState(client,TWsClientState.Closed,6000),'closed');
+    Check((gClientLog.opens=0) and (gClientLog.closes=1) and (client.closeCode=WS_CLOSE_ABNORMAL) and
+      (client.httpStatus=0),'refused: '+gClientLog.log);
+  finally
+    client.Free;
+  end;
+  EndTest;
+
+  StartTest('WsClient: malformed URLs');
+  client:=NewClient;
+  try
+    for bad in BAD_URLS do begin
+      raised:=false;
+      try
+        client.Connect(bad);
+      except
+        on e:EError do raised:=true;
+      end;
+      Check(raised and (client.state=TWsClientState.Idle),'rejected: '+bad);
+    end;
+    // a query without a path and an explicit default port are fine
+    client.Connect('ws://127.0.0.1:'+IntToStr(SERVER_PORT)+'?token=secret');
+    Check(WaitState(client,TWsClientState.Open),'ws://host:port?query reaches / with the query');
+    client.Close;
+    WaitState(client,TWsClientState.Closed);
+  finally
+    client.Free;
+  end;
+  EndTest;
+
+  StartTest('WsClient: reconnect from onClose, polled receive');
+  client:=NewClient;
+  try
+    gClientLog.reconnectUrl:=WsUrl('/ws?token=secret');
+    client.Connect(WsUrl('/ws')); // refused, onClose reconnects with the token
+    Check(WaitState(client,TWsClientState.Open),'open after the reconnect');
+    Check((gClientLog.closes=1) and (gClientLog.opens=1) and (client.httpStatus=101),
+      'one close, one open: '+gClientLog.log);
+    client.onMessage:=nil; // polled mode
+    client.SendText('poll');
+    Check(WaitReceive(client,msg) and (msg.Text='echo:poll'),'Receive without onMessage');
+    Check(not gClientLog.log.Contains('poll'),'no onMessage');
+    client.Close;
+    Check(WaitState(client,TWsClientState.Closed) and (gClientLog.closes=2),'closed again');
+    // and a plain reconnect after Closed
+    client.Connect(WsUrl('/ws?token=secret'));
+    Check(WaitState(client,TWsClientState.Open) and (gClientLog.opens=2),'reconnected');
+    Check((client.closeCode=0) and (client.closeReason=''),'close info reset by Connect');
+  finally
+    client.Free; // while open: no events
+  end;
+  Check(gClientLog.closes=2,'no onClose from Free');
+  EndTest;
+end;
+
 procedure TestRealIP(server:THttpServer);
 var
   st,body,ip6a:String8;
@@ -870,6 +1153,7 @@ begin
   writeln('=== HTTP Server Tests ===');
   writeln;
   router:=TRouter.Create;
+  gClientLog:=TClientLog.Create;
   server:=nil;
   try
     server:=THttpServer.Create(SERVER_PORT);  // loopback only
@@ -891,6 +1175,8 @@ begin
     TestWsKeepalive;
     TestWsSendQueue;
     TestWsLoginDeadline;
+    TestWsClientEcho;
+    TestWsClientFailures;
     TestRealIP(server);
     TestCloseAfterFlush(server);
     TestWsServerShutdown;
@@ -910,6 +1196,7 @@ begin
   end;
   server.Free;
   router.Free;
+  gClientLog.Free;
   if IsDebuggerPresent then begin
     writeln('Press [ENTER] to exit');
     readln;

@@ -1,4 +1,4 @@
-# Engine5 Refactoring — Module Status
+﻿# Engine5 Refactoring — Module Status
 
 Status of every module in `Base/Apus.*.pas`.
 Categories: **NEW** | **CLEAN** | **MIGRATE** | **EXTRACT** | **REWORK** | **DEPRECATED**
@@ -152,7 +152,8 @@ tests or the engine.
 | `Apus.Utils` | Win/Linux/macOS | - |  |
 | `Apus.VertexLayout` | Win/Linux/macOS | - |  |
 | `Apus.WorkPool` | Win/Linux/macOS | TestWorkPool | Keyed priority work queue on on-demand worker threads; replaces `Apus.ProdCons`. |
-| `Apus.WebSocket` | not in sweep | TestWebSocket | RFC 6455 codec and connection state without sockets (handshake, frames, `TWsSession`); per-connection memory bounded against hostile peers (message, queue and pong limits); server side wired into `Apus.HttpServer`, no client transport yet. |
+| `Apus.WebSocket` | not in sweep | TestWebSocket | RFC 6455 codec and connection state without sockets (handshake, frames, `TWsSession`); per-connection memory bounded against hostile peers (message, queue and pong limits); server side wired into `Apus.HttpServer`, client transport in `Apus.WSClient`. |
+| `Apus.WSClient` | not in sweep | TestHttpServer | `TWsClient`: `ws://` client over `Apus.TCP` (no TLS), poll-driven with `onOpen`/`onMessage`/`onClose`, reconnect from `onClose`; tested against `THttpServer`. |
 
 ## Historical summary — created in engine5 refactoring
 

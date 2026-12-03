@@ -270,12 +270,41 @@ location /ws {
 
 ## Client side
 
-There is no client transport yet. A native client can be assembled from the parts that
-exist: `TTCPClient` (`Apus.TCP`) for the socket, `WsNewClientKey` + `WsClientRequest` for
-the upgrade request, `WsCheckResponse` for the answer, then a `TWsSession` in the client
-role fed with the received bytes. `TWsTestClient` in `Base/tests/TestHttpServer.dpr` is a
-working example of exactly that. Connecting to a `wss://` server needs TLS, which the
-engine doesn't have.
+A native client is `TWsClient` from `Apus.WSClient`: `ws://` only (no TLS, so no `wss://`),
+single-threaded, driven by `Poll` like the server:
+
+```pascal
+client:=TWsClient.Create;
+client.onOpen:=OnOpen;          // the handshake is done: start talking
+client.onMessage:=OnMessage;    // one call per message, as on the server
+client.onClose:=OnClose;        // once per Connect, whatever ended it
+client.Connect('ws://127.0.0.1:8080/ws?ticket='+ticket,'game.v1');
+...
+client.Poll;                    // every frame: I/O, keepalive, timeouts, then the events
+...
+procedure TGame.OnMessage(client:TWsClient;const msg:TWsMessage);
+var buf:TBuffer;
+begin
+  buf:=msg.AsBuffer;            // binary: read like any TBuffer; Text: msg.Text
+  ...
+end;
+```
+
+- **Sending:** `Send` (bytes, `ByteArray` or a `TWriteBuffer`) and `SendText` work while
+  `state=Open`, otherwise they are ignored; `PendingBytes` tells how much hasn't gone out.
+- **Failures** come as `onClose` with 1006 and a reason: refused connection, timeout
+  (`connectTimeout`, 10 s for TCP and the handshake together), lost connection, refused
+  upgrade. `httpStatus` tells a refusal from a network problem: 403 means "log in again",
+  0 means no answer. A malformed URL or `wss://` raises `EError` in `Connect` at once.
+- **Reconnect:** call `Connect` again once `Closed`, also right from `onClose`. Add a delay
+  (and back off) in real code rather than reconnecting in a loop.
+- **Polled mode:** without `onMessage` take messages with `client.Receive(msg)`.
+- **Limits:** the client trusts its server more than the server trusts clients:
+  `maxMessageSize` is 16 MB by default. Ping every `pingInterval` (30 s).
+- A host name is resolved inside `Connect` and blocks for the DNS lookup; pass an IP
+  address, or connect from a thread that may block, where that matters.
+
+Connecting to a `wss://` server needs TLS, which the engine doesn't have yet.
 
 A browser client is the standard `WebSocket` API:
 
