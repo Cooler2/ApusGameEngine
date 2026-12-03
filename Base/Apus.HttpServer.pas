@@ -1,4 +1,4 @@
-// Minimal self-hosted HTTP/1.1 server over Apus.TCP.
+﻿// Minimal self-hosted HTTP/1.1 server over Apus.TCP, with WebSocket upgrade (Apus.WebSocket).
 
 // Copyright (C) 2026 Ivan Polyacov, ivan@apus-software.com
 // This file is licensed under the terms of BSD-3 license (see license.txt)
@@ -6,7 +6,7 @@
 {$I defines.inc}
 unit Apus.HttpServer;
 interface
-uses Apus.Core, Apus.Types, Apus.TCP, Apus.HashMaps;
+uses Apus.Core, Apus.Types, Apus.TCP, Apus.HashMaps, Apus.WebSocket;
 
 type
   THttpReqHandle = type cardinal;            // opaque: connection slot + generation
@@ -46,9 +46,21 @@ type
           cacheControl:String8='';compress:THttpCompress=csNone);
     procedure RespondError(status:String8);  // e.g. '404 Not Found'
     procedure Defer(timeoutMS:integer=0);    // park; respond later via server.Respond(Handle,...). 0=default
+    // --- WebSocket upgrade (RFC 6455) ---
+    // The handler decides whether this peer may upgrade at all (a session cookie, a token in
+    // the query: browsers can't add headers to the upgrade request) and answers either with
+    // AcceptWebSocket or with RespondError (e.g. '403 Forbidden').
+    function IsWebSocket:boolean; // the request asks for an upgrade to WebSocket
+    // Answer 101 and turn the connection into a WebSocket; Handle keeps identifying it.
+    // protocol: '' or one of the offered Header('Sec-WebSocket-Protocol').
+    // maxMessageSize: 0 - server.wsMaxMessageSize. For a peer that authenticates later, by its
+    // first message, keep it small and raise it afterwards: server.WebSocket(Handle).maxMessageSize.
+    // false: not a valid WebSocket request, the error status (400/405/426) is already sent.
+    function AcceptWebSocket(const protocol:String8='';maxMessageSize:integer=0):boolean;
   private
     fServer:THttpServer;
     fHandle:THttpReqHandle;
+    http11:boolean;       // the request line says HTTP/1.1
     parsed:boolean;
     parNames,parValues:Strings8;
     hdrNames,hdrValues:Strings8;
@@ -59,6 +71,8 @@ type
 
   THttpRequestEvent = procedure(ctx:THttpContext) of object;       // must call one of Respond/RespondError/Defer
   THttpDeferExpiredEvent = function(handle:THttpReqHandle):String8 of object; // body on timeout ('' => empty 200)
+  THttpWsMessageEvent = procedure(handle:THttpReqHandle;const msg:TWsMessage) of object; // Text or Binary
+  THttpWsCloseEvent = procedure(handle:THttpReqHandle;code:word;const reason:String8) of object;
 
   THttpServer = class
   private
@@ -71,9 +85,14 @@ type
     fOnDeferExpired:THttpDeferExpiredEvent;
     fDefaultDeferTimeout,fKeepAliveTimeout,fMaxRequestSize,fMaxConnections:integer;
     fBanThreshold,fRequestPenalty,fPenaltyDecayPerSec:integer;
+    fOnWsMessage:THttpWsMessageEvent;
+    fOnWsClose:THttpWsCloseEvent;
+    fWsMaxMessageSize,fWsMaxSendQueue,fWsPingInterval:integer;
+    fDestroying:boolean;
     procedure AcquireSlot(conn:TObject);
     procedure ReleaseSlot(slot:integer);
     function  ConnFromHandle(handle:THttpReqHandle):TObject;
+    function  WsConn(handle:THttpReqHandle):TObject; // THttpConn of a live WebSocket or nil
     procedure IPPenaltyRec(ip:cardinal;out rec:TIPRec); // decayed penalty for ip
   public
     constructor Create(port:word;bindAll:boolean=false);
@@ -83,13 +102,39 @@ type
           cacheControl:String8='';compress:THttpCompress=csNone);  // complete a deferred request
     procedure RespondError(handle:THttpReqHandle;status:String8);
     function  IsAlive(handle:THttpReqHandle):boolean;
-    procedure Close(handle:THttpReqHandle);
-    function  ConnectionCount:integer;
+    procedure Close(handle:THttpReqHandle); // drop the connection (for a WebSocket - without Close)
+    function  ConnectionCount:integer;      // WebSockets included
     // --- IP penalty / DoS / brute-force protection ---
     procedure PenalizeIP(ip:cardinal;weight:integer); // raise an IP's penalty (auth failure, abuse)
     function  IPPenalty(ip:cardinal):integer;
     // --- optional GeoIP country (off by default) ---
     procedure EnableGeoIP(dbPath:String8='');  // resolve ctx.country at accept via Apus.GeoIP
+    // --- WebSocket connections (see THttpContext.AcceptWebSocket) ---
+    // A handle that is not a live WebSocket is ignored. Data goes out at once.
+    procedure WsSend(handle:THttpReqHandle;data:pointer;size:integer); overload; // binary message
+    procedure WsSend(handle:THttpReqHandle;const data:ByteArray); overload;
+    procedure WsSendText(handle:THttpReqHandle;const text:String8);
+    // Close handshake; onWsClose follows when the peer answers or closeTimeout passes
+    procedure WsClose(handle:THttpReqHandle;code:word=WS_CLOSE_NORMAL;const reason:String8='');
+    // The session for limits, keepalive, state and polled Receive; nil if not a live WebSocket.
+    // Output it produces directly (Send, Ping) goes out at the next Poll.
+    function  WebSocket(handle:THttpReqHandle):TWsSession;
+    // Bytes produced for the peer but not yet accepted by the socket: throttle on it
+    function  WsPendingBytes(handle:THttpReqHandle):integer;
+    // Received Text/Binary messages, delivered from Poll. If not assigned, messages wait in the
+    // session queue (WebSocket(handle).Receive, bounded by its maxQueuedBytes)
+    property onWsMessage:THttpWsMessageEvent read fOnWsMessage write fOnWsMessage;
+    // Once per accepted WebSocket when it ends for any reason: close handshake, protocol error
+    // or limit (1002/1007/1008/1009), keepalive or close timeout, lost connection or overflowing
+    // send queue (1006). The handle is still valid inside; not called while the server is
+    // destroyed (it sends 1001 Going Away to every WebSocket then).
+    property onWsClose:THttpWsCloseEvent read fOnWsClose write fOnWsClose;
+    property wsMaxMessageSize:integer read fWsMaxMessageSize write fWsMaxMessageSize; // default 64 KB
+    // A peer with more unsent bytes than this is dropped (it doesn't read); default 1 MB
+    property wsMaxSendQueue:integer read fWsMaxSendQueue write fWsMaxSendQueue;
+    // Keepalive Ping after this many ms of silence, 0 - off; default 30000. A WebSocket is not
+    // subject to keepAliveTimeout: keepalive and the session's pongTimeout detect a dead peer
+    property wsPingInterval:integer read fWsPingInterval write fWsPingInterval;
     property onRequest:THttpRequestEvent read fOnRequest write fOnRequest;
     property onDeferExpired:THttpDeferExpiredEvent read fOnDeferExpired write fOnDeferExpired;
     property defaultDeferTimeout:integer read fDefaultDeferTimeout write fDefaultDeferTimeout;  // ms
@@ -122,6 +167,9 @@ type
     wantClose:boolean;     // close after the current response is flushed
     keepAlive:boolean;
     lastActivity:int64;
+    ws:TWsSession;         // not nil after the upgrade to WebSocket
+    wsReported:boolean;    // onWsClose was called
+    wsClosedAt:int64;      // when ws became Closed: its output gets closeTimeout to drain
     constructor Create; override;
     destructor Destroy; override;
     procedure onConnected; override;
@@ -129,7 +177,10 @@ type
     function  HandleValue:THttpReqHandle;
     procedure WriteRaw(const httpText:String8);
     procedure SendResponse(const body,mime,cacheControl:String8);
-    procedure SendError(const status:String8);
+    procedure SendError(const status:String8;const extraHeaders:String8='');
+    procedure WsFlush;     // session output to the socket; drops a peer that doesn't read
+    procedure WsPump;      // deliver messages, flush, finish a closed WebSocket
+    procedure WsReport;    // onWsClose, once
     function  ProcessOne(const data:String8;out consumed:integer):boolean; // one request; false=incomplete
   end;
 
@@ -151,6 +202,18 @@ begin
   generation:=word((cardinal(handle) shr 16) and $FFFF);
 end;
 
+// Is protocol one of the comma-separated offered subprotocols (exact match)?
+function ProtocolOffered(const offered,protocol:String8):boolean;
+var
+  list:Strings8;
+  i:integer;
+begin
+  list:=offered.Split(',');
+  for i:=0 to high(list) do
+    if list[i].Trim=protocol then exit(true);
+  result:=false;
+end;
+
 function StatusCode(const status:String8):String8;
 begin // first token of e.g. '404 Not Found' / '200 OK'
   result:=status;
@@ -164,6 +227,7 @@ procedure THttpContext.Reset;
 begin
   method:=''; uri:=''; query:=''; contentType:=''; body:=''; country:='';
   remoteIP:=0;
+  http11:=false;
   parsed:=false;
   SetLength(parNames,0); SetLength(parValues,0);
   SetLength(hdrNames,0); SetLength(hdrValues,0);
@@ -320,10 +384,44 @@ begin
   if (slot<0) or (slot>high(fServer.fSlots)) then exit;
   if (not fServer.fSlots[slot].active) or (fServer.fSlots[slot].generation<>gen) then exit;
   c:=THttpConn(fServer.fSlots[slot].conn);
-  if c=nil then exit;
+  if (c=nil) or not c.awaiting then exit; // already answered (or upgraded to WebSocket)
   if timeoutMS<=0 then timeoutMS:=fServer.fDefaultDeferTimeout;
   c.deferred:=true;
   c.deferDeadline:=CoreTime.Ticks+timeoutMS;
+end;
+
+function THttpContext.IsWebSocket:boolean;
+begin
+  result:=Header('Upgrade').Contains('websocket',true);
+end;
+
+function THttpContext.AcceptWebSocket(const protocol:String8;maxMessageSize:integer):boolean;
+var
+  c:THttpConn;
+  key,error:String8;
+begin
+  result:=false;
+  c:=THttpConn(fServer.ConnFromHandle(fHandle));
+  if (c=nil) or not c.awaiting or c.deferred then exit; // already answered
+  key:=Header('Sec-WebSocket-Key');
+  if not WsCheckRequest(method,Header('Upgrade'),Header('Connection'),
+      Header('Sec-WebSocket-Version'),key,error) then begin
+    if error.StartsWith('426') then c.SendError(error,'Sec-WebSocket-Version: 13'+CRLF)
+      else c.SendError(error);
+    exit;
+  end;
+  if not http11 then begin
+    c.SendError('400 Bad Request');
+    exit;
+  end;
+  ASSERT((protocol='') or ProtocolOffered(Header('Sec-WebSocket-Protocol'),protocol),
+    'Subprotocol was not offered: '+protocol);
+  c.WriteRaw(WsServerResponse(key,protocol));
+  c.awaiting:=false;
+  if maxMessageSize<=0 then maxMessageSize:=fServer.fWsMaxMessageSize;
+  c.ws:=TWsSession.Create(TWsRole.Server,maxMessageSize);
+  c.ws.pingInterval:=fServer.fWsPingInterval;
+  result:=true;
 end;
 
 // ============================================================================
@@ -339,6 +437,11 @@ end;
 
 destructor THttpConn.Destroy;
 begin
+  if ws<>nil then begin
+    ws.ConnectionLost; // no-op if the session has already closed
+    WsReport;          // before the slot is released: the handle is valid inside onWsClose
+    FreeAndNil(ws);
+  end;
   if (owner<>nil) and (slot>=0) then
     owner.ReleaseSlot(slot);
   FreeAndNil(ctx);
@@ -394,11 +497,12 @@ begin
   if not keepAlive then wantClose:=true;
 end;
 
-procedure THttpConn.SendError(const status:String8);
+procedure THttpConn.SendError(const status:String8;const extraHeaders:String8);
 var html,resp:String8;
 begin
   html:='<h2>'+status+'</h2>';
   resp:='HTTP/1.1 '+status+CRLF+
+              extraHeaders+
               'Access-Control-Allow-Origin: *'+CRLF+
               'Content-Type: text/html'+CRLF+
               'Connection: Close'+CRLF+
@@ -408,6 +512,56 @@ begin
   awaiting:=false;
   deferred:=false;
   wantClose:=true; // errors close the connection
+end;
+
+procedure THttpConn.WsFlush;
+var
+  data:ByteArray;
+  buf:TBuffer;
+begin
+  if not ws.TakeOutput(data) or not Connected then exit;
+  buf.Create(@data[0],length(data));
+  SendData(buf);
+  lastActivity:=CoreTime.Ticks;
+  if Connected and (owner.fWsMaxSendQueue>0) and (SendQueueSize>owner.fWsMaxSendQueue) then begin
+    ws.ConnectionLost('Send queue overflow'); // the peer doesn't read
+    Disconnect;
+  end;
+end;
+
+procedure THttpConn.WsPump;
+var
+  msg:TWsMessage;
+begin
+  if Assigned(owner.fOnWsMessage) then
+    while ws.Receive(msg) do begin
+      try
+        owner.fOnWsMessage(HandleValue,msg);
+      except
+        on e:Exception do Log.Warn('HttpServer onWsMessage error: '+ExceptionMsg(e));
+      end;
+      if not Connected then exit; // the handler dropped it; Destroy reports the close
+    end;
+  WsFlush;
+  if ws.state<>TWsState.Closed then exit;
+  // messages received before the Close are delivered first, then the close is reported
+  WsReport;
+  if not Connected then exit;
+  if wsClosedAt=0 then wsClosedAt:=CoreTime.Ticks;
+  // the server drops TCP first (RFC 6455 7.1.1), once the Close frame is out
+  if (SendQueueSize=0) or (CoreTime.Ticks-wsClosedAt>=ws.closeTimeout) then Disconnect;
+end;
+
+procedure THttpConn.WsReport;
+begin
+  if wsReported then exit;
+  wsReported:=true;
+  if (owner=nil) or owner.fDestroying or not Assigned(owner.fOnWsClose) then exit;
+  try
+    owner.fOnWsClose(HandleValue,ws.closeCode,ws.closeReason);
+  except
+    on e:Exception do Log.Warn('HttpServer onWsClose error: '+ExceptionMsg(e));
+  end;
 end;
 
 // Parse exactly one request from the front of data. Returns false if more bytes
@@ -439,6 +593,7 @@ begin
   sp2:=reqLine.IndexOf(' ',sp1+1);
   if (sp1=0) or (sp2=0) then begin SendError('400 Bad Request'); consumed:=bodyStart-1; result:=true; exit; end;
   ctx.method:=copy(reqLine,1,sp1-1).ToUpper;
+  ctx.http11:=copy(reqLine,sp2+1,length(reqLine))='HTTP/1.1';
   rawUri:=copy(reqLine,sp1+1,sp2-sp1-1);
   // split off query
   p:=rawUri.IndexOf('?');
@@ -509,6 +664,13 @@ var
   offset,consumed:integer;
 begin
   lastActivity:=CoreTime.Ticks;
+  if ws<>nil then begin
+    // complete frames are consumed, a partial one stays buffered by the TCP layer:
+    // at most maxMessageSize+WS_MAX_FRAME_HEADER bytes, a longer frame fails on its header
+    ws.Feed(buf);
+    WsPump;
+    exit;
+  end;
   if buf.size<=0 then exit;
   SetLength(whole,buf.size);
   move(buf.data^,whole[1],buf.size);
@@ -517,9 +679,13 @@ begin
     chunk:=copy(whole,offset+1,length(whole)-offset);
     if not ProcessOne(chunk,consumed) then break; // incomplete: keep bytes for next read
     inc(offset,consumed);
-    if wantClose or deferred then break; // stop pipelining on close/long-poll
+    if wantClose or deferred or (ws<>nil) then break; // stop pipelining on close/long-poll/upgrade
   end;
   if offset>0 then buf.Skip(offset); // consume processed bytes; remainder stays buffered
+  if (ws<>nil) and (buf.BytesLeft>0) then begin // frames right behind the upgrade request
+    ws.Feed(buf);
+    WsPump;
+  end;
 end;
 
 // ============================================================================
@@ -534,6 +700,9 @@ begin
   fBanThreshold:=100;
   fRequestPenalty:=1;
   fPenaltyDecayPerSec:=10;
+  fWsMaxMessageSize:=64*1024;
+  fWsMaxSendQueue:=1 shl 20;
+  fWsPingInterval:=30000;
   fActiveCount:=0;
   fGeoIP:=false;
   fPenalties.Init(64);
@@ -541,7 +710,19 @@ begin
 end;
 
 destructor THttpServer.Destroy;
+var
+  i:integer;
+  c:THttpConn;
 begin
+  fDestroying:=true;
+  // WebSockets get 1001 Going Away; best effort: what the socket doesn't take now is lost
+  for i:=0 to high(fSlots) do begin
+    if not fSlots[i].active then continue;
+    c:=THttpConn(fSlots[i].conn);
+    if (c=nil) or (c.ws=nil) or not c.Connected then continue;
+    c.ws.Close(WS_CLOSE_GOING_AWAY);
+    c.WsFlush;
+  end;
   FreeAndNil(fTCP); // frees all connections (their Destroy releases slots)
   inherited;
 end;
@@ -582,6 +763,60 @@ begin
   if (slot<0) or (slot>high(fSlots)) then exit;
   if (not fSlots[slot].active) or (fSlots[slot].generation<>gen) then exit;
   result:=fSlots[slot].conn;
+end;
+
+function THttpServer.WsConn(handle:THttpReqHandle):TObject;
+var c:THttpConn;
+begin
+  c:=THttpConn(ConnFromHandle(handle));
+  if (c<>nil) and (c.ws=nil) then c:=nil;
+  result:=c;
+end;
+
+procedure THttpServer.WsSend(handle:THttpReqHandle;data:pointer;size:integer);
+var c:THttpConn;
+begin
+  c:=THttpConn(WsConn(handle));
+  if c=nil then exit;
+  c.ws.Send(data,size);
+  c.WsFlush;
+end;
+
+procedure THttpServer.WsSend(handle:THttpReqHandle;const data:ByteArray);
+begin
+  WsSend(handle,pointer(data),length(data));
+end;
+
+procedure THttpServer.WsSendText(handle:THttpReqHandle;const text:String8);
+var c:THttpConn;
+begin
+  c:=THttpConn(WsConn(handle));
+  if c=nil then exit;
+  c.ws.SendText(text);
+  c.WsFlush;
+end;
+
+procedure THttpServer.WsClose(handle:THttpReqHandle;code:word;const reason:String8);
+var c:THttpConn;
+begin
+  c:=THttpConn(WsConn(handle));
+  if c=nil then exit;
+  c.ws.Close(code,reason);
+  c.WsFlush;
+end;
+
+function THttpServer.WebSocket(handle:THttpReqHandle):TWsSession;
+var c:THttpConn;
+begin
+  c:=THttpConn(WsConn(handle));
+  if c<>nil then result:=c.ws else result:=nil;
+end;
+
+function THttpServer.WsPendingBytes(handle:THttpReqHandle):integer;
+var c:THttpConn;
+begin
+  c:=THttpConn(WsConn(handle));
+  if c<>nil then result:=c.ws.outputBytes+c.SendQueueSize else result:=0;
 end;
 
 function THttpServer.IsAlive(handle:THttpReqHandle):boolean;
@@ -677,6 +912,13 @@ begin
     if not fSlots[i].active then continue;
     c:=THttpConn(fSlots[i].conn);
     if c=nil then continue;
+    if c.ws<>nil then begin // keepalive and timeouts of the session, not keepAliveTimeout
+      if c.Connected then begin
+        c.ws.Tick(nowT);
+        c.WsPump;
+      end;
+      continue;
+    end;
     if c.deferred and (nowT>=c.deferDeadline) then begin
       body:='';
       if Assigned(fOnDeferExpired) then body:=fOnDeferExpired(c.HandleValue);

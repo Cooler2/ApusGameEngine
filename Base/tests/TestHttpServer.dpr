@@ -1,4 +1,4 @@
-{$APPTYPE CONSOLE}
+﻿{$APPTYPE CONSOLE}
 program TestHttpServer;
 uses
   SysUtils,
@@ -7,6 +7,7 @@ uses
   Apus.Strings,
   Apus.Conv,
   Apus.TCP,
+  Apus.WebSocket,
   Apus.HttpServer;
 
 {$INCLUDE Test.inc}
@@ -17,12 +18,22 @@ const
 var
   gHandlerRan:boolean;
   gLastHandle:THttpReqHandle;
+  gLastResponse:String8;     // the whole raw response of the last DoRequest
+  gServer:THttpServer;
+  // WebSocket side of the router
+  gWsHandle:THttpReqHandle;  // the last accepted WebSocket
+  gWsClosed:boolean;         // onWsClose was called
+  gWsCloseCount:integer;
+  gWsCloseCode:word;
+  gWsCloseReason:String8;
 
 type
   // onRequest/onDeferExpired are "of object" — route through a small object.
   TRouter=class
     procedure OnRequest(ctx:THttpContext);
     function  OnDeferExpired(handle:THttpReqHandle):String8;
+    procedure OnWsMessage(handle:THttpReqHandle;const msg:TWsMessage);
+    procedure OnWsClose(handle:THttpReqHandle;code:word;const reason:String8);
   end;
 
   // Collects every byte the server sends back.
@@ -30,6 +41,17 @@ type
     response:String8;
     procedure onDataReceived(var buf:TBuffer); override;
   end;
+
+function ProtocolOfferedTest(const offered,protocol:String8):boolean;
+var
+  list:Strings8;
+  i:integer;
+begin
+  result:=false;
+  list:=offered.Split(',');
+  for i:=0 to high(list) do
+    if list[i].Trim=protocol then exit(true);
+end;
 
 procedure TRouter.OnRequest(ctx:THttpContext);
 begin
@@ -46,6 +68,21 @@ begin
   end
   else if ctx.uri='expire' then
     ctx.Defer(200)    // short; let it time out via OnDeferExpired
+  else if ctx.uri='ws' then begin
+    // authorized before the upgrade: a cookie or a token in the query
+    if (ctx.Cookie('session')='secret') or (ctx.Param('token')='secret') then begin
+      if ProtocolOfferedTest(ctx.Header('Sec-WebSocket-Protocol'),'game.v1') then
+        ctx.AcceptWebSocket('game.v1')
+      else
+        ctx.AcceptWebSocket;
+      gWsHandle:=ctx.Handle;
+    end else
+      ctx.RespondError('403 Forbidden');
+  end
+  else if ctx.uri='wsopen' then begin
+    // authorized later, by the first message: tiny limit until then
+    if ctx.AcceptWebSocket('',16) then gWsHandle:=ctx.Handle;
+  end
   else
     ctx.RespondError('404 Not Found');
 end;
@@ -53,6 +90,29 @@ end;
 function TRouter.OnDeferExpired(handle:THttpReqHandle):String8;
 begin
   result:='EXPIRED-BODY';
+end;
+
+procedure TRouter.OnWsMessage(handle:THttpReqHandle;const msg:TWsMessage);
+begin
+  if msg.opcode=TWsOpcode.Binary then
+    gServer.WsSend(handle,msg.data)
+  else if msg.Text='close' then
+    gServer.WsClose(handle,WS_CLOSE_NORMAL,'bye')
+  else if msg.Text='login secret' then begin
+    gServer.WebSocket(handle).maxMessageSize:=65536;
+    gServer.WsSendText(handle,'ok');
+  end else
+    gServer.WsSendText(handle,'echo:'+msg.Text);
+end;
+
+procedure TRouter.OnWsClose(handle:THttpReqHandle;code:word;const reason:String8);
+begin
+  Check(gServer.IsAlive(handle),'handle valid inside onWsClose');
+  if handle<>gWsHandle then exit; // a connection of an earlier test, closing late
+  gWsClosed:=true;
+  inc(gWsCloseCount);
+  gWsCloseCode:=code;
+  gWsCloseReason:=reason;
 end;
 
 procedure TCollectClient.onDataReceived(var buf:TBuffer);
@@ -129,6 +189,7 @@ begin
         responded:=true;
       end;
       if ResponseComplete(client.response,statusLine,body) then begin
+        gLastResponse:=client.response;
         result:=true;
         exit;
       end;
@@ -225,6 +286,358 @@ begin
   EndTest;
 end;
 
+
+// ============================================================================
+//  WebSocket
+// ============================================================================
+function Bytes3(a,b,c:byte):ByteArray;
+begin
+  SetLength(result,3);
+  result[0]:=a; result[1]:=b; result[2]:=c;
+end;
+
+function StrOfBytes(const data:ByteArray):String8;
+begin
+  SetLength(result,length(data));
+  if length(data)>0 then move(data[0],result[1],length(data));
+end;
+
+type
+  // A WebSocket client over TTCPClient: handshake, then a TWsSession
+  TWsTestClient=class(TTCPClient)
+    key,protocols,protocol,error:String8;
+    handshake:TWsHandshakeResult;
+    session:TWsSession;
+    destructor Destroy; override;
+    procedure onDataReceived(var buf:TBuffer); override;
+    procedure Pump(readSocket:boolean=true); // poll the socket, send the session output
+    procedure SendRaw(const st:String8);
+  end;
+
+destructor TWsTestClient.Destroy;
+begin
+  session.Free;
+  inherited;
+end;
+
+procedure TWsTestClient.onDataReceived(var buf:TBuffer);
+begin
+  if handshake=TWsHandshakeResult.NeedMore then begin
+    handshake:=WsCheckResponse(buf,key,protocols,protocol,error);
+    if handshake=TWsHandshakeResult.Rejected then buf.Skip(buf.BytesLeft);
+    if handshake<>TWsHandshakeResult.Accepted then exit;
+    session:=TWsSession.Create(TWsRole.Client);
+  end;
+  session.Feed(buf);
+end;
+
+procedure TWsTestClient.Pump(readSocket:boolean);
+var
+  data:ByteArray;
+  buf:TBuffer;
+begin
+  if readSocket then Poll;
+  if (session<>nil) and connected and session.TakeOutput(data) then begin
+    buf.Create(@data[0],length(data));
+    SendData(buf);
+  end;
+end;
+
+procedure TWsTestClient.SendRaw(const st:String8);
+var buf:TBuffer;
+begin
+  buf.CreateFrom(st);
+  SendData(buf);
+end;
+
+procedure PumpBoth(client:TWsTestClient;readClient:boolean=true);
+begin
+  gServer.Poll;
+  if client<>nil then client.Pump(readClient);
+  Sleep(1);
+end;
+
+// Connect and send the upgrade request (+ extra bytes right behind it); wait for the verdict
+function WsConnect(const path,extraHeaders,protocols:String8;const tail:String8=''):TWsTestClient;
+var
+  deadline:int64;
+begin
+  gWsHandle:=0;
+  gWsClosed:=false;
+  gWsCloseCount:=0;
+  gWsCloseCode:=0;
+  gWsCloseReason:='';
+  result:=TWsTestClient.Create;
+  result.Connect('127.0.0.1:'+IntToStr(SERVER_PORT),-1);
+  deadline:=CoreTime.Ticks+3000;
+  while not result.connected and not result.disconnected and (CoreTime.Ticks<deadline) do
+    PumpBoth(result);
+  if not result.connected then exit;
+  result.key:=WsNewClientKey;
+  result.protocols:=protocols;
+  result.SendRaw(WsClientRequest('127.0.0.1',path,result.key,protocols,extraHeaders)+tail);
+  while (result.handshake=TWsHandshakeResult.NeedMore) and result.connected and
+    (CoreTime.Ticks<deadline) do PumpBoth(result);
+end;
+
+// Pump until the client has a message or the time is out
+function WsWaitMessage(client:TWsTestClient;out msg:TWsMessage;timeoutMs:integer=2000):boolean;
+var
+  deadline:int64;
+begin
+  deadline:=CoreTime.Ticks+timeoutMs;
+  repeat
+    if (client.session<>nil) and client.session.Receive(msg) then exit(true);
+    PumpBoth(client);
+  until CoreTime.Ticks>=deadline;
+  result:=false;
+end;
+
+procedure WsWaitClosed(client:TWsTestClient;timeoutMs:integer=2000;readClient:boolean=true);
+var
+  deadline:int64;
+begin
+  deadline:=CoreTime.Ticks+timeoutMs;
+  while not gWsClosed and (CoreTime.Ticks<deadline) do PumpBoth(client,readClient);
+end;
+
+procedure TestWsEcho;
+var
+  client:TWsTestClient;
+  msg:TWsMessage;
+begin
+  StartTest('WebSocket: upgrade with a cookie, echo');
+  client:=WsConnect('/ws','Cookie: session=secret'#13#10,'chat, game.v1');
+  try
+    Check(client.handshake=TWsHandshakeResult.Accepted,'upgrade accepted: '+client.error);
+    if client.handshake=TWsHandshakeResult.Accepted then begin
+      Check(client.protocol='game.v1','subprotocol selected');
+      Check(gServer.WebSocket(gWsHandle)<>nil,'session by handle');
+      client.session.SendText('hello');
+      Check(WsWaitMessage(client,msg) and (msg.Text='echo:hello'),'text echo');
+      client.session.Send(Bytes3(1,2,3));
+      Check(WsWaitMessage(client,msg) and (msg.opcode=TWsOpcode.Binary) and (length(msg.data)=3) and
+        (msg.data[2]=3),'binary echo');
+      // client-initiated close: the server echoes and drops TCP
+      client.session.Close(WS_CLOSE_NORMAL,'done');
+      WsWaitClosed(client);
+      Check(gWsClosed and (gWsCloseCode=WS_CLOSE_NORMAL) and (gWsCloseReason='done'),
+        'onWsClose with the peer''s code and reason');
+      while client.connected and not client.disconnected and gServer.IsAlive(gWsHandle) do PumpBoth(client);
+      PumpBoth(client);
+      Check(client.session.state=TWsState.Closed,'client got the echo');
+      Check(not gServer.IsAlive(gWsHandle) and (gServer.WebSocket(gWsHandle)=nil),'connection released');
+      Check(gWsCloseCount=1,'onWsClose once');
+    end;
+  finally
+    client.Free;
+  end;
+  EndTest;
+end;
+
+procedure TestWsAuth;
+var
+  client:TWsTestClient;
+  st,body:String8;
+  msg:TWsMessage;
+  big:String8;
+begin
+  StartTest('WebSocket: authorization and bad requests');
+  client:=WsConnect('/ws','','');
+  try
+    Check((client.handshake=TWsHandshakeResult.Rejected) and client.error.Contains('403'),
+      'no credentials: 403 ('+client.error+')');
+  finally
+    client.Free;
+  end;
+  client:=WsConnect('/ws?token=secret','','');
+  try
+    Check((client.handshake=TWsHandshakeResult.Accepted) and (client.protocol=''),'token in the query');
+  finally
+    client.Free;
+  end;
+  if DoRequest(gServer,'GET /ws?token=secret HTTP/1.1'#13#10'Host: x'#13#10'Upgrade: websocket'#13#10+
+      'Connection: Upgrade'#13#10'Sec-WebSocket-Version: 8'#13#10+
+      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='#13#10#13#10,st,body,3000,false) then
+    Check(st.Contains('426') and gLastResponse.Contains(#13#10'Sec-WebSocket-Version: 13'#13#10),
+      'old version: 426 with the supported version')
+  else
+    Check(false,'no response to version 8');
+  if DoRequest(gServer,'GET /ws?token=secret HTTP/1.1'#13#10'Host: x'#13#10'Upgrade: websocket'#13#10+
+      'Connection: Upgrade'#13#10'Sec-WebSocket-Version: 13'#13#10#13#10,st,body,3000,false) then
+    Check(st.Contains('400'),'no key: 400, got '+st)
+  else
+    Check(false,'no response without a key');
+  if DoRequest(gServer,'GET /ws?token=secret HTTP/1.0'#13#10'Host: x'#13#10'Upgrade: websocket'#13#10+
+      'Connection: Upgrade'#13#10'Sec-WebSocket-Version: 13'#13#10+
+      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='#13#10#13#10,st,body,3000,false) then
+    Check(st.Contains('400'),'HTTP/1.0: 400, got '+st)
+  else
+    Check(false,'no response to HTTP/1.0');
+  EndTest;
+
+  StartTest('WebSocket: authorization by the first message');
+  big:=StringOfChar(AnsiChar('x'),100);
+  client:=WsConnect('/wsopen','','');
+  try
+    Check(client.handshake=TWsHandshakeResult.Accepted,'accepted');
+    if client.handshake=TWsHandshakeResult.Accepted then begin
+      client.session.SendText('login secret');
+      Check(WsWaitMessage(client,msg) and (msg.Text='ok'),'login');
+      client.session.SendText(big);
+      Check(WsWaitMessage(client,msg) and (length(msg.data)=105),'long message after login');
+    end;
+  finally
+    client.Free;
+  end;
+  client:=WsConnect('/wsopen','','');
+  try
+    if client.handshake=TWsHandshakeResult.Accepted then begin
+      client.session.SendText(big);
+      WsWaitClosed(client);
+      Check(gWsClosed and (gWsCloseCode=WS_CLOSE_TOO_BIG),'long message before login: 1009');
+      WsWaitMessage(client,msg,300);
+      Check((client.session.state=TWsState.Closed) and (client.session.closeCode=WS_CLOSE_TOO_BIG),
+        'the client got 1009');
+    end else
+      Check(false,'not accepted');
+  finally
+    client.Free;
+  end;
+  EndTest;
+end;
+
+procedure TestWsServerClose;
+var
+  client:TWsTestClient;
+  msg:TWsMessage;
+begin
+  StartTest('WebSocket: frames behind the request, server-initiated close');
+  // a frame in the same packet as the upgrade request; its echo may share a packet with the 101
+  client:=WsConnect('/ws?token=secret','','',
+    StrOfBytes((WsEncodeFrame(TWsOpcode.Text,String8('early'),true))));
+  try
+    Check(client.handshake=TWsHandshakeResult.Accepted,'accepted');
+    if client.handshake=TWsHandshakeResult.Accepted then begin
+      Check(WsWaitMessage(client,msg) and (msg.Text='echo:early'),'early frame processed');
+      client.session.SendText('close');
+      WsWaitClosed(client);
+      WsWaitMessage(client,msg,300);
+      Check((client.session.state=TWsState.Closed) and (client.session.closeCode=WS_CLOSE_NORMAL) and
+        (client.session.closeReason='bye'),'client got Close 1000 bye');
+      Check(gWsClosed and (gWsCloseCode=WS_CLOSE_NORMAL),'onWsClose after the echo');
+    end;
+  finally
+    client.Free;
+  end;
+  EndTest;
+end;
+
+procedure TestWsKeepalive;
+var
+  client:TWsTestClient;
+  ws:TWsSession;
+  deadline:int64;
+begin
+  StartTest('WebSocket: keepalive');
+  client:=WsConnect('/ws?token=secret','','');
+  try
+    ws:=gServer.WebSocket(gWsHandle);
+    Check((ws<>nil) and (ws.pingInterval=30000),'default ping interval');
+    if ws<>nil then begin
+      ws.pingInterval:=100;
+      ws.pongTimeout:=300;
+      // the client answers pings: alive
+      deadline:=CoreTime.Ticks+700;
+      while CoreTime.Ticks<deadline do PumpBoth(client);
+      Check(not gWsClosed and gServer.IsAlive(gWsHandle),'alive while the client answers');
+      // the client stops reading: no pong
+      WsWaitClosed(client,2000,false);
+      Check(gWsClosed and (gWsCloseCode=WS_CLOSE_ABNORMAL) and (gWsCloseReason='No answer to Ping'),
+        'dropped after pongTimeout: '+gWsCloseReason);
+    end;
+  finally
+    client.Free;
+  end;
+  EndTest;
+end;
+
+procedure TestWsSendQueue;
+var
+  client:TWsTestClient;
+  block:ByteArray;
+  i:integer;
+begin
+  StartTest('WebSocket: a peer that doesn''t read is dropped');
+  gServer.wsMaxSendQueue:=256*1024;
+  client:=WsConnect('/ws?token=secret','','');
+  try
+    SetLength(block,60000);
+    i:=0;
+    // the client doesn't read: kernel buffers fill, then the send queue
+    while not gWsClosed and (i<2000) do begin
+      gServer.WsSend(gWsHandle,block);
+      Check(gWsClosed or (gServer.WsPendingBytes(gWsHandle)<=256*1024+70000),'pending bytes bounded');
+      gServer.Poll;
+      inc(i);
+    end;
+    Check(gWsClosed and (gWsCloseCode=WS_CLOSE_ABNORMAL) and (gWsCloseReason='Send queue overflow'),
+      'dropped on overflow after '+IntToStr(i)+' blocks: '+gWsCloseReason);
+    PumpBoth(nil);
+    Check(not gServer.IsAlive(gWsHandle),'released');
+  finally
+    gServer.wsMaxSendQueue:=1 shl 20;
+    client.Free;
+  end;
+  EndTest;
+end;
+
+procedure TestWsServerShutdown;
+var
+  server2,saved:THttpServer;
+  client:TWsTestClient;
+  router2:TRouter;
+  msg:TWsMessage;
+  deadline:int64;
+begin
+  StartTest('WebSocket: server shutdown sends 1001');
+  saved:=gServer;
+  router2:=TRouter.Create;
+  server2:=THttpServer.Create(SERVER_PORT+1);
+  client:=nil;
+  try
+    server2.onRequest:=router2.OnRequest;
+    server2.onWsMessage:=router2.OnWsMessage;
+    server2.onWsClose:=router2.OnWsClose;
+    gServer:=server2;
+    client:=TWsTestClient.Create;
+    client.Connect('127.0.0.1:'+IntToStr(SERVER_PORT+1),-1);
+    deadline:=CoreTime.Ticks+3000;
+    while not client.connected and (CoreTime.Ticks<deadline) do PumpBoth(client);
+    client.key:=WsNewClientKey;
+    client.SendRaw(WsClientRequest('127.0.0.1','/ws?token=secret',client.key));
+    while (client.handshake=TWsHandshakeResult.NeedMore) and (CoreTime.Ticks<deadline) do PumpBoth(client);
+    Check(client.handshake=TWsHandshakeResult.Accepted,'accepted');
+    gWsClosed:=false;
+    FreeAndNil(server2);
+    Check(not gWsClosed,'no onWsClose while destroying');
+    deadline:=CoreTime.Ticks+2000;
+    while (client.session<>nil) and (client.session.state<>TWsState.Closed) and
+      (CoreTime.Ticks<deadline) do begin
+      client.Pump;
+      client.session.Receive(msg);
+      Sleep(1);
+    end;
+    Check((client.session<>nil) and (client.session.closeCode=WS_CLOSE_GOING_AWAY),'client got 1001');
+  finally
+    gServer:=saved;
+    server2.Free;
+    client.Free;
+    router2.Free;
+  end;
+  EndTest;
+end;
+
 var
   router:TRouter;
   server:THttpServer;
@@ -238,6 +651,9 @@ begin
     server:=THttpServer.Create(SERVER_PORT);  // loopback only
     server.onRequest:=router.OnRequest;
     server.onDeferExpired:=router.OnDeferExpired;
+    server.onWsMessage:=router.OnWsMessage;
+    server.onWsClose:=router.OnWsClose;
+    gServer:=server;
 
     TestGetQuery(server);
     TestPostUrlEncoded(server);
@@ -245,6 +661,12 @@ begin
     TestDeferredLongPoll(server);
     TestDeferExpiry(server);
     TestNotFound(server);
+    TestWsEcho;
+    TestWsAuth;
+    TestWsServerClose;
+    TestWsKeepalive;
+    TestWsSendQueue;
+    TestWsServerShutdown;
 
     writeln;
     if testsFailed=0 then

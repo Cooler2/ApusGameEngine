@@ -694,7 +694,7 @@ begin
   server:=TWsSession.Create(TWsRole.Server);
   client:=TWsSession.Create(TWsRole.Client);
   try
-    Check(server.maxQueuedBytes=4*(1 shl 20),'default limit');
+    Check(server.maxQueuedBytes=4*((1 shl 20)+WS_MESSAGE_OVERHEAD),'default limit');
     server.maxQueuedBytes:=3*(10+WS_MESSAGE_OVERHEAD);
     for i:=1 to 4 do client.SendText('0123456789');
     client.TakeOutput(data);
@@ -729,6 +729,7 @@ begin
     client.Send(data);
     client.TakeOutput(stream);
     server.maxMessageSize:=200;
+    Check(server.maxQueuedBytes=4*(200+WS_MESSAGE_OVERHEAD),'queue limit follows');
     Check(FeedBytes(server,stream)=0,'raised limit');
     Check(server.Receive(msg) and (length(msg.data)=200),'200 bytes received');
     server.maxMessageSize:=100;

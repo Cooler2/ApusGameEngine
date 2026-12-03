@@ -148,8 +148,9 @@ type
     procedure Feed(var buf:TBuffer);
     // Next received data message (Text or Binary); false if none is queued
     function Receive(out msg:TWsMessage):boolean;
-    // The transport lost the connection without a close handshake: state=Closed, code 1006
-    procedure ConnectionLost;
+    // The transport lost or dropped the connection without a close handshake:
+    // state=Closed, code 1006 with the reason
+    procedure ConnectionLost(const reason:String8='Connection lost');
     // --- output (ignored unless state=Open) ---
     procedure Send(data:pointer;size:integer); overload; // binary message
     procedure Send(const data:ByteArray); overload;      // binary message
@@ -172,9 +173,10 @@ type
     // Messages waiting for Receive: payload + WS_MESSAGE_OVERHEAD each
     property queuedBytes:int64 read fQueuedBytes;
     // Limit for queuedBytes: a message that doesn't fit closes the session with 1008.
-    // Default: 4*maxMessageSize given to the constructor
+    // Default: room for 4 messages of maxMessageSize, 4*(maxMessageSize+WS_MESSAGE_OVERHEAD)
     property maxQueuedBytes:int64 read fMaxQueuedBytes write fMaxQueuedBytes;
-    // Limit for one data message; a bigger one closes the session with 1009
+    // Limit for one data message; a bigger one closes the session with 1009.
+    // Setting it resets maxQueuedBytes to its default: set maxQueuedBytes after it
     property maxMessageSize:integer read GetMaxMessageSize write SetMaxMessageSize;
     property outputBytes:integer read outputSize; // produced, not yet taken by TakeOutput
     // Keepalive: after pingInterval ms of silence Tick sends a Ping, then waits pongTimeout ms
@@ -402,6 +404,7 @@ end;
 // Unmasked copy of a payload
 function CopyPayload(src:PByte;size:integer;masked:boolean;const key:array of byte):ByteArray;
 begin
+  result:=nil;
   SetLength(result,size);
   if size=0 then exit;
   move(src^,result[0],size);
@@ -749,6 +752,11 @@ end;
 
 { TWsSession }
 
+function DefaultQueueLimit(maxMessageSize:integer):int64;
+begin
+  result:=4*(int64(maxMessageSize)+WS_MESSAGE_OVERHEAD);
+end;
+
 constructor TWsSession.Create(role:TWsRole;maxMessageSize:integer);
 begin
   parser.Init(role,maxMessageSize);
@@ -757,7 +765,7 @@ begin
   fPingInterval:=0;
   fPongTimeout:=15000;
   fCloseTimeout:=5000;
-  fMaxQueuedBytes:=int64(maxMessageSize)*4;
+  fMaxQueuedBytes:=DefaultQueueLimit(maxMessageSize);
 end;
 
 function TWsSession.GetMaxMessageSize:integer;
@@ -769,6 +777,7 @@ procedure TWsSession.SetMaxMessageSize(value:integer);
 begin
   ASSERT(value>=0);
   parser.maxMessageSize:=value; // a message in progress is checked against it from the next frame
+  fMaxQueuedBytes:=DefaultQueueLimit(value);
 end;
 
 procedure TWsSession.AddFrame(opcode:TWsOpcode;data:pointer;size:integer);
@@ -879,9 +888,9 @@ begin
   if inboxCount=0 then inboxHead:=0;
 end;
 
-procedure TWsSession.ConnectionLost;
+procedure TWsSession.ConnectionLost(const reason:String8);
 begin
-  if fState<>TWsState.Closed then SetClosed(WS_CLOSE_ABNORMAL,'Connection lost');
+  if fState<>TWsState.Closed then SetClosed(WS_CLOSE_ABNORMAL,reason);
 end;
 
 procedure TWsSession.Send(data:pointer;size:integer);

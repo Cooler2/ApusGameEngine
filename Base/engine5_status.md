@@ -123,7 +123,7 @@ tests or the engine.
 | `Apus.HashMaps` | Win/Linux/macOS | TestHashMaps, BenchHashMaps |  |
 | `Apus.HtmlTree` | Win/Linux/macOS | - |  |
 | `Apus.HttpRequests` | Win/Linux/macOS | - |  |
-| `Apus.HttpServer` | not in sweep | TestHttpServer | Minimal HTTP/1.1 server over `Apus.TCP`; compiled through `TestHttpServer`. |
+| `Apus.HttpServer` | not in sweep | TestHttpServer | Minimal HTTP/1.1 server over `Apus.TCP`, WebSocket upgrade (`AcceptWebSocket`, `onWsMessage`/`onWsClose`); compiled through `TestHttpServer`. |
 | `Apus.Huffman` | Win/Linux/macOS | - |  |
 | `Apus.Images` | Win/Linux/macOS | - |  |
 | `Apus.Lib` | Win/Linux/macOS | - |  |
@@ -152,7 +152,7 @@ tests or the engine.
 | `Apus.Utils` | Win/Linux/macOS | - |  |
 | `Apus.VertexLayout` | Win/Linux/macOS | - |  |
 | `Apus.WorkPool` | Win/Linux/macOS | TestWorkPool | Keyed priority work queue on on-demand worker threads; replaces `Apus.ProdCons`. |
-| `Apus.WebSocket` | not in sweep | TestWebSocket | RFC 6455 codec and connection state without sockets (handshake, frames, `TWsSession`); per-connection memory bounded against hostile peers (message, queue and pong limits); not wired to a transport yet. |
+| `Apus.WebSocket` | not in sweep | TestWebSocket | RFC 6455 codec and connection state without sockets (handshake, frames, `TWsSession`); per-connection memory bounded against hostile peers (message, queue and pong limits); server side wired into `Apus.HttpServer`, no client transport yet. |
 
 ## Historical summary — created in engine5 refactoring
 

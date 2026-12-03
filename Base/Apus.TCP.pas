@@ -21,6 +21,8 @@ type
   destructor Destroy; override;
   procedure SendData(const buf:TBuffer); // use this to send response
   procedure Disconnect;
+  function Connected:boolean;
+  function SendQueueSize:integer; // bytes queued for sending, not yet accepted by the socket
   // Override this to react on incoming data. Data read from buf may be unavailable next time,
   // so use Seek() to keep the current data if you to process later, when more data is available.
   procedure onDataReceived(var buf:TBuffer); virtual;
@@ -151,7 +153,14 @@ begin
 end;
 
 destructor TTCPServer.Destroy;
+var
+  i:integer;
 begin
+  for i:=0 to high(users) do begin
+    users[i].Disconnect;
+    users[i].Free;
+  end;
+  users:=nil;
   if sock<>0 then
     CloseSocket(sock);
   Log.Force('Server destroyed');
@@ -284,10 +293,20 @@ end;
 
 procedure TTCPServerUser.Disconnect;
 begin
-  CloseSocket(sock);
+  if sock<>0 then CloseSocket(sock); // socket 0 is a valid descriptor (stdin) on POSIX
   sock:=0;
   sendReadPos:=0;
   sendWritePos:=0;
+end;
+
+function TTCPServerUser.Connected:boolean;
+begin
+  result:=sock<>0;
+end;
+
+function TTCPServerUser.SendQueueSize:integer;
+begin
+  result:=sendWritePos-sendReadPos;
 end;
 
 function TTCPServerUser.GetUserName:string;
