@@ -39,7 +39,9 @@ type
     function Param(name:String8):String8;   // GET query OR POST urlencoded/multipart, case-insensitive
     function HasParam(name:String8):boolean;
     function Cookie(name:String8):String8;
+    // A repeated header gives all its values joined with ', ' (one list, as HTTP defines it)
     function Header(name:String8):String8;
+    function HeaderCount(name:String8):integer; // how many times the header occurs
     function Handle:THttpReqHandle;
     // respond — choose EXACTLY one:
     procedure Respond(const body:String8;mime:String8='text/plain';
@@ -55,7 +57,8 @@ type
     // protocol: '' or one of the offered Header('Sec-WebSocket-Protocol').
     // maxMessageSize: 0 - server.wsMaxMessageSize. For a peer that authenticates later, by its
     // first message, keep it small and raise it afterwards: server.WebSocket(Handle).maxMessageSize.
-    // false: not a valid WebSocket request, the error status (400/405/426) is already sent.
+    // false: not a valid WebSocket request, the error status (400/405/426) is already sent;
+    // a protocol the client didn't offer is a programmer error: logged, answered with 500.
     function AcceptWebSocket(const protocol:String8='';maxMessageSize:integer=0):boolean;
   private
     fServer:THttpServer;
@@ -95,6 +98,7 @@ type
     function  ConnFromHandle(handle:THttpReqHandle):TObject;
     function  WsConn(handle:THttpReqHandle):TObject; // THttpConn of a live WebSocket or nil
     procedure IPPenaltyRec(ip:cardinal;out rec:TIPRec); // decayed penalty for ip
+    function TrustsProxy(ip:cardinal):boolean; // realIPHeader is set and ip is a loopback address
   public
     constructor Create(port:word;bindAll:boolean=false);
     destructor Destroy; override;
@@ -116,6 +120,7 @@ type
     // A handle that is not a live WebSocket is ignored. Data goes out at once.
     procedure WsSend(handle:THttpReqHandle;data:pointer;size:integer); overload; // binary message
     procedure WsSend(handle:THttpReqHandle;const data:ByteArray); overload;
+    procedure WsSend(handle:THttpReqHandle;const data:TWriteBuffer); overload; // what was written
     procedure WsSendText(handle:THttpReqHandle;const text:String8);
     // Close handshake; onWsClose follows when the peer answers or closeTimeout passes
     procedure WsClose(handle:THttpReqHandle;code:word=WS_CLOSE_NORMAL;const reason:String8='');
@@ -154,7 +159,8 @@ type
     // address, e.g. 'X-Real-IP' (the proxy must set it, replacing whatever the client sent).
     // Trusted only on connections from a loopback address (127.x.x.x); there ctx.remoteIP,
     // the IP penalty, the ban (answered with 429) and GeoIP use the client address instead of
-    // the proxy's. '' - off (default)
+    // the proxy's, and the proxy itself is never refused at accept. An IPv6 client gets a
+    // pseudo address in 240.0.0.0/4: a hash of its /64 network. '' - off (default)
     property realIPHeader:String8 read fRealIPHeader write fRealIPHeader;
   end;
 
@@ -197,6 +203,7 @@ type
     procedure WsFlush;     // session output to the socket; drops a peer that doesn't read
     procedure WsPump;      // deliver messages, flush, finish a closed WebSocket
     procedure WsReport;    // onWsClose, once
+    procedure WsCheckDeadline(nowT:int64); // WsSetDeadline passed: close with 1008
     function  ProcessOne(const data:String8;out consumed:integer):boolean; // one request; false=incomplete
   end;
 
@@ -240,6 +247,72 @@ begin
     value:=0; digits:=0;
   end;
   result:=octet=4;
+end;
+
+type
+  TIPv6Groups=array[0..7] of word;
+
+// IPv6 text form: 8 hex groups, one '::' may stand for a run of zero groups.
+// Not supported (false): an embedded IPv4 tail other than ::ffff:a.b.c.d, a zone (%eth0)
+function ParseIPv6(const st:String8;out groups:TIPv6Groups):boolean;
+var
+  i,n,k,gap,digits,shift:integer;
+  value:cardinal;
+begin
+  result:=false;
+  FillChar(groups,sizeof(groups),0);
+  n:=0; gap:=-1; i:=1;
+  if (length(st)>=2) and (st[1]=':') then begin
+    if st[2]<>':' then exit;
+    gap:=0; i:=3;
+  end;
+  while i<=length(st) do begin
+    value:=0; digits:=0;
+    while (i<=length(st)) and (digits<=4) and (st[i] in ['0'..'9','a'..'f','A'..'F']) do begin
+      case st[i] of
+        '0'..'9':value:=value*16+byte(st[i])-$30;
+        'a'..'f':value:=value*16+byte(st[i])-$57;
+        'A'..'F':value:=value*16+byte(st[i])-$37;
+      end;
+      inc(digits); inc(i);
+    end;
+    if (digits=0) or (digits>4) or (n=8) then exit;
+    groups[n]:=value; inc(n);
+    if i>length(st) then break;
+    if st[i]<>':' then exit;
+    inc(i);
+    if i>length(st) then exit; // a trailing single ':'
+    if st[i]=':' then begin
+      if gap>=0 then exit;     // only one '::'
+      gap:=n; inc(i);
+    end;
+  end;
+  if gap<0 then exit(n=8);
+  if n=8 then exit;            // '::' must stand for at least one group
+  shift:=8-n;
+  for k:=n-1 downto gap do groups[k+shift]:=groups[k];
+  for k:=gap to gap+shift-1 do groups[k]:=0;
+  result:=true;
+end;
+
+// The client address passed by the proxy. IPv4 as is; IPv6 (the API is IPv4-only) as a pseudo
+// address in 240.0.0.0/4 (reserved, never a real client): a hash of its /64 network, the block
+// one subscriber gets, so the per-IP penalty and ban work for IPv6 clients too
+function ParseClientIP(const st:String8;out ip:cardinal):boolean;
+var
+  groups:TIPv6Groups;
+  h:cardinal;
+  k:integer;
+begin
+  if ParseIPv4(st,ip) then exit(true);
+  // IPv4-mapped (a dual-stack listener): ::ffff:a.b.c.d
+  if (length(st)>7) and copy(st,1,7).Same('::ffff:') and ParseIPv4(copy(st,8,length(st)),ip) then
+    exit(true);
+  result:=ParseIPv6(st,groups);
+  if not result then exit;
+  h:=2166136261; // FNV-1a over the /64 prefix
+  for k:=0 to 3 do h:=cardinal((uint64(h xor groups[k])*16777619) and $FFFFFFFF);
+  ip:=(h and $FFFFFF0F) or $F0; // first octet (the low byte) 240..255
 end;
 
 // Is protocol one of the comma-separated offered subprotocols (exact match)?
@@ -377,14 +450,26 @@ begin
 end;
 
 function THttpContext.Header(name:String8):String8;
-var i:integer;
+var
+  i:integer;
+  found:boolean;
 begin
   result:='';
+  found:=false;
   for i:=0 to high(hdrNames) do
     if hdrNames[i].Same(name) then begin
-      result:=hdrValues[i];
-      exit;
+      if found then result:=result+', '+hdrValues[i]
+        else result:=hdrValues[i];
+      found:=true;
     end;
+end;
+
+function THttpContext.HeaderCount(name:String8):integer;
+var i:integer;
+begin
+  result:=0;
+  for i:=0 to high(hdrNames) do
+    if hdrNames[i].Same(name) then inc(result);
 end;
 
 function THttpContext.Cookie(name:String8):String8;
@@ -450,14 +535,22 @@ begin
       else c.SendError(error);
     exit;
   end;
-  if not http11 then begin
+  // RFC 6455 4.2.1, 11.3: HTTP/1.1 with a Host; the key and the version come once (repeated,
+  // Header joins them and the checks above already fail, but don't rely on that)
+  if not http11 or (HeaderCount('Host')<>1) or (HeaderCount('Sec-WebSocket-Key')<>1) or
+     (HeaderCount('Sec-WebSocket-Version')<>1) then begin
     c.SendError('400 Bad Request');
     exit;
   end;
-  ASSERT((protocol='') or ProtocolOffered(Header('Sec-WebSocket-Protocol'),protocol),
-    'Subprotocol was not offered: '+protocol);
+  // only an offered subprotocol: the client must fail the connection on any other
+  if (protocol<>'') and not ProtocolOffered(Header('Sec-WebSocket-Protocol'),protocol) then begin
+    Log.Error('AcceptWebSocket: subprotocol "%s" was not offered',[protocol]);
+    c.SendError('500 Internal Server Error');
+    exit;
+  end;
   c.WriteRaw(WsServerResponse(key,protocol));
   c.awaiting:=false;
+  c.SetNoDelay; // small messages go out at once, not after Nagle's delay
   if maxMessageSize<=0 then maxMessageSize:=fServer.fWsMaxMessageSize;
   c.ws:=TWsSession.Create(TWsRole.Server,maxMessageSize);
   c.ws.pingInterval:=fServer.fWsPingInterval;
@@ -496,8 +589,10 @@ begin
   if (owner.fMaxConnections>0) and (owner.ConnectionCount>=owner.fMaxConnections) then begin
     Disconnect; exit; // load cap
   end;
-  if owner.IPPenalty(remoteIP)>=owner.fBanThreshold then begin
-    Disconnect; exit; // banned IP
+  // banned IP; not the local proxy: its address is shared by all its clients, they are
+  // judged per request by their own address
+  if not owner.TrustsProxy(remoteIP) and (owner.IPPenalty(remoteIP)>=owner.fBanThreshold) then begin
+    Disconnect; exit;
   end;
   owner.AcquireSlot(self);
   ctx.fServer:=owner;
@@ -593,6 +688,14 @@ begin
   if (SendQueueSize=0) or (CoreTime.Ticks-wsClosedAt>=ws.closeTimeout) then Disconnect;
 end;
 
+procedure THttpConn.WsCheckDeadline(nowT:int64);
+begin
+  if (wsDeadline>0) and (nowT>=wsDeadline) then begin
+    wsDeadline:=0;
+    ws.Close(WS_CLOSE_POLICY,'Timeout');
+  end;
+end;
+
 procedure THttpConn.WsReport;
 begin
   if wsReported then exit;
@@ -667,8 +770,8 @@ begin
   SetLength(ctx.hdrNames,i); SetLength(ctx.hdrValues,i);
   // the client address behind a reverse proxy on this machine
   clientIP:=remoteIP;
-  if (owner.fRealIPHeader<>'') and ((remoteIP and $FF)=127) then
-    if not ParseIPv4(ctx.Header(owner.fRealIPHeader),clientIP) then clientIP:=remoteIP;
+  if owner.TrustsProxy(remoteIP) then
+    if not ParseClientIP(ctx.Header(owner.fRealIPHeader),clientIP) then clientIP:=remoteIP;
   ctx.remoteIP:=clientIP;
 
   if contentLen<0 then contentLen:=0;
@@ -713,14 +816,24 @@ end;
 procedure THttpConn.onDataReceived(var buf:TBuffer);
 var
   whole,chunk:String8;
-  offset,consumed:integer;
+  offset,consumed,left:integer;
 begin
   lastActivity:=CoreTime.Ticks;
   if ws<>nil then begin
-    // complete frames are consumed, a partial one stays buffered by the TCP layer:
+    // a deadline that has passed closes before anything new is delivered: a late login
+    // can't cancel it (after our Close data messages are dropped)
+    WsCheckDeadline(lastActivity);
+    // With onWsMessage: one message at a time, each delivered before the next is parsed,
+    // so a limit the handler raises (after a login) applies to the next message already,
+    // and the receive queue never holds more than one.
+    // Complete frames are consumed, a partial one stays buffered by the TCP layer:
     // at most maxMessageSize+WS_MAX_FRAME_HEADER bytes, a longer frame fails on its header
-    ws.Feed(buf);
-    WsPump;
+    repeat
+      left:=buf.BytesLeft;
+      ws.Feed(buf,Assigned(owner.fOnWsMessage));
+      WsPump;
+      if not Connected then exit; // dropped: Destroy reports the close
+    until (buf.BytesLeft=0) or (buf.BytesLeft=left);
     exit;
   end;
   if wantClose then begin // closing after the last response: whatever comes is dropped
@@ -844,6 +957,17 @@ begin
   WsSend(handle,pointer(data),length(data));
 end;
 
+procedure THttpServer.WsSend(handle:THttpReqHandle;const data:TWriteBuffer);
+var
+  buf:TBuffer;
+begin
+  if data.position=0 then WsSend(handle,nil,0)
+  else begin
+    buf:=data.AsBuffer;
+    WsSend(handle,buf.data,buf.size);
+  end;
+end;
+
 procedure THttpServer.WsSendText(handle:THttpReqHandle;const text:String8);
 var c:THttpConn;
 begin
@@ -952,6 +1076,11 @@ begin
   end;
 end;
 
+function THttpServer.TrustsProxy(ip:cardinal):boolean;
+begin
+  result:=(fRealIPHeader<>'') and ((ip and $FF)=127);
+end;
+
 function THttpServer.IPPenalty(ip:cardinal):integer;
 var rec:TIPRec;
 begin
@@ -987,10 +1116,7 @@ begin
     if c=nil then continue;
     if c.ws<>nil then begin // keepalive and timeouts of the session, not keepAliveTimeout
       if c.Connected then begin
-        if (c.wsDeadline>0) and (nowT>=c.wsDeadline) then begin
-          c.wsDeadline:=0;
-          c.ws.Close(WS_CLOSE_POLICY,'Timeout');
-        end;
+        c.WsCheckDeadline(nowT);
         c.ws.Tick(nowT);
         c.WsPump;
       end;

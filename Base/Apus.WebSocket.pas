@@ -43,6 +43,8 @@ type
     data:ByteArray;    // unmasked payload; for Close - the reason (without the code)
     closeCode:word;    // Close only: status code, WS_CLOSE_NO_STATUS if the frame has none
     function Text:String8; // data as a string (Text message, Close reason); copies
+    // data for reading (ReadInt, ReadString...), no copy: valid while data lives
+    function AsBuffer:TBuffer;
   end;
 
   // Incremental frame parser for one connection: unmasks, reassembles fragmented messages
@@ -104,7 +106,9 @@ type
   //   maxMessageSize+WS_MAX_FRAME_HEADER bytes (a longer frame fails on its header);
   // - a fragmented message being assembled: at most maxMessageSize;
   // - messages waiting for Receive: at most maxQueuedBytes (payload + WS_MESSAGE_OVERHEAD
-  //   each), beyond that the session closes with 1008;
+  //   each), beyond that the session closes with 1008 (Feed with oneMessage lets a transport
+  //   that delivers at once keep the queue at one message);
+  // - after the close handshake input is consumed and dropped;
   // - Pings arriving in one Feed are answered with one Pong (to the last of them), so the
   //   output a peer can provoke is smaller than its own input.
   // The transport must still bound its send queue: a peer that doesn't read is the transport's
@@ -143,9 +147,15 @@ type
     constructor Create(role:TWsRole;maxMessageSize:integer=1 shl 20);
     // --- input ---
     // Process received bytes: complete frames are consumed, a partial frame stays in buf.
+    // oneMessage: return as soon as a data message is queued, so the transport can hand it to
+    // the application before the next one is parsed (a limit raised by the handler, e.g. after
+    // a login, applies to the very next message; Receive keeps the queue short). Call again
+    // while it consumes bytes.
+    // Data messages arriving after our own Close (state=Closing) are dropped, as browsers do;
+    // once Closed, all input is consumed and ignored.
     // Any call with unread bytes counts as activity for keepalive (a long frame in progress
     // keeps the session alive), so call it only when new data has arrived.
-    procedure Feed(var buf:TBuffer);
+    procedure Feed(var buf:TBuffer;oneMessage:boolean=false);
     // Next received data message (Text or Binary); false if none is queued
     function Receive(out msg:TWsMessage):boolean;
     // The transport lost or dropped the connection without a close handshake:
@@ -419,6 +429,11 @@ function TWsMessage.Text:String8;
 begin
   SetLength(result,length(data));
   if length(data)>0 then move(data[0],result[1],length(data));
+end;
+
+function TWsMessage.AsBuffer:TBuffer;
+begin
+  result.CreateFrom(data);
 end;
 
 { TWsParser }
@@ -840,7 +855,7 @@ begin
   fCloseReason:=reason;
 end;
 
-procedure TWsSession.Feed(var buf:TBuffer);
+procedure TWsSession.Feed(var buf:TBuffer;oneMessage:boolean);
 var
   msg:TWsMessage;
   res:TWsParseResult;
@@ -855,10 +870,14 @@ begin
     end;
     case msg.opcode of
       TWsOpcode.Text,TWsOpcode.Binary:
-        if fQueuedBytes+length(msg.data)+WS_MESSAGE_OVERHEAD>fMaxQueuedBytes then
+        // after our own Close (e.g. a policy close) nothing more reaches the application
+        if fState=TWsState.Closing then continue
+        else if fQueuedBytes+length(msg.data)+WS_MESSAGE_OVERHEAD>fMaxQueuedBytes then
           CloseWithError(WS_CLOSE_POLICY,'Receive queue overflow')
-        else
+        else begin
           Enqueue(msg);
+          if oneMessage then break;
+        end;
       TWsOpcode.Ping:begin
         // one Pong per Feed, to the last Ping (RFC 6455 5.5.3 allows it): a Ping flood
         // can't make the output outgrow the input
@@ -877,6 +896,8 @@ begin
       end;
     end;
   end;
+  // nothing after the close handshake means anything: don't let it pile up in the transport
+  if fState=TWsState.Closed then buf.Skip(buf.BytesLeft);
   FlushPong;
 end;
 

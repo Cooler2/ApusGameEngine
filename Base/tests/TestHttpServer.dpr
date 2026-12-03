@@ -89,6 +89,8 @@ begin
       gServer.WsSetDeadline(ctx.Handle,500);
     end;
   end
+  else if ctx.uri='wsbadproto' then
+    ctx.AcceptWebSocket('nope') // a programmer error: not offered by the client
   else if ctx.uri='ip' then
     ctx.Respond(Conv.FormatIp(ctx.remoteIP)+' '+Conv.FormatIp(gServer.RemoteIP(ctx.Handle)))
   else if ctx.uri='big' then
@@ -416,6 +418,13 @@ begin
   while not gWsClosed and (CoreTime.Ticks<deadline) do PumpBoth(client,readClient);
 end;
 
+// A raw upgrade request; headers - Host and the rest, each with CRLF
+function UpgradeRequest(const path,headers:String8):String8;
+begin
+  result:='GET '+path+' HTTP/1.1'#13#10+headers+'Upgrade: websocket'#13#10'Connection: Upgrade'#13#10+
+    'Sec-WebSocket-Version: 13'#13#10'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='#13#10#13#10;
+end;
+
 procedure TestWsEcho;
 var
   client:TWsTestClient;
@@ -489,6 +498,27 @@ begin
     Check(st.Contains('400'),'HTTP/1.0: 400, got '+st)
   else
     Check(false,'no response to HTTP/1.0');
+  if DoRequest(gServer,UpgradeRequest('/ws?token=secret',''),st,body,3000,false) then
+    Check(st.Contains('400'),'no Host: 400, got '+st)
+  else
+    Check(false,'no response without Host');
+  if DoRequest(gServer,UpgradeRequest('/ws?token=secret','Host: x'#13#10+
+      'Sec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA=='#13#10),st,body,3000,false) then
+    Check(st.Contains('400'),'two keys: 400, got '+st)
+  else
+    Check(false,'no response to two keys');
+  if DoRequest(gServer,UpgradeRequest('/wsbadproto','Host: x'#13#10'Sec-WebSocket-Protocol: chat'#13#10),
+      st,body,3000,false) then
+    Check(st.Contains('500'),'a subprotocol the client didn''t offer: 500, got '+st)
+  else
+    Check(false,'no response to a bad subprotocol');
+  // the offer may come in several header lines
+  if DoRequest(gServer,UpgradeRequest('/ws?token=secret','Host: x'#13#10'Sec-WebSocket-Protocol: chat'#13#10+
+      'Sec-WebSocket-Protocol: game.v1'#13#10),st,body,3000,false) then
+    Check(st.Contains('101') and gLastResponse.Contains(#13#10'Sec-WebSocket-Protocol: game.v1'#13#10),
+      'subprotocol offered in the second header line: '+st)
+  else
+    Check(false,'no response to a split offer');
   EndTest;
 
   StartTest('WebSocket: authorization by the first message');
@@ -502,6 +532,22 @@ begin
       client.session.SendText(big);
       Check(WsWaitMessage(client,msg) and (length(msg.data)=105),'long message after login');
     end;
+  finally
+    client.Free;
+  end;
+  client:=WsConnect('/wsopen','','');
+  try
+    if client.handshake=TWsHandshakeResult.Accepted then begin
+      // the login and a long message in one write: the limit raised by the login applies
+      // to the very next message, however TCP groups them
+      client.session.SendText('login secret');
+      client.session.SendText(big);
+      client.Pump(false);
+      Check(WsWaitMessage(client,msg) and (msg.Text='ok'),'login');
+      Check(WsWaitMessage(client,msg) and (length(msg.data)=105),'long message in the same write');
+      Check(not gWsClosed,'not closed');
+    end else
+      Check(false,'not accepted');
   finally
     client.Free;
   end;
@@ -636,12 +682,28 @@ begin
   finally
     client.Free;
   end;
+  client:=WsConnect('/wsopen','','');
+  try
+    if client.handshake=TWsHandshakeResult.Accepted then begin
+      Sleep(700); // past the deadline while the server isn't polled
+      client.session.SendText('login secret');
+      client.Pump(false);
+      Sleep(50);  // the login is waiting in the server's socket when it polls
+      WsWaitClosed(client);
+      Check(gWsClosed and (gWsCloseCode=WS_CLOSE_POLICY) and (gWsCloseReason='Timeout'),
+        'a late login doesn''t cancel the deadline: '+gWsCloseReason);
+      Check(not WsWaitMessage(client,msg,300),'the late login is not delivered');
+    end else
+      Check(false,'not accepted');
+  finally
+    client.Free;
+  end;
   EndTest;
 end;
 
 procedure TestRealIP(server:THttpServer);
 var
-  st,body:String8;
+  st,body,ip6a:String8;
 begin
   StartTest('Client address behind a local proxy');
   if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 10.1.2.3'#13#10#13#10,
@@ -662,6 +724,41 @@ begin
     else
       Check(false,'no response');
     Check(server.IPPenalty(Conv.ToIp('10.1.2.3'))>0,'the penalty goes to the client');
+    // IPv6 clients: a pseudo address per /64 network
+    if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 2001:db8:1:2::1'#13#10#13#10,
+        st,body,3000,false) then begin
+      ip6a:=copy(body,1,body.IndexOf(' ')-1);
+      Check((Conv.ToIp(ip6a) and $FF)>=240,'IPv6 client: a pseudo address in 240/4, got '+body);
+    end else
+      Check(false,'no response');
+    if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 2001:DB8:1:2:a:b:c:d'#13#10#13#10,
+        st,body,3000,false) then
+      Check(copy(body,1,body.IndexOf(' ')-1)=ip6a,'same /64, same address: '+body)
+    else
+      Check(false,'no response');
+    if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 2001:db8:1:3::1'#13#10#13#10,
+        st,body,3000,false) then
+      Check(copy(body,1,body.IndexOf(' ')-1)<>ip6a,'another /64, another address: '+body)
+    else
+      Check(false,'no response');
+    if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: ::ffff:10.1.2.3'#13#10#13#10,
+        st,body,3000,false) then
+      Check(body='10.1.2.3 10.1.2.3','IPv4-mapped: '+body)
+    else
+      Check(false,'no response');
+    if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 2001::1::2'#13#10#13#10,
+        st,body,3000,false) then
+      Check(body='127.0.0.1 127.0.0.1','invalid IPv6 ignored: '+body)
+    else
+      Check(false,'no response');
+    // the proxy itself is never refused: its clients are judged by their own address
+    server.PenalizeIP(Conv.ToIp('127.0.0.1'),1000);
+    if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 10.1.2.3'#13#10#13#10,
+        st,body,3000,false) then
+      Check(body='10.1.2.3 10.1.2.3','proxy with a penalty still accepted: '+body)
+    else
+      Check(false,'proxy refused');
+    server.PenalizeIP(Conv.ToIp('127.0.0.1'),-100000);
     server.PenalizeIP(Conv.ToIp('10.9.9.9'),1000);
     if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 10.9.9.9'#13#10#13#10,
         st,body,3000,false) then

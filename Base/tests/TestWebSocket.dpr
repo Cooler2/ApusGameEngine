@@ -655,6 +655,66 @@ begin
   result:=buf.BytesLeft;
 end;
 
+procedure TestSessionFeed;
+var
+  client,server:TWsSession;
+  msg:TWsMessage;
+  data:ByteArray;
+  buf:TBuffer;
+  ok:boolean;
+begin
+  StartTest('Session: one message per Feed');
+  client:=TWsSession.Create(TWsRole.Client);
+  server:=TWsSession.Create(TWsRole.Server);
+  try
+    client.SendText('a');
+    client.Ping;
+    client.SendText('b');
+    client.SendText('c');
+    client.TakeOutput(data);
+    buf.Create(@data[0],length(data));
+    server.Feed(buf,true);
+    Check((server.queuedBytes=1+WS_MESSAGE_OVERHEAD) and (buf.BytesLeft>0),'stops after the first');
+    ok:=server.Receive(msg) and (msg.Text='a');
+    server.Feed(buf,true);
+    Check(server.TakeOutput(data),'the ping between messages is answered');
+    ok:=ok and server.Receive(msg) and (msg.Text='b');
+    server.Feed(buf,true);
+    ok:=ok and server.Receive(msg) and (msg.Text='c');
+    Check(ok and (buf.BytesLeft=0) and not server.Receive(msg),'in order, all consumed');
+  finally
+    client.Free;
+    server.Free;
+  end;
+  EndTest;
+
+  StartTest('Session: input after our Close');
+  client:=TWsSession.Create(TWsRole.Client);
+  server:=TWsSession.Create(TWsRole.Server);
+  try
+    server.Close(WS_CLOSE_POLICY,'Timeout');
+    client.SendText('late'); // already on its way when our Close arrives
+    Pump(client,server);
+    Check((server.state=TWsState.Closing) and not server.Receive(msg),'a data message while Closing is dropped');
+    Pump(server,client);     // our Close; the client answers
+    Check(client.state=TWsState.Closed,'client closed');
+    client.TakeOutput(data);
+    data:=JoinBytes(data,BytesOf('garbage after the close'));
+    buf.Create(@data[0],length(data));
+    server.Feed(buf);
+    Check((server.state=TWsState.Closed) and (buf.BytesLeft=0),'bytes after the close are consumed');
+    Check((server.closeCode=WS_CLOSE_POLICY) and (server.closeReason='Timeout'),'our code and reason');
+    data:=BytesOf('more garbage');
+    buf.Create(@data[0],length(data));
+    server.Feed(buf);
+    Check(buf.BytesLeft=0,'and later input too');
+  finally
+    client.Free;
+    server.Free;
+  end;
+  EndTest;
+end;
+
 procedure TestSessionLimits;
 var
   client,server:TWsSession;
@@ -681,7 +741,7 @@ begin
     stream:=JoinBytes(WsEncodeFrame(TWsOpcode.Ping,String8('p'),true),
             JoinBytes(WsEncodeClose(WS_CLOSE_NORMAL,'',true),
                       WsEncodeFrame(TWsOpcode.Text,String8('after'),true)));
-    Check(FeedBytes(server,stream)>0,'frames after Close stay unread');
+    Check(FeedBytes(server,stream)=0,'frames after Close are consumed and dropped');
     Check((server.state=TWsState.Closed) and not server.Receive(msg),'text after Close is not queued');
     server.TakeOutput(data);
     p:=ParseAll(TWsRole.Client,data,100,run);
@@ -816,6 +876,7 @@ begin
     TestCloseFrames;
     TestHandshake;
     TestSession;
+    TestSessionFeed;
     TestSessionLimits;
     TestMasking;
     writeln;

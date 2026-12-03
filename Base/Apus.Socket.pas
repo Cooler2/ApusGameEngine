@@ -90,6 +90,9 @@ function htons(value: Word): Word;
 function ntohs(value: Word): Word;
 function htonl(value: Cardinal): Cardinal;
 function ResolveIPv4Address(address:String8):cardinal;
+// TCP_NODELAY: send small writes at once instead of coalescing them (Nagle's algorithm), which
+// with delayed ACK holds small messages back for tens of milliseconds. false if it failed
+function SetTcpNoDelay(s:TNativeSocket;enable:boolean):boolean;
 
 implementation
 uses Apus.Conv;
@@ -99,6 +102,7 @@ uses Apus.Conv;
 function _bind(s:TNativeSocket; name:PSockAddr; namelen:Integer): Integer; stdcall; external 'ws2_32.dll' name 'bind';
 function _connect(s:TNativeSocket; name:PSockAddr; namelen:Integer): Integer; stdcall; external 'ws2_32.dll' name 'connect';
 function _WSAAccept(s:TNativeSocket; addr:PSockAddr; addrlen:PLongint; lpfnCondition:Pointer; dwCallbackData:UIntPtr):TNativeSocket; stdcall; external 'ws2_32.dll' name 'WSAAccept';
+function _setsockopt(s:TNativeSocket; level,optname:Integer; optval:Pointer; optlen:Integer):Integer; stdcall; external 'ws2_32.dll' name 'setsockopt';
 {$ENDIF}
 
 function socket(domain, xtype, protocol: LongInt): TNativeSocket;
@@ -316,6 +320,21 @@ var
   // libc gethostbyname returns a shared static buffer, so lookups must not overlap
   resolveLock:integer=0;
 {$ENDIF}
+
+function SetTcpNoDelay(s:TNativeSocket;enable:boolean):boolean;
+const
+  SOL_TCP = 6;     // IPPROTO_TCP, the same on Windows, Linux, macOS, Android
+  NO_DELAY = 1;    // TCP_NODELAY, the same there too
+var
+  value:LongInt;
+begin
+  value:=ord(enable);
+  {$IFDEF MSWINDOWS}
+  result:=_setsockopt(s,SOL_TCP,NO_DELAY,@value,sizeof(value))=0;
+  {$ELSE}
+  result:=fpSetSockOpt(s,SOL_TCP,NO_DELAY,@value,sizeof(value))=0;
+  {$ENDIF}
+end;
 
 function ResolveIPv4Address(address:String8):cardinal;
 var

@@ -23,6 +23,7 @@ type
   procedure Disconnect;
   function Connected:boolean;
   function SendQueueSize:integer; // bytes queued for sending, not yet accepted by the socket
+  procedure SetNoDelay(enable:boolean=true); // TCP_NODELAY: small messages go out at once
   // Override this to react on incoming data. Data read from buf may be unavailable next time,
   // so use Seek() to keep the current data if you to process later, when more data is available.
   procedure onDataReceived(var buf:TBuffer); virtual;
@@ -78,6 +79,9 @@ type
   procedure Disconnect;
   procedure Poll;
   procedure SendData(const buf:TBuffer);
+  function SendQueueSize:integer; // bytes queued for sending, not yet accepted by the socket
+  // TCP_NODELAY: small messages go out at once. Call once connected (e.g. in onConnect)
+  procedure SetNoDelay(enable:boolean=true);
   // Methods to override
   procedure onConnect; virtual;
   procedure onDisconnect; virtual;
@@ -338,6 +342,12 @@ begin
   result:=sendWritePos-sendReadPos;
 end;
 
+procedure TTCPServerUser.SetNoDelay(enable:boolean);
+begin
+  if (sock<>0) and not SetTcpNoDelay(sock,enable) then
+    Log.Warn('User %s: TCP_NODELAY failed: %d',[GetUserName,WSAGetLastError]);
+end;
+
 function TTCPServerUser.GetUserName:string;
 begin
   result:=Conv.FormatIp(remoteIP)+':'+Conv.ToStr(remotePort);
@@ -473,7 +483,7 @@ var
   time:int64;
 begin
   ASSERT(connected=false,'Client already connected');
-  Log.Msg('Connecting to '+serverAddress);
+  Log.Info('Connecting to '+serverAddress);
   // create main socket
   sock:=socket(PF_INET,SOCK_STREAM,IPPROTO_IP);
   if sock=INVALID_SOCKET then
@@ -484,7 +494,7 @@ begin
     raise EError.Create('Cannot make non-blocking socket');
 
   ResolveAddress(String8(serverAddress),ip,port);
-  Log.Msg('Address resolved: %s:%d',[Conv.FormatIp(ip),port]);
+  Log.Info('Address resolved: %s:%d',[Conv.FormatIp(ip),port]);
   addr.sin_family:=PF_INET;
   addr.sin_port:=htons(port);
   addr.sin_addr.S_addr:=ip; // Address already correct
@@ -526,7 +536,12 @@ begin
   if sock=0 then exit;
   CloseSocket(sock);
   sock:=0;
-  Log.Force('Disconnected');
+  // also after a send error: Poll must not read socket 0 and report the loss a second time
+  connected:=false;
+  connecting:=false;
+  sendReadPos:=0;
+  sendWritePos:=0;
+  Log.Info('Disconnected');
   onDisconnect;
   disconnected:=true;
 end;
@@ -573,7 +588,7 @@ begin
       connected:=false;
       CloseSocket(sock);
       sock:=0;
-      Log.Force('Disconnected');
+      Log.Info('Disconnected');
       onDisconnect;
       disconnected:=true;
     end;
@@ -598,7 +613,7 @@ begin
     connected:=false;
     CloseSocket(sock);
     sock:=0;
-    Log.Force('Disconnected');
+    Log.Info('Disconnected');
     onDisconnect;
     disconnected:=true;
   end;
@@ -630,7 +645,7 @@ procedure TTCPClient.SendData(const buf:TBuffer);
 var
   res:integer;
 begin
-  ASSERT(connected);
+  if not connected then exit; // the connection broke: Poll reports it with onDisconnect
   if (sendReadPos=sendWritePos) and (buf.size>0) then begin
     res:=Send(sock,buf.data^,buf.size,0);
     if res=buf.size then exit;
@@ -651,6 +666,17 @@ begin
   end;
   QueueData(sendBuf,sendWritePos,buf.data,buf.size);
   FlushSendData;
+end;
+
+function TTCPClient.SendQueueSize:integer;
+begin
+  result:=sendWritePos-sendReadPos;
+end;
+
+procedure TTCPClient.SetNoDelay(enable:boolean);
+begin
+  if (sock<>0) and not SetTcpNoDelay(sock,enable) then
+    Log.Warn('TCP_NODELAY failed: %d',[WSAGetLastError]);
 end;
 
 procedure TTCPClient.onDataReceived(var buf: TBuffer);

@@ -95,6 +95,23 @@ can't add headers, so the credentials come as:
 Unauthorized peers never get past HTTP: they never hold a WebSocket, so they cost only one
 request (and the IP penalty of `requestPenalty`).
 
+**Check `Origin` when you authorize by cookie.** The browser attaches your cookie also when a
+page of *another* site opens a WebSocket to your server (cross-site WebSocket hijacking): the
+attacker's script then talks to your server as the logged-in user. Browsers always send the
+page's origin in the `Origin` header, so refuse foreign ones:
+
+```pascal
+origin:=ctx.Header('Origin');
+if (origin<>'') and (origin<>'https://game.example.com') then begin
+  ctx.RespondError('403 Forbidden');
+  exit;
+end;
+```
+
+An empty `Origin` can be allowed: it comes from native clients, which don't have the user's
+cookie anyway. With a one-time ticket in the query the check is not needed (another site
+can't know the ticket), but it doesn't hurt.
+
 ### 2. Authorize by the first message
 
 When the credentials must travel inside the WebSocket (a login message), accept with a
@@ -124,6 +141,14 @@ long as it answers pings. A peer that hasn't logged in by then is closed with 10
 "Timeout" (`onWsClose` follows as usual). `WsSetDeadline` is a general per-connection
 timer: set it again to move it, 0 cancels it.
 
+This works however TCP groups the bytes, because `onWsMessage` gets one message at a time:
+- the next message is parsed only after the handler returns, so a limit raised by the login
+  handler already applies to a message that came in the same packet;
+- the deadline is checked when data arrives, before anything is delivered: a login that
+  comes too late is not delivered and can't cancel the closing;
+- after `WsClose` (and the deadline's close) the peer's data messages are dropped, as in
+  browsers: nothing reaches the handler after you decided to close.
+
 ## Limits and memory
 
 A WebSocket server must survive hostile clients. Memory per connection is bounded:
@@ -132,7 +157,7 @@ A WebSocket server must survive hostile clients. Memory per connection is bounde
 |---|---|---|
 | A frame still arriving (TCP buffer) | `maxMessageSize` + 14 bytes | a frame declaring more fails on its header: close 1009 |
 | A fragmented message being assembled | `maxMessageSize` | close 1009 |
-| Received messages not yet delivered | `maxQueuedBytes` (payload + 64 bytes each) | close 1008 |
+| Received messages not yet delivered | `maxQueuedBytes` (payload + 64 bytes each); with `onWsMessage` at most one | close 1008 |
 | Unsent output (the peer doesn't read) | `server.wsMaxSendQueue` | connection dropped, `onWsClose` with 1006 "Send queue overflow" |
 | Pong answers to a Ping flood | one Pong per read | - |
 
@@ -186,7 +211,8 @@ can hold per connection several times over.
   handshake, protocol error (1002, 1007), limits (1008, 1009), timeouts or a lost
   connection (1006). The code and reason are those of the side that ended it: the client's
   when the client started the close handshake, yours (the `WsClose` arguments, e.g.
-  1008 "Timeout" for a deadline) when the server did. Messages that arrived before the close are delivered first.
+  1008 "Timeout" for a deadline) when the server did. Messages that arrived before the
+  close are delivered first; data messages that arrive after your `WsClose` are dropped.
   The handle is still valid inside the handler.
 - **Server shutdown.** Freeing `THttpServer` sends 1001 Going Away to every WebSocket
   (best effort) and does **not** call `onWsClose`: clean up your own records yourself.
@@ -231,7 +257,14 @@ location /ws {
   `429 Too Many Requests`. The proxy must **set** the header (`proxy_set_header`, as above),
   replacing whatever the client sent; don't use an appended list like `X-Forwarded-For`.
   The header is trusted only from loopback, so a proxy on another machine isn't supported
-  yet.
+  yet. The proxy's own connections are never refused for a penalty: its address is shared by
+  all its clients, each of them is judged by its own address per request.
+- **IPv6 clients.** The address API is IPv4-only, so an IPv6 client address in the header
+  becomes a pseudo address in `240.0.0.0/4` (a reserved range, never a real client): a hash
+  of the client's /64 network, the block one subscriber usually gets. Penalties and bans
+  work per /64; GeoIP knows nothing about these addresses; logs show them as `24x.x.x.x`.
+  `::ffff:a.b.c.d` (IPv4-mapped, from a dual-stack listener) is taken as the IPv4 address.
+  For finer limits on IPv6 traffic use the proxy (`limit_req`/`limit_conn` in nginx).
 - Use `bindAll=true` only when the server faces the network directly (no TLS then: only
   `ws://`, acceptable for LAN or debugging).
 
@@ -253,8 +286,11 @@ ws.onmessage=e=>handle(e.data);
 ```
 
 The second argument offers subprotocols; the server selects one with
-`ctx.AcceptWebSocket('game.v1')` (it must be one of the offered, see
-`ctx.Header('Sec-WebSocket-Protocol')`). Use a subprotocol name to version your protocol.
+`ctx.AcceptWebSocket('game.v1')`. It must be one of the offered, see
+`ctx.Header('Sec-WebSocket-Protocol')` (a repeated header gives all its values joined with
+`, `): selecting another one is a programmer error, answered with 500 and logged, since the
+client would have to fail the connection anyway. Use a subprotocol name to version your
+protocol.
 
 ## Known limitations
 
