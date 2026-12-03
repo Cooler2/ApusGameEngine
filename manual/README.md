@@ -29,6 +29,9 @@ The engine5 manual is being written; only these chapters are published so far:
 - [Text size, DPI, and font lifetime](text_and_dpi.md) - the scaling contract,
   automatic and explicit sizing, custom drawers, handle invalidation, and how to
   distinguish client mistakes from engine defects.
+- [WebSocket server](websocket_server.md) - WebSocket connections in `THttpServer`:
+  authorization patterns, limits against hostile clients, sending and throttling,
+  keepalive and closing, running behind a reverse proxy.
 - [Engine signal inventory](engine_signal_inventory.md) - snapshot of the signals the
   engine sends and handles.
 

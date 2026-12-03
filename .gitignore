@@ -128,6 +128,7 @@ log.txt
 !/manual/ui_color_picker.md
 !/manual/ui_actions.md
 !/manual/config_files.md
+!/manual/websocket_server.md
 !/manual/gradient_fills.md
 !/manual/text_and_dpi.md
 !/manual/Sky.md
