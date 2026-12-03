@@ -473,9 +473,9 @@ begin
     client.SendText('hello');
     client.Send(Bytes([1,2,3]));
     Pump(client,server);
-    Check(server.queuedBytes=8,'queued bytes');
+    Check(server.queuedBytes=8+2*WS_MESSAGE_OVERHEAD,'queued bytes');
     Check(server.Receive(msg) and (msg.opcode=TWsOpcode.Text) and (msg.Text='hello'),'text to server');
-    Check(server.queuedBytes=3,'queued bytes after Receive');
+    Check(server.queuedBytes=3+WS_MESSAGE_OVERHEAD,'queued bytes after Receive');
     Check(server.Receive(msg) and (msg.opcode=TWsOpcode.Binary) and SameBytes(msg.data,[1,2,3]),'binary to server');
     Check(not server.Receive(msg) and (server.queuedBytes=0),'queue empty');
     server.SendText('welcome');
@@ -641,6 +641,168 @@ begin
   EndTest;
 end;
 
+// --- session limits and hostile input ---
+
+// Bytes to a buffer and into the session; returns the unread rest
+function FeedBytes(session:TWsSession;const data:ByteArray):integer;
+var
+  buf:TBuffer;
+begin
+  buf.Create(@data[0],length(data));
+  session.Feed(buf);
+  result:=buf.BytesLeft;
+end;
+
+procedure TestSessionLimits;
+var
+  client,server:TWsSession;
+  msg:TWsMessage;
+  data,stream:ByteArray;
+  run:TParseRun;
+  p:TWsParser;
+  reason:String8;
+  i:integer;
+begin
+  StartTest('Session: ping flood gets one pong');
+  server:=TWsSession.Create(TWsRole.Server);
+  try
+    stream:=JoinBytes(WsEncodeFrame(TWsOpcode.Ping,String8('a'),true),
+            JoinBytes(WsEncodeFrame(TWsOpcode.Ping,String8('b'),true),
+                      WsEncodeFrame(TWsOpcode.Ping,String8('c'),true)));
+    FeedBytes(server,stream);
+    Check(server.outputBytes>0,'outputBytes');
+    Check(server.TakeOutput(data) and (server.outputBytes=0),'output taken');
+    p:=ParseAll(TWsRole.Client,data,100,run);
+    Check((length(run.msgs)=1) and (run.msgs[0].opcode=TWsOpcode.Pong) and (run.msgs[0].Text='c'),
+      'one pong to the last ping');
+    // a Ping right before a Close: the Pong goes out first, nothing after the Close
+    stream:=JoinBytes(WsEncodeFrame(TWsOpcode.Ping,String8('p'),true),
+            JoinBytes(WsEncodeClose(WS_CLOSE_NORMAL,'',true),
+                      WsEncodeFrame(TWsOpcode.Text,String8('after'),true)));
+    Check(FeedBytes(server,stream)>0,'frames after Close stay unread');
+    Check((server.state=TWsState.Closed) and not server.Receive(msg),'text after Close is not queued');
+    server.TakeOutput(data);
+    p:=ParseAll(TWsRole.Client,data,100,run);
+    Check((length(run.msgs)=2) and (run.msgs[0].opcode=TWsOpcode.Pong) and
+      (run.msgs[1].opcode=TWsOpcode.Close),'pong, then close echo');
+  finally
+    server.Free;
+  end;
+  EndTest;
+
+  StartTest('Session: receive queue limit');
+  server:=TWsSession.Create(TWsRole.Server);
+  client:=TWsSession.Create(TWsRole.Client);
+  try
+    Check(server.maxQueuedBytes=4*(1 shl 20),'default limit');
+    server.maxQueuedBytes:=3*(10+WS_MESSAGE_OVERHEAD);
+    for i:=1 to 4 do client.SendText('0123456789');
+    client.TakeOutput(data);
+    FeedBytes(server,data);
+    Check((server.state=TWsState.Closed) and (server.closeCode=WS_CLOSE_POLICY),'closed with 1008');
+    server.TakeOutput(data);
+    p:=ParseAll(TWsRole.Client,data,100,run);
+    Check((length(run.msgs)=1) and (run.msgs[0].closeCode=WS_CLOSE_POLICY),'close frame carries 1008');
+    i:=0;
+    while server.Receive(msg) do inc(i);
+    Check((i=3) and (server.queuedBytes=0),'messages before the limit are still received');
+    // tiny messages count their overhead: 1000 empty messages don't fit in 1000*64-1 bytes
+    server.Free;
+    server:=TWsSession.Create(TWsRole.Server);
+    server.maxQueuedBytes:=1000*WS_MESSAGE_OVERHEAD-1;
+    for i:=1 to 1000 do client.Send(nil,0);
+    client.TakeOutput(data);
+    FeedBytes(server,data);
+    Check(server.closeCode=WS_CLOSE_POLICY,'empty messages are bounded too');
+  finally
+    server.Free;
+    client.Free;
+  end;
+  EndTest;
+
+  StartTest('Session: message size limit changes');
+  // e.g. small until the peer is authenticated, then raised
+  server:=TWsSession.Create(TWsRole.Server,100);
+  client:=TWsSession.Create(TWsRole.Client);
+  try
+    SetLength(data,200);
+    client.Send(data);
+    client.TakeOutput(stream);
+    server.maxMessageSize:=200;
+    Check(FeedBytes(server,stream)=0,'raised limit');
+    Check(server.Receive(msg) and (length(msg.data)=200),'200 bytes received');
+    server.maxMessageSize:=100;
+    client.Send(data);
+    client.TakeOutput(stream);
+    FeedBytes(server,stream);
+    Check((server.state=TWsState.Closed) and (server.closeCode=WS_CLOSE_TOO_BIG),'lowered limit: 1009');
+  finally
+    server.Free;
+    client.Free;
+  end;
+  EndTest;
+
+  StartTest('Session: long close reason');
+  client:=TWsSession.Create(TWsRole.Client);
+  server:=TWsSession.Create(TWsRole.Server);
+  try
+    // 'я' = D1 8F byte by byte, see TestCloseFrames
+    SetLength(reason,140);
+    for i:=0 to 69 do begin
+      reason[i*2+1]:=AnsiChar($D1);
+      reason[i*2+2]:=AnsiChar($8F);
+    end;
+    client.Close(WS_CLOSE_GOING_AWAY,reason);
+    Pump(client,server);
+    Check((server.closeCode=WS_CLOSE_GOING_AWAY) and (length(server.closeReason)=122) and
+      UTF8.IsValid(server.closeReason),'reason cut to 122 bytes on a character boundary');
+  finally
+    client.Free;
+    server.Free;
+  end;
+  EndTest;
+end;
+
+// --- masking: word-wise XOR against a byte-wise reference at any alignment and length ---
+
+procedure TestMasking;
+var
+  client:TWsSession;
+  frame,data:ByteArray;
+  lead,size,i,pos,hdr:integer;
+  ok:boolean;
+  key:array[0..3] of byte;
+begin
+  StartTest('Masking at any alignment');
+  ok:=true;
+  client:=TWsSession.Create(TWsRole.Client);
+  try
+    for lead:=0 to 7 do
+      for size:=0 to 40 do begin
+        SetLength(data,size);
+        for i:=0 to size-1 do data[i]:=(i*31+lead) and $FF;
+        // a frame of 6+lead bytes in front shifts the second one in the output buffer
+        SetLength(frame,lead);
+        client.Send(frame);
+        client.Send(data);
+        client.TakeOutput(frame);
+        pos:=6+lead;
+        hdr:=6; // sizes up to 125: 2 bytes + key
+        if (length(frame)<>pos+hdr+size) or (frame[pos+1]<>($80 or size)) then begin
+          ok:=false;
+          continue;
+        end;
+        move(frame[pos+2],key,4);
+        for i:=0 to size-1 do
+          if frame[pos+hdr+i] xor key[i and 3]<>data[i] then ok:=false;
+      end;
+  finally
+    client.Free;
+  end;
+  Check(ok,'masked bytes match the byte-wise reference');
+  EndTest;
+end;
+
 begin
   try
     TestSHA1;
@@ -651,6 +813,8 @@ begin
     TestCloseFrames;
     TestHandshake;
     TestSession;
+    TestSessionLimits;
+    TestMasking;
     writeln;
     if testsFailed=0 then
       writeln('All ',testsTotal,' tests passed!')

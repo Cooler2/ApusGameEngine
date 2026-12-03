@@ -23,6 +23,10 @@ const
   WS_CLOSE_INTERNAL_ERROR = 1011;
 
   WS_MAX_CONTROL_PAYLOAD = 125;
+  WS_MAX_FRAME_HEADER    = 14;  // 2 + 8 (64-bit length) + 4 (masking key)
+  // Bookkeeping cost of one queued message (record, array header, allocator granularity),
+  // counted in TWsSession.queuedBytes so that a flood of tiny messages is bounded too
+  WS_MESSAGE_OVERHEAD    = 64;
 
 type
   {$SCOPEDENUMS ON}
@@ -91,10 +95,23 @@ type
   // feeds received bytes in and writes out the bytes the session produced. Control frames are
   // handled here: Ping is answered with Pong, the close handshake is completed, a protocol
   // error closes the connection with the proper code. Optional keepalive pings a silent peer.
-  // When state becomes Closed the transport flushes the output and closes the connection.
-  // Feed parses all it gets, and received messages wait in a queue until Receive: to bound
-  // memory the transport stops reading the socket while queuedBytes exceeds its budget
-  // (TCP then slows the peer down).
+  // When state becomes Closed the transport flushes the output and closes the connection
+  // (a server - at once; a client, per RFC 6455 7.1.1, preferably after a short wait for the
+  // server to drop it).
+  //
+  // Memory per connection is bounded against a hostile peer:
+  // - the transport keeps only the unconsumed tail of the stream: one partial frame, at most
+  //   maxMessageSize+WS_MAX_FRAME_HEADER bytes (a longer frame fails on its header);
+  // - a fragmented message being assembled: at most maxMessageSize;
+  // - messages waiting for Receive: at most maxQueuedBytes (payload + WS_MESSAGE_OVERHEAD
+  //   each), beyond that the session closes with 1008;
+  // - Pings arriving in one Feed are answered with one Pong (to the last of them), so the
+  //   output a peer can provoke is smaller than its own input.
+  // The transport must still bound its send queue: a peer that doesn't read is the transport's
+  // business (outputBytes shows what the session has not handed over yet).
+  //
+  // Unauthenticated peers: keep the limits low (e.g. maxMessageSize of a few KB) until the
+  // peer proves who it is, then raise them; both limits can be changed at any time.
   // Not thread-safe: use from the thread that polls the transport.
   TWsSession=class
   private
@@ -106,14 +123,22 @@ type
     masked:boolean;          // role=Client
     inbox:array of TWsMessage;
     inboxHead,inboxCount:integer;
-    fQueuedBytes:int64;
+    fQueuedBytes,fMaxQueuedBytes:int64;
     output:ByteArray;
     outputSize:integer;
+    pongPending:boolean;     // a Ping arrived in the current Feed: answer with pongData
+    pongData:ByteArray;
     dataSeen:boolean;        // something arrived since the last Tick
     lastReceived,pingSent,closeSent:int64; // CoreTime.Ticks, 0 - not yet
     procedure Enqueue(const msg:TWsMessage);
-    procedure AddOutput(const frame:ByteArray);
+    procedure AddFrame(opcode:TWsOpcode;data:pointer;size:integer);
+    procedure AddClose(code:word;const reason:String8);
+    procedure FlushPong;
+    // Send Close with the code (unless already sent) and become Closed
+    procedure CloseWithError(code:word;const reason:String8);
     procedure SetClosed(code:word;const reason:String8);
+    function GetMaxMessageSize:integer;
+    procedure SetMaxMessageSize(value:integer);
   public
     constructor Create(role:TWsRole;maxMessageSize:integer=1 shl 20);
     // --- input ---
@@ -128,9 +153,11 @@ type
     // --- output (ignored unless state=Open) ---
     procedure Send(data:pointer;size:integer); overload; // binary message
     procedure Send(const data:ByteArray); overload;      // binary message
-    procedure SendText(const text:String8);
+    procedure SendText(const text:String8);              // text must be valid UTF-8
     procedure Ping;
-    // Start the close handshake: state=Closing until the peer answers or closeTimeout passes
+    // Start the close handshake: state=Closing until the peer answers or closeTimeout passes.
+    // code: a valid close code (1000-1003, 1007-1014, 3000-4999) or WS_CLOSE_NO_STATUS for
+    // a Close without a code; anything else is a programmer error, replaced by 1011
     procedure Close(code:word=WS_CLOSE_NORMAL;const reason:String8='');
     // Bytes to write to the transport; false if nothing is pending
     function TakeOutput(out data:ByteArray):boolean;
@@ -142,7 +169,14 @@ type
     // (Close argument, parser error code, WS_CLOSE_ABNORMAL for a timeout or a lost connection)
     property closeCode:word read fCloseCode;
     property closeReason:String8 read fCloseReason;
-    property queuedBytes:int64 read fQueuedBytes; // payload of the messages waiting for Receive
+    // Messages waiting for Receive: payload + WS_MESSAGE_OVERHEAD each
+    property queuedBytes:int64 read fQueuedBytes;
+    // Limit for queuedBytes: a message that doesn't fit closes the session with 1008.
+    // Default: 4*maxMessageSize given to the constructor
+    property maxQueuedBytes:int64 read fMaxQueuedBytes write fMaxQueuedBytes;
+    // Limit for one data message; a bigger one closes the session with 1009
+    property maxMessageSize:integer read GetMaxMessageSize write SetMaxMessageSize;
+    property outputBytes:integer read outputSize; // produced, not yet taken by TakeOutput
     // Keepalive: after pingInterval ms of silence Tick sends a Ping, then waits pongTimeout ms
     // for any incoming data (not necessarily the Pong) before closing with 1006.
     // A manual Ping doesn't start this timer.
@@ -160,7 +194,8 @@ function WsEncodeFrame(opcode:TWsOpcode;data:pointer;size:integer;masked:boolean
 function WsEncodeFrame(opcode:TWsOpcode;const data:ByteArray;masked:boolean;fin:boolean=true):ByteArray; overload;
 function WsEncodeFrame(opcode:TWsOpcode;const text:String8;masked:boolean;fin:boolean=true):ByteArray; overload;
 // Close frame with a status code and a reason (cut on a UTF-8 boundary to fit 125 bytes).
-// code=WS_CLOSE_NO_STATUS gives an empty close frame.
+// code=WS_CLOSE_NO_STATUS gives an empty close frame; a reserved or invalid code is
+// a programmer error (ASSERT), replaced by WS_CLOSE_INTERNAL_ERROR.
 function WsEncodeClose(code:word;const reason:String8;masked:boolean):ByteArray;
 
 // --- Opening handshake ---
@@ -169,14 +204,18 @@ function WsEncodeClose(code:word;const reason:String8;masked:boolean):ByteArray;
 function WsAcceptKey(const clientKey:String8):String8;
 // Client: random 16-byte key, base64
 function WsNewClientKey:String8;
-// Client: opening HTTP request. path - with leading '/' and query; protocols - comma-separated
-// subprotocols or ''; extraHeaders - complete lines with CRLF each (e.g. Origin, Cookie) or ''
+// Client: opening HTTP request. path - with leading '/' and query, already percent-encoded;
+// protocols - comma-separated subprotocols or ''; extraHeaders - complete lines with CRLF each
+// (e.g. Origin, Cookie) or ''. host, path and protocols must not contain CR/LF.
 function WsClientRequest(const host,path,key:String8;const protocols:String8='';
   const extraHeaders:String8=''):String8;
 // Server: check the upgrade request headers (values as received; token lists such as
 // "keep-alive, Upgrade" are accepted). On failure returns false and the HTTP status to answer
 // with in error: '405 Method Not Allowed', '400 Bad Request', or '426 Upgrade Required' for
-// a wrong version (the response must then carry "Sec-WebSocket-Version: 13")
+// a wrong version (the response must then carry "Sec-WebSocket-Version: 13").
+// This is only the protocol check: whether this peer may upgrade at all (a session cookie,
+// a token in the query - browsers can't add headers to the upgrade request) is decided by
+// the server before it answers with WsServerResponse.
 function WsCheckRequest(const method,upgrade,connection,version,key:String8;out error:String8):boolean;
 // Server: 101 Switching Protocols response; protocol - the selected subprotocol or ''
 function WsServerResponse(const clientKey:String8;const protocol:String8=''):String8;
@@ -195,6 +234,9 @@ const
   WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
   CRLF = #13#10;
   MAX_RESPONSE_HEADER = 16384; // client: a longer handshake response is rejected
+
+type
+  TCloseBuf=array[0..WS_MAX_CONTROL_PAYLOAD-1] of byte;
 
 threadvar
   rng:TRandom;
@@ -256,12 +298,105 @@ begin
           ((code>=3000) and (code<=4999));
 end;
 
+// Close code to put on the wire: a reserved or invalid one is a programmer error
+function CheckedCloseCode(code:word):word;
+begin
+  result:=code;
+  if (code<>WS_CLOSE_NO_STATUS) and not IsValidCloseCode(code) then begin
+    ASSERT(false,'Reserved or invalid close code '+Conv.ToStr(code));
+    result:=WS_CLOSE_INTERNAL_ERROR;
+  end;
+end;
+
+// XOR with the 4-byte key repeated; byte i of the payload uses key[i and 3]
 procedure Unmask(p:PByte;size:integer;const key:array of byte);
 var
-  i:integer;
+  i,k:integer;
+  key64:uint64;
+  kb:array[0..7] of byte absolute key64;
+  q:PUInt64;
 begin
-  for i:=0 to size-1 do
+  i:=0;
+  // bytes up to an 8-byte boundary, so the words below are aligned on any CPU
+  while (i<size) and ((UIntPtr(p+i) and 7)<>0) do begin
     p[i]:=p[i] xor key[i and 3];
+    inc(i);
+  end;
+  if size-i>=8 then begin
+    // the key as it repeats from position i, laid out in memory order: endian-neutral
+    for k:=0 to 7 do kb[k]:=key[(i+k) and 3];
+    q:=PUInt64(p+i);
+    while size-i>=8 do begin
+      q^:=q^ xor key64;
+      inc(q);
+      inc(i,8);
+    end;
+  end;
+  while i<size do begin
+    p[i]:=p[i] xor key[i and 3];
+    inc(i);
+  end;
+end;
+
+// Write a frame at dst[pos], growing dst (doubling) if needed; pos advances past the frame
+procedure EncodeFrameTo(var dst:ByteArray;var pos:integer;opcode:TWsOpcode;data:pointer;size:integer;
+  masked,fin:boolean);
+var
+  hdrSize,i:integer;
+  b0:byte;
+  mask:cardinal;
+  key:array[0..3] of byte;
+  h,p:PByte;
+begin
+  ASSERT(size>=0);
+  ASSERT((ord(opcode)<8) or (fin and (size<=WS_MAX_CONTROL_PAYLOAD)),'Invalid control frame');
+  hdrSize:=2;
+  if size>65535 then inc(hdrSize,8)
+  else if size>=126 then inc(hdrSize,2);
+  if masked then inc(hdrSize,4);
+  if pos+hdrSize+size>length(dst) then
+    SetLength(dst,Max(pos+hdrSize+size,length(dst)*2));
+  h:=PByte(dst)+pos;
+  b0:=ord(opcode);
+  if fin then b0:=b0 or $80;
+  h[0]:=b0;
+  if size>65535 then begin
+    h[1]:=127;
+    for i:=0 to 7 do h[9-i]:=byte(uint64(size) shr (i*8));
+  end else
+  if size>=126 then begin
+    h[1]:=126;
+    h[2]:=byte(size shr 8);
+    h[3]:=byte(size);
+  end else
+    h[1]:=size;
+  p:=h+hdrSize; // not @dst[...]: past the end for an empty payload
+  if size>0 then move(data^,p^,size);
+  if masked then begin
+    h[1]:=h[1] or $80;
+    mask:=RandomDWord;
+    move(mask,key,4);
+    move(key,h[hdrSize-4],4);
+    if size>0 then Unmask(p,size,key);
+  end;
+  inc(pos,hdrSize+size);
+end;
+
+// Close frame payload: code + reason cut on a UTF-8 boundary; returns its size
+function ClosePayload(code:word;const reason:String8;out payload:TCloseBuf):integer;
+begin
+  code:=CheckedCloseCode(code);
+  if code=WS_CLOSE_NO_STATUS then exit(0);
+  payload[0]:=code shr 8;
+  payload[1]:=code and $FF;
+  result:=length(reason);
+  if result>WS_MAX_CONTROL_PAYLOAD-2 then begin
+    result:=WS_MAX_CONTROL_PAYLOAD-2;
+    // don't cut a multibyte character: back off while the next byte is a continuation byte
+    while (result>0) and ((byte(reason[result+1]) and $C0)=$80) do dec(result);
+  end;
+  if result>0 then move(reason[1],payload[2],result);
+  inc(result,2);
 end;
 
 // Unmasked copy of a payload
@@ -452,41 +587,11 @@ end;
 
 function WsEncodeFrame(opcode:TWsOpcode;data:pointer;size:integer;masked:boolean;fin:boolean):ByteArray;
 var
-  hdrSize,i:integer;
-  b0:byte;
-  mask:cardinal;
-  key:array[0..3] of byte;
-  p:PByte;
+  pos:integer;
 begin
-  ASSERT(size>=0);
-  ASSERT((ord(opcode)<8) or (fin and (size<=WS_MAX_CONTROL_PAYLOAD)),'Invalid control frame');
-  hdrSize:=2;
-  if size>65535 then inc(hdrSize,8)
-  else if size>=126 then inc(hdrSize,2);
-  if masked then inc(hdrSize,4);
-  SetLength(result,hdrSize+size);
-  b0:=ord(opcode);
-  if fin then b0:=b0 or $80;
-  result[0]:=b0;
-  if size>65535 then begin
-    result[1]:=127;
-    for i:=0 to 7 do result[9-i]:=byte(uint64(size) shr (i*8));
-  end else
-  if size>=126 then begin
-    result[1]:=126;
-    result[2]:=byte(size shr 8);
-    result[3]:=byte(size);
-  end else
-    result[1]:=size;
-  p:=PByte(result)+hdrSize; // not @result[hdrSize]: past the end for an empty payload
-  if size>0 then move(data^,p^,size);
-  if masked then begin
-    result[1]:=result[1] or $80;
-    mask:=RandomDWord;
-    move(mask,key,4);
-    move(key,result[hdrSize-4],4);
-    if size>0 then Unmask(p,size,key);
-  end;
+  result:=nil;
+  pos:=0;
+  EncodeFrameTo(result,pos,opcode,data,size,masked,fin); // allocates exactly the frame size
 end;
 
 function WsEncodeFrame(opcode:TWsOpcode;const data:ByteArray;masked:boolean;fin:boolean):ByteArray;
@@ -501,22 +606,11 @@ end;
 
 function WsEncodeClose(code:word;const reason:String8;masked:boolean):ByteArray;
 var
-  payload:array[0..WS_MAX_CONTROL_PAYLOAD-1] of byte;
+  payload:TCloseBuf;
   n:integer;
 begin
-  if code=WS_CLOSE_NO_STATUS then
-    exit(WsEncodeFrame(TWsOpcode.Close,nil,0,masked));
-  ASSERT(IsValidCloseCode(code),'Reserved or invalid close code');
-  payload[0]:=code shr 8;
-  payload[1]:=code and $FF;
-  n:=length(reason);
-  if n>WS_MAX_CONTROL_PAYLOAD-2 then begin
-    n:=WS_MAX_CONTROL_PAYLOAD-2;
-    // don't cut a multibyte character: back off while the next byte is a continuation byte
-    while (n>0) and ((byte(reason[n+1]) and $C0)=$80) do dec(n);
-  end;
-  if n>0 then move(reason[1],payload[2],n);
-  result:=WsEncodeFrame(TWsOpcode.Close,@payload,n+2,masked);
+  n:=ClosePayload(code,reason,payload);
+  result:=WsEncodeFrame(TWsOpcode.Close,@payload,n,masked);
 end;
 
 { Handshake }
@@ -542,6 +636,9 @@ function WsClientRequest(const host,path,key:String8;const protocols,extraHeader
 var
   uri:String8;
 begin
+  ASSERT((host.IndexOf(#13)=0) and (host.IndexOf(#10)=0) and (path.IndexOf(#13)=0) and
+    (path.IndexOf(#10)=0) and (protocols.IndexOf(#13)=0) and (protocols.IndexOf(#10)=0),
+    'CR/LF in a WebSocket request field');
   uri:=path;
   if uri='' then uri:='/';
   result:='GET '+uri+' HTTP/1.1'+CRLF+
@@ -660,17 +757,50 @@ begin
   fPingInterval:=0;
   fPongTimeout:=15000;
   fCloseTimeout:=5000;
+  fMaxQueuedBytes:=int64(maxMessageSize)*4;
 end;
 
-procedure TWsSession.AddOutput(const frame:ByteArray);
+function TWsSession.GetMaxMessageSize:integer;
+begin
+  result:=parser.maxMessageSize;
+end;
+
+procedure TWsSession.SetMaxMessageSize(value:integer);
+begin
+  ASSERT(value>=0);
+  parser.maxMessageSize:=value; // a message in progress is checked against it from the next frame
+end;
+
+procedure TWsSession.AddFrame(opcode:TWsOpcode;data:pointer;size:integer);
+begin
+  EncodeFrameTo(output,outputSize,opcode,data,size,masked,true);
+end;
+
+procedure TWsSession.AddClose(code:word;const reason:String8);
 var
+  payload:TCloseBuf;
   n:integer;
 begin
-  n:=length(frame);
-  if outputSize+n>length(output) then
-    SetLength(output,Max(outputSize+n,length(output)*2));
-  move(frame[0],output[outputSize],n);
-  inc(outputSize,n);
+  n:=ClosePayload(code,reason,payload);
+  AddFrame(TWsOpcode.Close,@payload,n);
+end;
+
+procedure TWsSession.FlushPong;
+begin
+  if not pongPending then exit;
+  pongPending:=false;
+  // answered also while Closing: the peer's Close hasn't come yet
+  if fState<>TWsState.Closed then AddFrame(TWsOpcode.Pong,pointer(pongData),length(pongData));
+  pongData:=nil;
+end;
+
+procedure TWsSession.CloseWithError(code:word;const reason:String8);
+begin
+  if fState=TWsState.Open then begin
+    FlushPong;
+    AddClose(code,reason);
+  end;
+  SetClosed(code,reason);
 end;
 
 procedure TWsSession.Enqueue(const msg:TWsMessage);
@@ -678,17 +808,18 @@ var
   i:integer;
 begin
   if inboxHead+inboxCount>=length(inbox) then begin
-    if inboxHead>0 then begin
-      // compact: records hold managed data, so assign instead of move
+    // compact only when at least half of the array is free in front: amortized O(1)
+    if (inboxHead>0) and (inboxHead>=length(inbox) div 2) then begin
+      // records hold managed data, so assign instead of move
       for i:=0 to inboxCount-1 do inbox[i]:=inbox[inboxHead+i];
       for i:=inboxCount to inboxHead+inboxCount-1 do inbox[i].data:=nil;
       inboxHead:=0;
-    end;
-    if inboxCount>=length(inbox) then SetLength(inbox,Max(4,length(inbox)*2));
+    end else
+      SetLength(inbox,Max(4,length(inbox)*2));
   end;
   inbox[inboxHead+inboxCount]:=msg;
   inc(inboxCount);
-  inc(fQueuedBytes,length(msg.data));
+  inc(fQueuedBytes,length(msg.data)+WS_MESSAGE_OVERHEAD);
 end;
 
 procedure TWsSession.SetClosed(code:word;const reason:String8);
@@ -701,27 +832,39 @@ end;
 procedure TWsSession.Feed(var buf:TBuffer);
 var
   msg:TWsMessage;
+  res:TWsParseResult;
 begin
   if buf.BytesLeft>0 then dataSeen:=true;
-  while fState<>TWsState.Closed do
-    case parser.Next(buf,msg) of
-      TWsParseResult.NeedMore:exit;
-      TWsParseResult.Error:begin
-        if fState=TWsState.Open then AddOutput(WsEncodeClose(parser.errorCode,parser.errorText,masked));
-        SetClosed(parser.errorCode,parser.errorText);
-      end;
-      TWsParseResult.Message:
-        case msg.opcode of
-          TWsOpcode.Text,TWsOpcode.Binary:Enqueue(msg);
-          TWsOpcode.Ping: // answered also while Closing: the peer's Close hasn't come yet
-            AddOutput(WsEncodeFrame(TWsOpcode.Pong,msg.data,masked));
-          TWsOpcode.Close:begin
-            // peer-initiated: echo its code; our own Close was already sent otherwise
-            if fState=TWsState.Open then AddOutput(WsEncodeClose(msg.closeCode,'',masked));
-            SetClosed(msg.closeCode,msg.Text);
-          end;
-        end;
+  while fState<>TWsState.Closed do begin
+    res:=parser.Next(buf,msg);
+    if res=TWsParseResult.NeedMore then break;
+    if res=TWsParseResult.Error then begin
+      CloseWithError(parser.errorCode,parser.errorText);
+      break;
     end;
+    case msg.opcode of
+      TWsOpcode.Text,TWsOpcode.Binary:
+        if fQueuedBytes+length(msg.data)+WS_MESSAGE_OVERHEAD>fMaxQueuedBytes then
+          CloseWithError(WS_CLOSE_POLICY,'Receive queue overflow')
+        else
+          Enqueue(msg);
+      TWsOpcode.Ping:begin
+        // one Pong per Feed, to the last Ping (RFC 6455 5.5.3 allows it): a Ping flood
+        // can't make the output outgrow the input
+        pongPending:=true;
+        pongData:=msg.data;
+      end;
+      TWsOpcode.Close:begin
+        // peer-initiated: echo its code; our own Close was already sent otherwise
+        if fState=TWsState.Open then begin
+          FlushPong;
+          AddClose(msg.closeCode,'');
+        end;
+        SetClosed(msg.closeCode,msg.Text);
+      end;
+    end;
+  end;
+  FlushPong;
 end;
 
 function TWsSession.Receive(out msg:TWsMessage):boolean;
@@ -729,7 +872,7 @@ begin
   result:=inboxCount>0;
   if not result then exit;
   msg:=inbox[inboxHead];
-  dec(fQueuedBytes,length(msg.data));
+  dec(fQueuedBytes,length(msg.data)+WS_MESSAGE_OVERHEAD);
   inbox[inboxHead].data:=nil;
   inc(inboxHead);
   dec(inboxCount);
@@ -743,7 +886,7 @@ end;
 
 procedure TWsSession.Send(data:pointer;size:integer);
 begin
-  if fState=TWsState.Open then AddOutput(WsEncodeFrame(TWsOpcode.Binary,data,size,masked));
+  if fState=TWsState.Open then AddFrame(TWsOpcode.Binary,data,size);
 end;
 
 procedure TWsSession.Send(const data:ByteArray);
@@ -753,18 +896,20 @@ end;
 
 procedure TWsSession.SendText(const text:String8);
 begin
-  if fState=TWsState.Open then AddOutput(WsEncodeFrame(TWsOpcode.Text,text,masked));
+  ASSERT(UTF8.IsValid(text),'SendText: not valid UTF-8');
+  if fState=TWsState.Open then AddFrame(TWsOpcode.Text,pointer(text),length(text));
 end;
 
 procedure TWsSession.Ping;
 begin
-  if fState=TWsState.Open then AddOutput(WsEncodeFrame(TWsOpcode.Ping,nil,0,masked));
+  if fState=TWsState.Open then AddFrame(TWsOpcode.Ping,nil,0);
 end;
 
 procedure TWsSession.Close(code:word;const reason:String8);
 begin
   if fState<>TWsState.Open then exit;
-  AddOutput(WsEncodeClose(code,reason,masked));
+  code:=CheckedCloseCode(code);
+  AddClose(code,reason);
   fState:=TWsState.Closing;
   fCloseCode:=code;
   fCloseReason:=reason;
