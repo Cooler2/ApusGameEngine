@@ -526,7 +526,8 @@ begin
     Check((server.closeCode=WS_CLOSE_NORMAL) and (server.closeReason='bye'),'server sees code and reason');
     Check(not server.Receive(msg),'nothing sent after Close');
     Pump(server,client);
-    Check((client.state=TWsState.Closed) and (client.closeCode=WS_CLOSE_NORMAL),'client closed by the echo');
+    Check((client.state=TWsState.Closed) and (client.closeCode=WS_CLOSE_NORMAL) and
+      (client.closeReason='bye'),'client closed by the echo, its own reason kept');
   finally
     client.Free;
     server.Free;
@@ -547,7 +548,8 @@ begin
     Check((length(run.msgs)=1) and (run.msgs[0].opcode=TWsOpcode.Pong),'pong frame');
     client.Close(WS_CLOSE_GOING_AWAY);
     Pump(client,server);
-    Check((server.state=TWsState.Closed) and (server.closeCode=WS_CLOSE_GOING_AWAY),'closed by the peer''s Close');
+    Check((server.state=TWsState.Closed) and (server.closeCode=WS_CLOSE_NORMAL),
+      'closed by the peer''s Close, our code kept');
     Check(not server.TakeOutput(data),'no second Close');
   finally
     client.Free;

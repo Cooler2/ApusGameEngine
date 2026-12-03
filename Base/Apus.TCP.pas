@@ -41,6 +41,14 @@ type
 
  TTCPServerUserClass=class of TTCPServerUser;
 
+var
+ // Log every transfer (Debug level, sizes and the first bytes in hex). Off by default:
+ // with a busy connection (e.g. a WebSocket) it floods the log, and off it costs nothing.
+ // Connections, disconnections and errors are logged regardless (Info and above).
+ tcpLogTraffic:boolean=false;
+
+type
+
  // TCP Server instance
  TTCPServer=class
   users:array of TTCPServerUser;
@@ -93,7 +101,8 @@ uses SysUtils, Apus.Log, Apus.Conv;
 
 const
  local_IP:cardinal=$7F000001; // localhost
- PAGE_SIZE = 30000;
+ PAGE_SIZE = 30000;          // a buffer's consumed head is dropped once it is at least this big
+ MAX_IDLE_BUFFER = 1 shl 20; // an empty buffer bigger than this is freed
 
 procedure ResolveAddress(resolveAdr:String8;var resolvedIP:cardinal;var resolvedPort:word);
 var
@@ -178,7 +187,7 @@ begin
    users[i].FlushSendData;
    if users[i].sock=0 then begin
      // User disconnected
-     Log.Msg('Client %s disconnected',[users[i].GetUserName]);
+     Log.Info('Client %s disconnected',[users[i].GetUserName]);
      users[i].Free;
      users[i]:=users[high(users)];
      SetLength(users,length(users)-1);
@@ -212,7 +221,7 @@ begin
       n:=length(users);
       SetLength(users,n+1);
       users[n]:=user;
-      Log.Msg('Client connected: %s:%d ',[Conv.FormatIp(user.remoteIP),user.remotePort]);
+      Log.Info('Client connected: %s:%d ',[Conv.FormatIp(user.remoteIP),user.remotePort]);
       result:=true;
       try
         user.onConnected;
@@ -254,11 +263,31 @@ begin
   end;
 end;
 
-procedure CutBuffer(var data:ByteArray;var readPos:integer;var writePos:integer);
+// Drop the consumed head data[0..readPos-1]. The rest is moved to the front only when it is
+// not longer than the head, so each byte is moved O(1) times on average however the buffer
+// is drained; an emptied big buffer is freed.
+procedure CompactBuffer(var data:ByteArray;var readPos:integer;var writePos:integer);
+var
+  n:integer;
 begin
-  data:=copy(data,PAGE_SIZE,length(data)-PAGE_SIZE);
-  dec(readPos,PAGE_SIZE);
-  dec(writePos,PAGE_SIZE);
+  if readPos=writePos then begin
+    readPos:=0;
+    writePos:=0;
+    if length(data)>MAX_IDLE_BUFFER then data:=nil;
+    exit;
+  end;
+  n:=writePos-readPos;
+  if (readPos<PAGE_SIZE) or (n>readPos) then exit;
+  move(data[readPos],data[0],n);
+  readPos:=0;
+  writePos:=n;
+end;
+
+// Room for one more recv of up to 64 KB; grows by doubling
+procedure ReserveRecv(var data:ByteArray;writePos:integer);
+begin
+  if length(data)<writePos+65536 then
+    SetLength(data,Max(writePos+65536,length(data)*2));
 end;
 
 procedure QueueData(var queue:ByteArray;var writePos:integer;src:pointer;size:integer);
@@ -331,11 +360,11 @@ var
   res:integer;
   buf:TBuffer;
 begin
-  if length(data)<writePos+65536 then
-    SetLength(data,length(data)+65536);
+  ReserveRecv(data,writePos);
   res:=recv(sock,data[writePos],length(data)-writePos,0);
   if res>0 then begin
-    Log.Info('User %s sent %d bytes',[GetUserName,res]);
+    if tcpLogTraffic then
+      Log.Debug('User %s sent %d bytes: %s',[GetUserName,res,Conv.HexDump(@data[writePos],Min(res,16))]);
     lastData:=Now;
     inc(writePos,res);
     buf.CreateFrom(data[readPos],writePos-readPos);
@@ -350,15 +379,15 @@ begin
         Log.Warn('User %s disconnected',[GetUserName]);
       end;
     end;
-    if readPos>PAGE_SIZE then
-      CutBuffer(data,readPos,writePos);
+    CompactBuffer(data,readPos,writePos);
   end else
   if res=0 then begin
-    Log.Msg('Client %s closed connection',[GetUserName]);
+    Log.Info('Client %s closed connection',[GetUserName]);
     CloseSocket(sock);
     sock:=0;
   end else begin
-    Log.Force('RECV error: '+Conv.ToStr(WSAGetLastError));
+    // typically a reset by the peer: routine for a server, no reason to flush the log
+    Log.Info('User %s RECV error %d',[GetUserName,WSAGetLastError]);
     CloseSocket(sock);
     sock:=0;
   end;
@@ -372,27 +401,21 @@ begin
     res:=Send(sock,sendBuf[sendReadPos],sendWritePos-sendReadPos,0);
     if res=SOCKET_ERROR then begin
       res:=WSAGetLastError;
-      if res=WSAEWOULDBLOCK then exit;
-      Log.Warn('Send error: '+Conv.ToStr(res));
+      if res=WSAEWOULDBLOCK then break; // the socket is full: compact below, send later
+      Log.Info('User %s send error %d, socket closed',[GetUserName,res]);
       CloseSocket(sock);
       sock:=0;
-      Log.Msg('User %s socket closed',[GetUserName]);
       exit;
     end;
     if res<=0 then begin
-      Log.Warn('Socket closed while sending to user %s',[GetUserName]);
+      Log.Info('Socket closed while sending to user %s',[GetUserName]);
       CloseSocket(sock);
       sock:=0;
       exit;
     end;
     inc(sendReadPos,res);
-    if sendReadPos>PAGE_SIZE then
-      CutBuffer(sendBuf,sendReadPos,sendWritePos);
   end;
-  if sendReadPos=sendWritePos then begin
-    sendReadPos:=0;
-    sendWritePos:=0;
-  end;
+  CompactBuffer(sendBuf,sendReadPos,sendWritePos);
 end;
 
 procedure TTCPServerUser.SendData(const buf:TBuffer);
@@ -400,21 +423,20 @@ var
   res:integer;
 begin
   if sock=0 then begin
-    Log.Msg('Trying to send to unconnected user %s',[GetUserName]);
+    Log.Info('Trying to send to unconnected user %s',[GetUserName]);
     exit;
   end;
-  Log.Info('Sending %d bytes to user %s',[buf.size,GetUserName]);
-  Log.Debug(Conv.HexDump(buf.data,Min(16,buf.size)));
+  if tcpLogTraffic then
+    Log.Debug('Sending %d bytes to user %s: %s',[buf.size,GetUserName,Conv.HexDump(buf.data,Min(16,buf.size))]);
   if (sendReadPos=sendWritePos) and (buf.size>0) then begin
     res:=Send(sock,buf.data^,buf.size,0);
     if res=buf.size then exit;
     if res=SOCKET_ERROR then begin
       res:=WSAGetLastError;
       if res<>WSAEWOULDBLOCK then begin
-        Log.Warn('Send error: '+Conv.ToStr(res));
+        Log.Info('User %s send error %d, socket closed',[GetUserName,res]);
         CloseSocket(sock);
         sock:=0;
-        Log.Msg('User %s socket closed',[GetUserName]);
       end;
       res:=0;
     end;
@@ -542,8 +564,7 @@ begin
   if not connected then exit;
   if sendReadPos<sendWritePos then
     FlushSendData;
-  if length(data)<writePos+65536 then
-    SetLength(data,length(data)+65536);
+  ReserveRecv(data,writePos);
   res:=recv(sock,data[writePos],length(data)-writePos,0);
   if res=SOCKET_ERROR then begin
     res:=WSAGetLastError;
@@ -560,7 +581,8 @@ begin
   end;
   if res>0 then begin
     // Some data received
-    Log.Info('Received %d bytes: '+Conv.HexDump(@data[readpos],Min(res,16)),[res]);
+    if tcpLogTraffic then
+      Log.Debug('Received %d bytes: %s',[res,Conv.HexDump(@data[writePos],Min(res,16))]);
     inc(writePos,res);
     buf.CreateFrom(data[readPos],writePos-readPos);
     try
@@ -569,8 +591,7 @@ begin
     except
       on e:Exception do Log.Warn('onReceive error: '+ExceptionMsg(e));
     end;
-    if readPos>PAGE_SIZE then
-      CutBuffer(data,readPos,writePos);
+    CompactBuffer(data,readPos,writePos);
   end else
   if res=0 then begin
     Log.Msg('Server closed connection');
@@ -591,7 +612,7 @@ begin
     res:=Send(sock,sendBuf[sendReadPos],sendWritePos-sendReadPos,0);
     if res=SOCKET_ERROR then begin
       res:=WSAGetLastError;
-      if res=WSAEWOULDBLOCK then exit;
+      if res=WSAEWOULDBLOCK then break; // the socket is full: compact below, send later
       Log.Warn('Send error: '+Conv.ToStr(res));
       Disconnect;
       exit;
@@ -601,13 +622,8 @@ begin
       exit;
     end;
     inc(sendReadPos,res);
-    if sendReadPos>PAGE_SIZE then
-      CutBuffer(sendBuf,sendReadPos,sendWritePos);
   end;
-  if sendReadPos=sendWritePos then begin
-    sendReadPos:=0;
-    sendWritePos:=0;
-  end;
+  CompactBuffer(sendBuf,sendReadPos,sendWritePos);
 end;
 
 procedure TTCPClient.SendData(const buf:TBuffer);

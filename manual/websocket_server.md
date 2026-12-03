@@ -103,13 +103,15 @@ tiny message limit and raise it once the peer has proved who it is:
 ```pascal
 // onRequest
 if ctx.uri='ws-login' then
-  ctx.AcceptWebSocket('',256);  // up to 256-byte messages until login
+  if ctx.AcceptWebSocket('',256) then       // up to 256-byte messages until login
+    http.WsSetDeadline(ctx.Handle,5000);    // and 5 seconds to log in
 
 // onWsMessage
 if not IsLoggedIn(handle) then begin
   if CheckLogin(msg.Text) then begin
     SetLoggedIn(handle);
-    http.WebSocket(handle).maxMessageSize:=64*1024; // the normal limit
+    http.WsSetDeadline(handle,0);                     // cancel the deadline
+    http.WebSocket(handle).maxMessageSize:=64*1024;   // the normal limit
   end else
     http.WsClose(handle,WS_CLOSE_POLICY,'Login failed');
   exit;
@@ -117,10 +119,10 @@ end;
 ```
 
 Until login a peer can only send small messages; a bigger one closes the connection with
-1009. The server has no built-in login timeout: keep the accept time per handle and close
-connections that haven't logged in within a few seconds (`WsClose(handle,WS_CLOSE_POLICY)`
-from your periodic code), otherwise an idle unauthenticated socket stays open for as long
-as it answers pings.
+1009. Always set the deadline: without it an idle unauthenticated socket stays open for as
+long as it answers pings. A peer that hasn't logged in by then is closed with 1008
+"Timeout" (`onWsClose` follows as usual). `WsSetDeadline` is a general per-connection
+timer: set it again to move it, 0 cancels it.
 
 ## Limits and memory
 
@@ -144,8 +146,9 @@ Settings:
 - `server.wsMaxSendQueue` - 1 MB by default. Raise it if you send big snapshots to slow
   clients; it is the price of one slow client.
 - `server.maxConnections` and the IP penalty (`banThreshold`, `PenalizeIP`) apply to
-  WebSockets too: a WebSocket counts as a connection. Call `PenalizeIP` yourself for abuse
-  you detect at the message level (bad login, malformed game commands).
+  WebSockets too: a WebSocket counts as a connection. Call
+  `PenalizeIP(server.RemoteIP(handle),weight)` yourself for abuse you detect at the message
+  level (bad login, malformed game commands).
 
 Pick `maxMessageSize` from your protocol, not "big enough for everything": a game command
 is usually well under 1 KB, and the limit is also the amount of memory one hostile client
@@ -180,8 +183,10 @@ can hold per connection several times over.
   replaced by 1011 in release).
 - `server.Close(handle)` drops the TCP connection without a close handshake - for abusers.
 - **`onWsClose`** comes exactly once per accepted WebSocket, whatever ended it: close
-  handshake (the peer's code), protocol error (1002, 1007), limits (1008, 1009), timeouts or
-  a lost connection (1006). Messages that arrived before the close are delivered first.
+  handshake, protocol error (1002, 1007), limits (1008, 1009), timeouts or a lost
+  connection (1006). The code and reason are those of the side that ended it: the client's
+  when the client started the close handshake, yours (the `WsClose` arguments, e.g.
+  1008 "Timeout" for a deadline) when the server did. Messages that arrived before the close are delivered first.
   The handle is still valid inside the handler.
 - **Server shutdown.** Freeing `THttpServer` sends 1001 Going Away to every WebSocket
   (best effort) and does **not** call `onWsClose`: clean up your own records yourself.
@@ -219,10 +224,14 @@ location /ws {
 
 - `proxy_read_timeout` must exceed `wsPingInterval` (and the client's own ping interval),
   or the proxy cuts quiet connections.
-- Behind a proxy `ctx.remoteIP` is the proxy's address, so the per-IP penalty and ban hit
-  all clients together. Take the client address from the header the proxy sets
-  (`ctx.Header('X-Real-IP')`) and keep your own per-client limits; consider
-  `banThreshold` high enough not to ban the proxy itself.
+- Set `server.realIPHeader:='X-Real-IP'`. Without it `ctx.remoteIP` is the proxy's address,
+  and the per-IP penalty and ban hit all clients together. With it, on connections from a
+  loopback address the server takes the client address from that header: `ctx.remoteIP`,
+  `RemoteIP(handle)`, the penalty and GeoIP use it, and a banned client gets
+  `429 Too Many Requests`. The proxy must **set** the header (`proxy_set_header`, as above),
+  replacing whatever the client sent; don't use an appended list like `X-Forwarded-For`.
+  The header is trusted only from loopback, so a proxy on another machine isn't supported
+  yet.
 - Use `bindAll=true` only when the server faces the network directly (no TLS then: only
   `ws://`, acceptable for LAN or debugging).
 
@@ -249,16 +258,23 @@ The second argument offers subprotocols; the server selects one with
 
 ## Known limitations
 
-- `Apus.TCP` logs every `recv`/`send` at Info level: with the default verbosity an active
-  WebSocket fills the log quickly. Raise the log verbosity on a production server.
 - No TLS, no permessage-deflate, no client transport (see above).
-- No built-in login timeout for pattern 2 (see [Authorization](#2-authorize-by-the-first-message)).
+- IPv4 only (`Apus.TCP`).
+
+## Logging
+
+Connections, disconnections and network errors are logged at Info level and above;
+individual transfers are not. To debug the traffic, set `tcpLogTraffic:=true`
+(`Apus.TCP`) and the log verbosity to Debug: every `recv`/`send` is then logged with its
+size and the first bytes in hex. Don't leave it on in production: a busy WebSocket fills
+the log quickly.
 
 ## Reference
 
 - `Apus.HttpServer`: `THttpContext.IsWebSocket`, `AcceptWebSocket`; `THttpServer.onWsMessage`,
-  `onWsClose`, `WsSend`, `WsSendText`, `WsClose`, `WebSocket`, `WsPendingBytes`,
-  `wsMaxMessageSize`, `wsMaxSendQueue`, `wsPingInterval`.
+  `onWsClose`, `WsSend`, `WsSendText`, `WsClose`, `WsSetDeadline`, `WebSocket`,
+  `WsPendingBytes`, `RemoteIP`, `wsMaxMessageSize`, `wsMaxSendQueue`, `wsPingInterval`,
+  `realIPHeader`.
 - `Apus.WebSocket`: `TWsSession` (limits, keepalive, state, `Receive`), `TWsMessage`,
   `WS_CLOSE_*` codes, handshake functions for a client.
 - Tests: `Base/tests/TestHttpServer.dpr` (server with a client over TCP),

@@ -34,7 +34,7 @@ type
     query:String8;        // raw query (after '?')
     contentType:String8;  // body Content-Type (lowercased)
     body:String8;         // raw request body (POST); custom framing parsed by caller
-    remoteIP:cardinal;
+    remoteIP:cardinal;    // the client: TCP peer, or the realIPHeader value behind a local proxy
     country:String8;      // 2-letter code if GeoIP enabled, else ''
     function Param(name:String8):String8;   // GET query OR POST urlencoded/multipart, case-insensitive
     function HasParam(name:String8):boolean;
@@ -88,6 +88,7 @@ type
     fOnWsMessage:THttpWsMessageEvent;
     fOnWsClose:THttpWsCloseEvent;
     fWsMaxMessageSize,fWsMaxSendQueue,fWsPingInterval:integer;
+    fRealIPHeader:String8;
     fDestroying:boolean;
     procedure AcquireSlot(conn:TObject);
     procedure ReleaseSlot(slot:integer);
@@ -104,6 +105,8 @@ type
     function  IsAlive(handle:THttpReqHandle):boolean;
     procedure Close(handle:THttpReqHandle); // drop the connection (for a WebSocket - without Close)
     function  ConnectionCount:integer;      // WebSockets included
+    // Client address of a live connection (as ctx.remoteIP of its last request), 0 if gone
+    function  RemoteIP(handle:THttpReqHandle):cardinal;
     // --- IP penalty / DoS / brute-force protection ---
     procedure PenalizeIP(ip:cardinal;weight:integer); // raise an IP's penalty (auth failure, abuse)
     function  IPPenalty(ip:cardinal):integer;
@@ -116,6 +119,9 @@ type
     procedure WsSendText(handle:THttpReqHandle;const text:String8);
     // Close handshake; onWsClose follows when the peer answers or closeTimeout passes
     procedure WsClose(handle:THttpReqHandle;code:word=WS_CLOSE_NORMAL;const reason:String8='');
+    // Close the WebSocket with 1008 'Timeout' unless the deadline is cancelled (ms=0) or
+    // moved before ms pass: e.g. a login deadline for a peer authorized by its first message
+    procedure WsSetDeadline(handle:THttpReqHandle;ms:integer);
     // The session for limits, keepalive, state and polled Receive; nil if not a live WebSocket.
     // Output it produces directly (Send, Ping) goes out at the next Poll.
     function  WebSocket(handle:THttpReqHandle):TWsSession;
@@ -144,6 +150,12 @@ type
     property banThreshold:integer read fBanThreshold write fBanThreshold;     // reject new conns at/above this
     property requestPenalty:integer read fRequestPenalty write fRequestPenalty; // auto-added per request
     property penaltyDecayPerSec:integer read fPenaltyDecayPerSec write fPenaltyDecayPerSec;
+    // Behind a reverse proxy on this machine: the header in which the proxy passes the client
+    // address, e.g. 'X-Real-IP' (the proxy must set it, replacing whatever the client sent).
+    // Trusted only on connections from a loopback address (127.x.x.x); there ctx.remoteIP,
+    // the IP penalty, the ban (answered with 429) and GeoIP use the client address instead of
+    // the proxy's. '' - off (default)
+    property realIPHeader:String8 read fRealIPHeader write fRealIPHeader;
   end;
 
 implementation
@@ -152,6 +164,7 @@ uses SysUtils, Apus.Strings, Apus.Conv, Apus.GeoIP, Apus.Log;
 const
   CRLF=#13#10;
   HDR_END=#13#10#13#10;
+  HTTP_CLOSE_LINGER=10000; // ms a closing connection may take to send out its last response
 
 type
   // TCP-level endpoint for one HTTP connection: accumulates bytes, parses requests,
@@ -165,11 +178,14 @@ type
     deferred:boolean;      // parked long-poll
     deferDeadline:int64;
     wantClose:boolean;     // close after the current response is flushed
+    closeDeadline:int64;   // wantClose: drop even if the response hasn't gone out by then
+    clientIP:cardinal;     // remoteIP, or the realIPHeader value behind a local proxy
     keepAlive:boolean;
     lastActivity:int64;
     ws:TWsSession;         // not nil after the upgrade to WebSocket
     wsReported:boolean;    // onWsClose was called
     wsClosedAt:int64;      // when ws became Closed: its output gets closeTimeout to drain
+    wsDeadline:int64;      // WsSetDeadline: close with 1008 at this time, 0 - none
     constructor Create; override;
     destructor Destroy; override;
     procedure onConnected; override;
@@ -200,6 +216,30 @@ procedure DecodeHandle(handle:THttpReqHandle;out slot:integer;out generation:wor
 begin
   slot:=integer(cardinal(handle) and $FFFF);
   generation:=word((cardinal(handle) shr 16) and $FFFF);
+end;
+
+// Strict dotted IPv4 ('a.b.c.d', each 0..255) in the in_addr layout (first octet in the low byte)
+function ParseIPv4(const st:String8;out ip:cardinal):boolean;
+var
+  i,octet,value,digits:integer;
+begin
+  result:=false;
+  ip:=0;
+  octet:=0; value:=0; digits:=0;
+  for i:=1 to length(st)+1 do begin
+    if (i<=length(st)) and (st[i] in ['0'..'9']) then begin
+      value:=value*10+byte(st[i])-$30;
+      inc(digits);
+      if (digits>3) or (value>255) then exit;
+      continue;
+    end;
+    if (i<=length(st)) and (st[i]<>'.') then exit;
+    if (digits=0) or (octet>3) then exit;
+    ip:=ip or (cardinal(value) shl (octet*8));
+    inc(octet);
+    value:=0; digits:=0;
+  end;
+  result:=octet=4;
 end;
 
 // Is protocol one of the comma-separated offered subprotocols (exact match)?
@@ -461,6 +501,7 @@ begin
   end;
   owner.AcquireSlot(self);
   ctx.fServer:=owner;
+  clientIP:=remoteIP;
 end;
 
 function THttpConn.HandleValue:THttpReqHandle;
@@ -624,6 +665,11 @@ begin
       if hval.Contains('close',true) then keepAlive:=false;
   end;
   SetLength(ctx.hdrNames,i); SetLength(ctx.hdrValues,i);
+  // the client address behind a reverse proxy on this machine
+  clientIP:=remoteIP;
+  if (owner.fRealIPHeader<>'') and ((remoteIP and $FF)=127) then
+    if not ParseIPv4(ctx.Header(owner.fRealIPHeader),clientIP) then clientIP:=remoteIP;
+  ctx.remoteIP:=clientIP;
 
   if contentLen<0 then contentLen:=0;
   if (contentLen>owner.fMaxRequestSize) or (bodyStart-1+contentLen>owner.fMaxRequestSize) then begin
@@ -636,14 +682,20 @@ begin
   consumed:=bodyStart-1+contentLen;
   result:=true;
 
+  // a proxied client can't be refused at accept (the TCP peer is the proxy): refuse here
+  if (clientIP<>remoteIP) and (owner.IPPenalty(clientIP)>=owner.fBanThreshold) then begin
+    SendError('429 Too Many Requests');
+    exit;
+  end;
+
   // resolve country lazily here (cheap, only when GeoIP enabled)
-  if owner.fGeoIP then ctx.country:=GetCountryByIP(remoteIP);
+  if owner.fGeoIP then ctx.country:=GetCountryByIP(clientIP);
 
   // dispatch
   ctx.fHandle:=HandleValue;
   awaiting:=true;
   deferred:=false;
-  owner.PenalizeIP(remoteIP,owner.fRequestPenalty); // rate limiting
+  owner.PenalizeIP(clientIP,owner.fRequestPenalty); // rate limiting
   if Assigned(owner.fOnRequest) then begin
     try
       owner.fOnRequest(ctx);
@@ -671,6 +723,10 @@ begin
     WsPump;
     exit;
   end;
+  if wantClose then begin // closing after the last response: whatever comes is dropped
+    buf.Skip(buf.BytesLeft);
+    exit;
+  end;
   if buf.size<=0 then exit;
   SetLength(whole,buf.size);
   move(buf.data^,whole[1],buf.size);
@@ -682,6 +738,7 @@ begin
     if wantClose or deferred or (ws<>nil) then break; // stop pipelining on close/long-poll/upgrade
   end;
   if offset>0 then buf.Skip(offset); // consume processed bytes; remainder stays buffered
+  if wantClose then buf.Skip(buf.BytesLeft);
   if (ws<>nil) and (buf.BytesLeft>0) then begin // frames right behind the upgrade request
     ws.Feed(buf);
     WsPump;
@@ -805,6 +862,22 @@ begin
   c.WsFlush;
 end;
 
+procedure THttpServer.WsSetDeadline(handle:THttpReqHandle;ms:integer);
+var c:THttpConn;
+begin
+  c:=THttpConn(WsConn(handle));
+  if c=nil then exit;
+  if ms>0 then c.wsDeadline:=CoreTime.Ticks+ms
+    else c.wsDeadline:=0;
+end;
+
+function THttpServer.RemoteIP(handle:THttpReqHandle):cardinal;
+var c:THttpConn;
+begin
+  c:=THttpConn(ConnFromHandle(handle));
+  if c<>nil then result:=c.clientIP else result:=0;
+end;
+
 function THttpServer.WebSocket(handle:THttpReqHandle):TWsSession;
 var c:THttpConn;
 begin
@@ -914,6 +987,10 @@ begin
     if c=nil then continue;
     if c.ws<>nil then begin // keepalive and timeouts of the session, not keepAliveTimeout
       if c.Connected then begin
+        if (c.wsDeadline>0) and (nowT>=c.wsDeadline) then begin
+          c.wsDeadline:=0;
+          c.ws.Close(WS_CLOSE_POLICY,'Timeout');
+        end;
         c.ws.Tick(nowT);
         c.WsPump;
       end;
@@ -926,7 +1003,9 @@ begin
       continue;
     end;
     if c.wantClose and not c.awaiting then begin
-      c.Disconnect;
+      // the last response goes out first: wait for the send queue to drain, not forever
+      if c.closeDeadline=0 then c.closeDeadline:=nowT+HTTP_CLOSE_LINGER;
+      if (c.SendQueueSize=0) or (nowT>=c.closeDeadline) then c.Disconnect;
       continue;
     end;
     if (not c.deferred) and (not c.awaiting) and (fKeepAliveTimeout>0) and

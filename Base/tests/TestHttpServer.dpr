@@ -14,6 +14,7 @@ uses
 
 const
   SERVER_PORT=38080;
+  BIG_SIZE=8 shl 20; // bigger than the socket buffers on Linux; Windows takes it whole
 
 var
   gHandlerRan:boolean;
@@ -38,8 +39,10 @@ type
 
   // Collects every byte the server sends back.
   TCollectClient=class(TTCPClient)
-    response:String8;
+    store:String8;   // capacity grows by doubling: megabytes arrive without quadratic copying
+    size:integer;
     procedure onDataReceived(var buf:TBuffer); override;
+    function response:String8; // what has arrived so far
   end;
 
 function ProtocolOfferedTest(const offered,protocol:String8):boolean;
@@ -80,9 +83,16 @@ begin
       ctx.RespondError('403 Forbidden');
   end
   else if ctx.uri='wsopen' then begin
-    // authorized later, by the first message: tiny limit until then
-    if ctx.AcceptWebSocket('',16) then gWsHandle:=ctx.Handle;
+    // authorized later, by the first message: tiny limit and a deadline until then
+    if ctx.AcceptWebSocket('',16) then begin
+      gWsHandle:=ctx.Handle;
+      gServer.WsSetDeadline(ctx.Handle,500);
+    end;
   end
+  else if ctx.uri='ip' then
+    ctx.Respond(Conv.FormatIp(ctx.remoteIP)+' '+Conv.FormatIp(gServer.RemoteIP(ctx.Handle)))
+  else if ctx.uri='big' then
+    ctx.Respond(StringOfChar(AnsiChar('b'),BIG_SIZE))
   else
     ctx.RespondError('404 Not Found');
 end;
@@ -99,6 +109,7 @@ begin
   else if msg.Text='close' then
     gServer.WsClose(handle,WS_CLOSE_NORMAL,'bye')
   else if msg.Text='login secret' then begin
+    gServer.WsSetDeadline(handle,0);
     gServer.WebSocket(handle).maxMessageSize:=65536;
     gServer.WsSendText(handle,'ok');
   end else
@@ -116,13 +127,17 @@ begin
 end;
 
 procedure TCollectClient.onDataReceived(var buf:TBuffer);
-var old:integer;
 begin
   if buf.size<=0 then exit;
-  old:=length(response);
-  SetLength(response,old+buf.size);
-  move(buf.data^,response[old+1],buf.size);
+  if size+buf.size>length(store) then SetLength(store,Max(size+buf.size,length(store)*2));
+  move(buf.data^,store[size+1],buf.size);
+  inc(size,buf.size);
   buf.Skip(buf.size);
+end;
+
+function TCollectClient.response:String8;
+begin
+  result:=copy(store,1,size);
 end;
 
 // Parse a (possibly partial) HTTP response. Returns true when a full message
@@ -592,6 +607,118 @@ begin
   EndTest;
 end;
 
+procedure TestWsLoginDeadline;
+var
+  client:TWsTestClient;
+  msg:TWsMessage;
+  deadline:int64;
+begin
+  StartTest('WebSocket: login deadline');
+  client:=WsConnect('/wsopen','','');
+  try
+    Check(client.handshake=TWsHandshakeResult.Accepted,'accepted');
+    WsWaitClosed(client,3000);
+    Check(gWsClosed and (gWsCloseCode=WS_CLOSE_POLICY) and (gWsCloseReason='Timeout'),
+      'no login: closed with 1008 Timeout');
+  finally
+    client.Free;
+  end;
+  client:=WsConnect('/wsopen','','');
+  try
+    if client.handshake=TWsHandshakeResult.Accepted then begin
+      client.session.SendText('login secret');
+      Check(WsWaitMessage(client,msg) and (msg.Text='ok'),'login');
+      deadline:=CoreTime.Ticks+900;
+      while CoreTime.Ticks<deadline do PumpBoth(client);
+      Check(not gWsClosed and gServer.IsAlive(gWsHandle),'deadline cancelled by the login');
+    end else
+      Check(false,'not accepted');
+  finally
+    client.Free;
+  end;
+  EndTest;
+end;
+
+procedure TestRealIP(server:THttpServer);
+var
+  st,body:String8;
+begin
+  StartTest('Client address behind a local proxy');
+  if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 10.1.2.3'#13#10#13#10,
+      st,body,3000,false) then
+    Check(body='127.0.0.1 127.0.0.1','header ignored while realIPHeader is off: '+body)
+  else
+    Check(false,'no response');
+  server.realIPHeader:='X-Real-IP';
+  try
+    if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 10.1.2.3'#13#10#13#10,
+        st,body,3000,false) then
+      Check(body='10.1.2.3 10.1.2.3','client address from the header: '+body)
+    else
+      Check(false,'no response');
+    if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 10.1.2.300'#13#10#13#10,
+        st,body,3000,false) then
+      Check(body='127.0.0.1 127.0.0.1','invalid header ignored: '+body)
+    else
+      Check(false,'no response');
+    Check(server.IPPenalty(Conv.ToIp('10.1.2.3'))>0,'the penalty goes to the client');
+    server.PenalizeIP(Conv.ToIp('10.9.9.9'),1000);
+    if DoRequest(server,'GET /ip HTTP/1.1'#13#10'Host: x'#13#10'X-Real-IP: 10.9.9.9'#13#10#13#10,
+        st,body,3000,false) then
+      Check(st.Contains('429'),'banned client behind the proxy: 429, got '+st)
+    else
+      Check(false,'no response');
+  finally
+    server.realIPHeader:='';
+  end;
+  EndTest;
+end;
+
+procedure TestCloseAfterFlush(server:THttpServer);
+var
+  client:TCollectClient;
+  wb:TBuffer;
+  deadline:int64;
+  st,body1,body2,rest,all:String8;
+  p:integer;
+begin
+  StartTest('Connection: close waits for the response to go out');
+  // two pipelined requests: the first response fills the socket buffers, so the second one
+  // (with Connection: close) waits in the server's send queue when the close is decided
+  client:=TCollectClient.Create;
+  try
+    client.Connect('127.0.0.1:'+IntToStr(SERVER_PORT),-1);
+    deadline:=CoreTime.Ticks+3000;
+    while not client.connected and not client.disconnected and (CoreTime.Ticks<deadline) do begin
+      server.Poll;
+      client.Poll;
+      Sleep(1);
+    end;
+    wb.CreateFrom(String8('GET /big HTTP/1.1'#13#10'Host: x'#13#10#13#10+
+      'GET /big HTTP/1.1'#13#10'Host: x'#13#10'Connection: close'#13#10#13#10));
+    client.SendData(wb);
+    deadline:=CoreTime.Ticks+15000;
+    while client.connected and not client.disconnected and (CoreTime.Ticks<deadline) do begin
+      server.Poll;
+      client.Poll;
+      Sleep(0);
+    end;
+    Check(client.disconnected,'the server closed the connection');
+    body2:='';
+    all:=client.response;
+    if ResponseComplete(all,st,body1) then begin
+      p:=all.IndexOf(#13#10#13#10)+4+length(body1);
+      rest:=copy(all,p,length(all));
+      ResponseComplete(rest,st,body2);
+    end;
+    Check((length(body1)=BIG_SIZE) and (length(body2)=BIG_SIZE),
+      'both bodies whole: received '+IntToStr(length(all))+' bytes');
+  finally
+    client.Free;
+  end;
+  EndTest;
+end;
+
 procedure TestWsServerShutdown;
 var
   server2,saved:THttpServer;
@@ -666,6 +793,9 @@ begin
     TestWsServerClose;
     TestWsKeepalive;
     TestWsSendQueue;
+    TestWsLoginDeadline;
+    TestRealIP(server);
+    TestCloseAfterFlush(server);
     TestWsServerShutdown;
 
     writeln;

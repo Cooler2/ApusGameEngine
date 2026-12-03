@@ -166,8 +166,10 @@ type
     // Call regularly with CoreTime.Ticks: keepalive pings and close/pong timeouts
     procedure Tick(nowMS:int64);
     property state:TWsState read fState;
-    // Valid when Closed: the code from the peer's Close frame if one arrived, otherwise ours
-    // (Close argument, parser error code, WS_CLOSE_ABNORMAL for a timeout or a lost connection)
+    // Valid when Closed: why the side that ended the connection did it. The code and reason of
+    // the peer's Close if the peer started the close handshake; ours if we did (the Close
+    // arguments; the peer's answer only confirms them), or a parser error code, or
+    // WS_CLOSE_ABNORMAL for a timeout or a lost connection
     property closeCode:word read fCloseCode;
     property closeReason:String8 read fCloseReason;
     // Messages waiting for Receive: payload + WS_MESSAGE_OVERHEAD each
@@ -864,12 +866,14 @@ begin
         pongData:=msg.data;
       end;
       TWsOpcode.Close:begin
-        // peer-initiated: echo its code; our own Close was already sent otherwise
         if fState=TWsState.Open then begin
+          // peer-initiated: echo its code, keep its code and reason
           FlushPong;
           AddClose(msg.closeCode,'');
-        end;
-        SetClosed(msg.closeCode,msg.Text);
+          SetClosed(msg.closeCode,msg.Text);
+        end else
+          // the answer to our Close: the code and reason stay ours
+          SetClosed(fCloseCode,fCloseReason);
       end;
     end;
   end;
