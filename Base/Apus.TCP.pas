@@ -153,6 +153,7 @@ begin
   else
     addr.sin_addr.S_addr:=htonl(local_IP);
 
+  SetReuseAddr(sock);
   res:=bind(sock,PSockAddr(@addr),sizeof(addr));
   if res<>0 then raise EError.Create('Bind failed: '+Conv.ToStr(WSAGetLastError));
 
@@ -208,6 +209,7 @@ var
   addr:SockAddr_IN;
   addrLen:integer;
   user:TTCPServerUser;
+  arg:cardinal;
 begin
     result:=false;
     addrlen:=sizeof(addr);
@@ -217,6 +219,14 @@ begin
        if (res<>WSAEWOULDBLOCK) and (res<>WSAECONNREFUSED) then
          Log.Warn('ACCEPT failed with '+Conv.ToStr(res));
     end else begin
+      // Unix accept() doesn't inherit O_NONBLOCK from the listening socket (Windows does):
+      // a blocking socket would hang the whole server on a peer that doesn't read
+      arg:=1;
+      if ioctlsocket(s,longint(FIONBIO),arg)<>0 then begin
+        Log.Warn('Cannot make an accepted socket non-blocking');
+        CloseSocket(s);
+        exit(true); // the next one may be fine
+      end;
       // Success! Create new user
       user:=userClass.Create;
       user.sock:=s;

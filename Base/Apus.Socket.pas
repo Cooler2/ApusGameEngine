@@ -93,6 +93,10 @@ function ResolveIPv4Address(address:String8):cardinal;
 // TCP_NODELAY: send small writes at once instead of coalescing them (Nagle's algorithm), which
 // with delayed ACK holds small messages back for tens of milliseconds. false if it failed
 function SetTcpNoDelay(s:TNativeSocket;enable:boolean):boolean;
+// SO_REUSEADDR on Unix: a listening socket may bind its port while connections from the
+// previous run sit in TIME_WAIT. No-op on Windows: there the option lets another process
+// take a port in use, and TIME_WAIT doesn't block bind anyway
+function SetReuseAddr(s:TNativeSocket):boolean;
 
 implementation
 uses Apus.Conv;
@@ -336,6 +340,20 @@ begin
   {$ENDIF}
 end;
 
+function SetReuseAddr(s:TNativeSocket):boolean;
+{$IFNDEF MSWINDOWS}
+var
+  value:LongInt;
+{$ENDIF}
+begin
+  {$IFDEF MSWINDOWS}
+  result:=true;
+  {$ELSE}
+  value:=1;
+  result:=fpSetSockOpt(s,SOL_SOCKET,SO_REUSEADDR,@value,sizeof(value))=0;
+  {$ENDIF}
+end;
+
 function ResolveIPv4Address(address:String8):cardinal;
 var
   {$IFDEF DARWIN}
@@ -417,6 +435,7 @@ var
  addr:SockAddr_IN;
  addrLen:integer;
  res:integer;
+ arg:cardinal;
 begin
  result:=true;
  addrlen:=sizeof(addr);
@@ -426,8 +445,12 @@ begin
   res:=lastError;
   if (res<>WSAEWOULDBLOCK) and (res<>WSAECONNREFUSED) then
    exit(false);
- end else
+ end else begin
+  // Unix accept() doesn't inherit O_NONBLOCK from the listening socket (Windows does)
+  arg:=1;
+  ioctlsocket(s,longint(FIONBIO),arg);
   newSocket.sock:=s;
+ end;
 end;
 
 procedure TSocket.Close;
