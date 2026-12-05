@@ -56,6 +56,7 @@ type
   isCustom:boolean;
   matrixRevision:integer; // used to determine if matrix uniforms should be updated
   uObject:integer; // object origin (xyz) and seed (w) for customized PBR programs (named "engObject")
+  uViewProj:integer; // world to clip space for programs with WorldVertex (named "engViewProj")
   customId:integer; // TShaderCustomization.id of a customized PBR program, 0 - stock
   customUniforms:Strings8; // active uniforms declared by the customization
   constructor Create(h:TGLShaderHandle);
@@ -279,6 +280,8 @@ const
  PBR_SHADOW = 64;
  PBR_DEPTH = 128;
  PBR_CUSTOM_SHIFT = 16; // bits 16..30 of a PBR variant: TShaderCustomization.id
+ VERTEX_HOOKS:TShaderHooks = [shObjectVertex,shWorldVertex];
+ FRAGMENT_HOOKS:TShaderHooks = [shSurface,shCoverage];
  SHADER_KEY_PBR = Low(Int64); // bit 63 separates PBR variants from Simple modes for nonnegative layout IDs
 
  // Values of the stock shader "alphaCut" uniform
@@ -442,6 +445,11 @@ procedure TGLShader.UpdateMatrices(revision:integer;const shadowMapMatrix:TMat4)
    m4:=transformationAPI.objMatrix;
    glUniform4f(uObject,m4[3,0],m4[3,1],m4[3,2],ObjectSeed(m4[3,0],m4[3,1],m4[3,2]));
   end;
+  if uViewProj>=0 then begin
+   m4:=transformationAPI.viewMatrix*transformationAPI.projMatrix;
+   mat.Init(m4);
+   glUniformMatrix4fv(uViewProj,1,GLboolean(GL_FALSE),@mat);
+  end;
  end;
 
 procedure TGLShader.SetUniform(name:String8;const value:TMat4);
@@ -492,6 +500,7 @@ constructor TGLShader.Create(h:TGLShaderHandle);
   uAlphaCut:=glGetUniformLocation(h,'alphaCut');
   alphaCut:=ALPHA_CUT_UNSET;
   uObject:=-1;
+  uViewProj:=-1;
  end;
 
 procedure TGLShader.LocatePBRUniforms;
@@ -509,6 +518,7 @@ procedure TGLShader.LocatePBRUniforms;
   uNormalMap:=glGetUniformLocation(handle,'engNormalMap');
   uNormalStrength:=glGetUniformLocation(handle,'engNormalStrength');
   uObject:=glGetUniformLocation(handle,'engObject');
+  uViewProj:=glGetUniformLocation(handle,'engViewProj');
   uMaterialColor:=-1;
   uAlphaCut:=-1;
  end;
@@ -814,14 +824,14 @@ function TGLShadersAPI.PBRVariant(layout:TGpuLayout):cardinal;
  end;
 
 // The customization to build into the PBR program for this layout, nil - stock.
-// The depth pass needs it only for the coverage of a cutout material.
 function TGLShadersAPI.PBRCustomization(layout:TGpuLayout;depth:boolean):TShaderCustomization;
  var
   missing:String8;
  begin
   result:=nil;
   if pbrCustom=nil then exit;
-  if depth and not ((shCoverage in pbrCustom.hooks) and
+  // The depth pass needs the vertex hooks and the coverage of a cutout material
+  if depth and (pbrCustom.hooks*VERTEX_HOOKS=[]) and not ((shCoverage in pbrCustom.hooks) and
      (pbrMaterial.alphaMode=TModelAlphaMode.Cutout)) then exit;
   missing:='';
   if (siUV0 in pbrCustom.inputs) and (layout.Find(TMeshSemantic.TexCoord)<0) then
@@ -909,7 +919,22 @@ const
   '  vec3 objectOrigin;'#13#10+
   '  float objectSeed;'#13#10+
   '};'#13#10+
-  'void Coverage(in CoverageInput i, inout float alpha);'#13#10;
+  'void Coverage(in CoverageInput i, inout float alpha);'#13#10+
+  'struct VertexInput {'#13#10+
+  '  vec3 objectOrigin;'#13#10+
+  '  float objectSeed;'#13#10+
+  '  int instanceId;'#13#10+
+  '};'#13#10+
+  'struct VertexData {'#13#10+
+  '  vec3 position;'#13#10+
+  '  vec3 normal;'#13#10+
+  '  vec4 tangent;'#13#10+
+  '  vec2 uv0;'#13#10+
+  '  vec2 uv1;'#13#10+
+  '  vec4 color;'#13#10+
+  '};'#13#10+
+  'void ObjectVertex(in VertexInput i, inout VertexData v);'#13#10+
+  'void WorldVertex(in VertexInput i, inout VertexData v);'#13#10;
 
 function LineCount(const st:String8):integer;
  var
@@ -921,11 +946,11 @@ function LineCount(const st:String8):integer;
  end;
 
 // Customization code numbered as source string 1, then the generated text resumes its numbering
-procedure AddCustomizationCode(var src:String8;custom:TShaderCustomization);
+procedure AddCustomizationCode(var src:String8;custom:TShaderCustomization;stage:TShaderHooks);
  begin
   src:=src+SURFACE_CONTRACT;
   AddLine(src,'#line 1 1');
-  src:=src+custom.code;
+  src:=src+custom.StageCode(stage);
   if (src<>'') and (src[length(src)]<>#10) then src:=src+#13#10;
   AddLine(src,'#line '+Conv.ToStr(LineCount(src)+2)+' 0');
  end;
@@ -954,6 +979,88 @@ function CustomizationErrorContext(const msg:String8;custom:TShaderCustomization
   result:=#13#10'Customization "'+custom.name+'":';
   for i:=first to Min(line+3,length(lines)) do
    result:=result+#13#10+Conv.ToStr(i)+': '+lines[i-1];
+ end;
+
+// Vertex shader of a PBR program with vertex hooks: a* - attributes to read, o* - outputs.
+// ObjectVertex runs in object space, WorldVertex after ModelMatrix; the outputs and the
+// shadow map position come from the final values.
+function BuildHookVertexShader(const notes:String8;custom:TShaderCustomization;
+   aNormal,aColor,aUV,aUV1,aTangent,oNormal,oColor,oUV,oUV1,oTangent,shadow:boolean):String8;
+ var
+  world:boolean;
+ procedure Attribute(const decl:String8;loc:integer;present:boolean);
+  begin
+   AddLine(result,'layout (location='+Conv.ToStr(loc)+') in '+decl+';',present);
+  end;
+ procedure Field(const field,value,zero:String8;present:boolean);
+  begin
+   if present then AddLine(result,'  engV.'+field+' = '+value+';')
+    else AddLine(result,'  engV.'+field+' = '+zero+';');
+  end;
+ begin
+  world:=shWorldVertex in custom.hooks;
+  AddShaderPreamble(result,false);
+  AddLine(result,'// '+notes);
+  AddLine(result,'uniform mat4 MVP;',not world);
+  AddLine(result,'uniform mat4 engViewProj;',world);
+  AddLine(result,'uniform mat4 ModelMatrix;');
+  AddLine(result,'uniform mat3 NormalMatrix;',aNormal);
+  AddLine(result,'uniform mat4 ShadowMapMatrix;',shadow);
+  AddLine(result,'uniform vec4 engObject;');
+  Attribute('vec3 engPosition',LOC_POSITION,true);
+  Attribute('vec3 engNormal',LOC_NORMAL,aNormal);
+  Attribute('vec4 engColor',LOC_COLOR0,aColor);
+  Attribute('vec2 engUV0',LOC_TEXCOORD0,aUV);
+  Attribute('vec2 engUV1',LOC_TEXCOORD1,aUV1);
+  Attribute('vec4 engTangent',LOC_TANGENT,aTangent);
+  AddLine(result,'out vec3 vNormal;',oNormal);
+  AddLine(result,'out vec4 vColor;',oColor);
+  AddLine(result,'out vec2 vTexCoord;',oUV);
+  AddLine(result,'out vec2 vTexCoord2;',oUV1);
+  AddLine(result,'out vec4 vTangent;',oTangent);
+  AddLine(result,'out vec3 vLightPos;',shadow);
+  AddLine(result,'out vec3 vWorldPos;');
+  if aColor then begin
+   AddLine(result,'vec3 engDecodeSRGB(vec3 c) {');
+   AddLine(result,'  return mix(pow((c+0.055)/1.055,vec3(2.4)),c/12.92,step(c,vec3(0.04045)));');
+   AddLine(result,'}');
+  end;
+  AddCustomizationCode(result,custom,VERTEX_HOOKS);
+  AddLine(result,'void main() {');
+  AddLine(result,'  VertexInput engI;');
+  AddLine(result,'  engI.objectOrigin = engObject.xyz;');
+  AddLine(result,'  engI.objectSeed = engObject.w;');
+  AddLine(result,'  engI.instanceId = 0;');
+  AddLine(result,'  VertexData engV;');
+  AddLine(result,'  engV.position = engPosition;');
+  Field('normal','engNormal','vec3(0.0)',aNormal);
+  Field('tangent','engTangent','vec4(0.0)',aTangent);
+  Field('uv0','engUV0','vec2(0.0)',aUV);
+  Field('uv1','engUV1','vec2(0.0)',aUV1);
+  Field('color','vec4(engDecodeSRGB(engColor.bgr),engColor.a)','vec4(0.0)',aColor);
+  AddLine(result,'  ObjectVertex(engI,engV);',shObjectVertex in custom.hooks);
+  if world then begin
+   AddLine(result,'  engV.position = vec3(ModelMatrix*vec4(engV.position,1.0));');
+   AddLine(result,'  engV.normal = NormalMatrix*engV.normal;',aNormal);
+   // tangents are real directions: transform by M, not M^-T
+   AddLine(result,'  engV.tangent.xyz = mat3(ModelMatrix)*engV.tangent.xyz;',aTangent);
+   AddLine(result,'  WorldVertex(engI,engV);');
+   AddLine(result,'  gl_Position = engViewProj*vec4(engV.position,1.0);');
+   AddLine(result,'  vec3 engWorld = engV.position;');
+   AddLine(result,'  vNormal = engV.normal;',oNormal);
+   AddLine(result,'  vTangent = engV.tangent;',oTangent);
+  end else begin
+   AddLine(result,'  gl_Position = MVP*vec4(engV.position,1.0);');
+   AddLine(result,'  vec3 engWorld = vec3(ModelMatrix*vec4(engV.position,1.0));');
+   AddLine(result,'  vNormal = NormalMatrix*engV.normal;',oNormal);
+   AddLine(result,'  vTangent = vec4(mat3(ModelMatrix)*engV.tangent.xyz,engV.tangent.w);',oTangent);
+  end;
+  AddLine(result,'  vColor = engV.color;',oColor);
+  AddLine(result,'  vTexCoord = engV.uv0;',oUV);
+  AddLine(result,'  vTexCoord2 = engV.uv1;',oUV1);
+  AddLine(result,'  vLightPos = vec3(ShadowMapMatrix*vec4(engWorld,1.0));',shadow);
+  AddLine(result,'  vWorldPos = engWorld;');
+  AddLine(result,'}');
  end;
 
 function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLShader;
@@ -994,8 +1101,14 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
   Bits.Modify(vertexLighting,LIGHT_SHADOWMAP,shadow);
   notes:='PBR mesh shader '+Conv.ToHex(variant)+' '+layout.Describe;
   if custom<>nil then notes:=notes+' customization "'+custom.name+'"';
-  vSrc:=BuildVertexShader(notes,vertexColor or cColor,hasNormal,colorMap or normalMap or cUV0,
-    vertexLighting,true,normalMap or cTangent,cUV1,not depth or (custom<>nil),not depth or (custom<>nil));
+  if (custom<>nil) and (custom.hooks*VERTEX_HOOKS<>[]) then
+   // Both passes read the same attributes: a displacement may depend on any of them
+   vSrc:=BuildHookVertexShader(notes,custom,layout.Find(TMeshSemantic.Normal)>=0,vertexColor or cColor,
+     colorMap or normalMap or cUV0,cUV1,normalMap or (siTangent in custom.inputs),
+     hasNormal,vertexColor or cColor,colorMap or normalMap or cUV0,cUV1,normalMap or cTangent,shadow)
+  else
+   vSrc:=BuildVertexShader(notes,vertexColor or cColor,hasNormal,colorMap or normalMap or cUV0,
+     vertexLighting,true,normalMap or cTangent,cUV1,not depth or (custom<>nil),not depth or (custom<>nil));
   AddShaderPreamble(fSrc,true);
   AddLine(fSrc,'// '+notes);
   if not depth or cutout then begin
@@ -1029,7 +1142,7 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
    AddLine(fSrc,'  return max(f0*ab.x+ab.y,vec3(0.0));');
    AddLine(fSrc,'}');
   end;
-  if custom<>nil then AddCustomizationCode(fSrc,custom);
+  if custom<>nil then AddCustomizationCode(fSrc,custom,FRAGMENT_HOOKS);
   AddLine(fSrc,'void main() {');
   if not depth or cutout then begin
    AddLine(fSrc,'  vec4 base = engBaseColor;');

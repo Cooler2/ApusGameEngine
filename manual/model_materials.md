@@ -196,6 +196,56 @@ An opaque material ignores `Coverage`.
 The shadow map has a different resolution and projection, so a coverage texture is read
 from a different mip level there: thin details may get thicker or vanish in the shadow.
 
+### Vertex functions
+
+`ObjectVertex` and `WorldVertex` move vertices: wind, waves, a waving flag. A
+customization may define either or both.
+
+```glsl
+// grass.glsl: wind in world space
+#pragma inputs(color)
+uniform float time;
+uniform vec2 wind; // direction * strength, metres
+
+void WorldVertex(in VertexInput i, inout VertexData v) {
+  float bend = v.color.a; // painted: 0 at the root, 1 at the tip
+  float phase = time*2.1 + dot(v.position.xy, vec2(0.37,0.21)) + 6.283*i.objectSeed;
+  v.position.xy += wind*bend*(0.7 + 0.3*sin(phase));
+}
+```
+
+- `ObjectVertex` runs before `ModelMatrix`, in object space: the deformation turns and
+  scales with the object (a flag waving along its own axis).
+- `WorldVertex` runs after it, in world space: one wind direction for the whole scene,
+  waves that match between neighbouring objects.
+
+| `VertexInput` | |
+|---|---|
+| `objectOrigin`, `objectSeed` | as in `SurfaceInput` |
+| `instanceId` | 0: the stock PBR draws one object at a time |
+
+| `VertexData` | |
+|---|---|
+| `position`, `normal` | object space in `ObjectVertex`, world space in `WorldVertex` |
+| `tangent` | the same space, `w` - handedness |
+| `uv0`, `uv1`, `color` | `color` is linear |
+
+Declare the inputs the function reads (`#pragma inputs(...)`); fields of undeclared
+inputs may be zero. The changed values go to the fragment stage: the position, the
+normal, the UV and the color that `Surface` and the stock shading see.
+
+The shadow depth pass runs the same functions, so the shadow moves with the mesh: draw
+it with the same `UsePBR(custom)` and values. The shadow map lookup uses the moved
+position too.
+
+Each stage compiles the whole customization except the bodies of the other stage's
+functions: `Surface` may use `fwidth` next to a `WorldVertex`. Helper functions are
+compiled in both stages, so fragment-only built-ins (`dFdx`, `fwidth`, `gl_FragCoord`)
+belong inside `Surface` or `Coverage`.
+
+The engine does not cull meshes by their bounds yet. A game that culls by
+`TModelAsset.Bounds` itself has to widen them by the largest displacement.
+
 Rules:
 
 - `UsePBR(custom)` starts a binding. Values from `SetUniform` and samplers from
@@ -205,10 +255,11 @@ Rules:
 - Changing a value does not build a program; the program depends on the mesh layout, the
   material features (maps, cutout, shadows) and the customization.
 - Names starting with `eng` followed by a capital letter are reserved for the engine.
-  `Create` raises an exception for them, for an unknown input and for a source without
-  `Surface` or `Coverage`. A GLSL error names the customization, the pass and its lines.
+  `Create` raises an exception for them, for an unknown input, for a function defined
+  twice and for a source without any of the functions. A GLSL error names the customization, the pass and its lines.
 - Stages 0..15 of `UseTexture` are free: the PBR samples its own maps from engine units.
-- The shadow depth pass ignores `Surface`; it runs `Coverage` for Cutout materials.
+- The shadow depth pass ignores `Surface`; it runs the vertex functions, and `Coverage`
+  for Cutout materials.
 - Create a customization once (it is a `TNamedObject`, the name is unique) and free it
   when no longer drawn.
 

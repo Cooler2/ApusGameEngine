@@ -8,7 +8,8 @@ mechanical renames of both.
 
 ## Stock PBR customization (2026-12-05)
 
-- New: `TShaderCustomization` (GLSL with `Surface` and/or `Coverage` functions) and
+- New: `TShaderCustomization` (GLSL with `Surface`, `Coverage`, `ObjectVertex` and
+  `WorldVertex` functions) and
   `shader.UsePBR(custom)`. See [Stock materials](manual/model_materials.md#customizing-the-surface).
 - The stock PBR program names its own uniforms and functions with the `eng` prefix
   (`engBaseColor`, `engLightDir`, `engShadowMap`...). Only code that reads the generated

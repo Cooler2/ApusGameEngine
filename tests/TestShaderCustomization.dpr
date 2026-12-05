@@ -1,4 +1,4 @@
-// Stock PBR customization (R-41): the Surface and Coverage hooks, their inputs, binding values,
+// Stock PBR customization (R-41): the Surface, Coverage and vertex hooks, their inputs, binding values,
 // diagnostics and the return to the stock shader.
 // Requires a GL window: the smoke suites only compile it, run it locally.
 {$APPTYPE CONSOLE}
@@ -336,6 +336,22 @@ begin
   Check(pos('Customization "broken"',msg)>0,'compile error names the customization: '+msg);
   Check(pos('3: ',msg)>0,'compile error shows the customization line: '+msg);
  finally c.Free; end;
+ c:=Customization('brokenVertex','// line 1'#10+'// line 2'#10+
+  'void WorldVertex(in VertexInput i, inout VertexData v) {'#10+'  v.position += undefinedName;'#10+'}');
+ msg:='';
+ try
+  try
+   DrawQuad(quadUV,c,false);
+  except
+   on e:Exception do begin
+    msg:=e.Message;
+    shader.UsePBR;
+    gfx.EndPaint;
+   end;
+  end;
+  Check(pos('Customization "brokenVertex"',msg)>0,'vertex compile error names the customization: '+msg);
+  Check(pos('4: ',msg)>0,'vertex compile error shows the customization line: '+msg);
+ finally c.Free; end;
  // back to stock
  c:=Customization('back','void Surface(in SurfaceInput i, inout SurfaceData s) { s.baseColor = vec3(1.0,0.0,0.0); }');
  try
@@ -375,7 +391,20 @@ begin
  finally c.Free; end;
  Expect('badInput','#pragma inputs(uv2)'#10'void Surface(in SurfaceInput i, inout SurfaceData s) {}','unknown input "uv2"');
  Expect('noHooks','void main2() {}','no hook functions');
- Expect('vertex','void ObjectVertex(inout vec3 p) {}','ObjectVertex is not supported yet');
+ Expect('composite','void CompositeColor(inout vec4 c) {}','CompositeColor is not supported yet');
+ Expect('twice','void Surface(in SurfaceInput i, inout SurfaceData s) {}'#10+
+  'void Surface(in SurfaceInput i, inout SurfaceData s) {}','defined twice');
+ c:=Customization('stages','void Surface(in SurfaceInput i, inout SurfaceData s);'#10+
+  'void WorldVertex(in VertexInput i, inout VertexData v) { v.position.z += 1.0; }'#10+
+  'void Coverage(in CoverageInput i, inout float alpha) { alpha *= 0.5; }');
+ try
+  Check(c.hooks=[shWorldVertex,shCoverage],'a prototype is not a definition');
+  Check((pos('v.position',c.StageCode([shWorldVertex]))>0) and (pos('alpha *=',c.StageCode([shWorldVertex]))=0),
+    'vertex stage code');
+  Check((pos('v.position',c.StageCode([shCoverage]))=0) and (pos('alpha *=',c.StageCode([shCoverage]))>0),
+    'fragment stage code');
+  Check(length(c.StageCode([]))=length(c.code),'stage code keeps positions');
+ finally c.Free; end;
  Expect('reserved','uniform float engTint;'#10'void Surface(in SurfaceInput i, inout SurfaceData s) {}','"engTint"');
  EndTest;
 end;
@@ -466,6 +495,149 @@ begin
  EndTest;
 end;
 
+type
+ TBlob=record count:integer; x,y:single; end;
+
+// Non-black pixels: count and centre
+function Blob(const p:TPixels):TBlob;
+var x,y:integer;
+begin
+ result.count:=0; result.x:=0; result.y:=0;
+ for y:=0 to RT_SIZE-1 do
+  for x:=0 to RT_SIZE-1 do
+   if p[y*RT_SIZE+x]<>$FF000000 then begin
+    inc(result.count);
+    result.x:=result.x+x;
+    result.y:=result.y+y;
+   end;
+ if result.count>0 then begin
+  result.x:=result.x/result.count;
+  result.y:=result.y/result.count;
+ end;
+end;
+
+procedure TestVertexHooks;
+const
+ EMPTY_VERTEX='void ObjectVertex(in VertexInput i, inout VertexData v) {}'#10+
+  'void WorldVertex(in VertexInput i, inout VertexData v) {}';
+ OBJECT_SHIFT='uniform float shift;'#10+
+  'void ObjectVertex(in VertexInput i, inout VertexData v) { v.position.x += shift; }';
+ WORLD_SHIFT='uniform float shift;'#10+
+  'void WorldVertex(in VertexInput i, inout VertexData v) { v.position.x += shift; }';
+var
+ empty,objShift,worldShift,lift,blue,both:TShaderCustomization;
+ stock,custom,lit,shadowed:TPixels;
+ b0,b1:TBlob;
+ centre:integer;
+ rotZ:TMat4;
+ function DrawOccluder(custom:TShaderCustomization;shift:single;rotated:boolean):TBlob;
+ begin
+  BeginScene(false);
+  if rotated then transform.SetObj(rotZ);
+  shader.UsePBR(custom);
+  shader.Material(material);
+  if custom<>nil then shader.SetUniform('shift',shift);
+  occluder.Draw;
+  transform.ResetObj;
+  result:=Blob(EndScene);
+ end;
+ // Shadow map of the occluder alone, drawn with a customization
+ procedure ShadowMapWith(custom:TShaderCustomization;shift:single;mesh:TGpuMesh);
+ begin
+  gfx.BeginPaint(shadowMap);
+  try
+   gfx.target.Clear(0,1);
+   gfx.target.SetDepthMode(TDepthTest.Less,TDepthWrite.On);
+   gfx.SetCullMode(TCullMode.DrawAll);
+   shader.Shadow(shadowDepthPass);
+   transform.SetCamera(SUN*single(5.0),Vec3(0,0,0),Vec3(0,1,0));
+   transform.Orthographic(SHADOW_SIZE/4,1,10);
+   transform.ResetObj;
+   shader.UsePBR(custom);
+   shader.Material(material);
+   shader.SetUniform('shift',shift);
+   mesh.Draw;
+  finally
+   gfx.EndPaint;
+   shader.Shadow(shadowDisabled);
+   shader.UsePBR;
+  end;
+ end;
+begin
+ StartTest('Vertex hooks');
+ centre:=RT_SIZE*RT_SIZE div 2+RT_SIZE div 2;
+ rotZ:=TMat4.RotationZ(Pi/2);
+ empty:=nil; objShift:=nil; worldShift:=nil; lift:=nil; blue:=nil; both:=nil;
+ try
+  empty:=Customization('emptyVertex',EMPTY_VERTEX);
+  objShift:=Customization('objectShift',OBJECT_SHIFT);
+  worldShift:=Customization('worldShift',WORLD_SHIFT);
+  // empty hooks: the stock result
+  RenderShadowMap;
+  stock:=DrawQuad(quadUV,nil,true);
+  custom:=DrawQuad(quadUV,empty,true);
+  Check(MaxDiff(stock,custom)<=1,'lit and shadowed: max diff '+IntToStr(MaxDiff(stock,custom)));
+  stock:=DrawQuad(quadTangent,nil,false,checker);
+  custom:=DrawQuad(quadTangent,empty,false,checker);
+  Check(MaxDiff(stock,custom)<=1,'color map, tangents: max diff '+IntToStr(MaxDiff(stock,custom)));
+  stock:=DrawQuad(quadColor,nil,false);
+  custom:=DrawQuad(quadColor,empty,false);
+  Check(MaxDiff(stock,custom)<=1,'vertex color: max diff '+IntToStr(MaxDiff(stock,custom)));
+  // ObjectVertex moves along the object's axis, WorldVertex along the world's
+  b0:=DrawOccluder(nil,0,false);
+  Check((b0.count>20) and (b0.count<RT_SIZE*RT_SIZE div 2),'occluder visible: '+IntToStr(b0.count));
+  b1:=DrawOccluder(objShift,0.25,false);
+  Check((abs(b1.x-b0.x)>2) and (abs(b1.y-b0.y)<0.5),'ObjectVertex, not rotated: moves along X');
+  b1:=DrawOccluder(objShift,0.25,true);
+  Check((abs(b1.x-b0.x)<0.5) and (abs(b1.y-b0.y)>2),'ObjectVertex, rotated: moves with the object');
+  b1:=DrawOccluder(worldShift,0.25,true);
+  Check((abs(b1.x-b0.x)>2) and (abs(b1.y-b0.y)<0.5),'WorldVertex, rotated: moves along world X');
+  Check(b1.count=b0.count,'the same size');
+  // the depth pass runs the hooks: a moved occluder casts its shadow elsewhere
+  lit:=DrawQuad(quadUV,nil,false);
+  ShadowMapWith(worldShift,0,occluder);
+  shadowed:=DrawQuad(quadUV,nil,true);
+  Check(Channel(shadowed[centre],2)<Channel(lit[centre],2),'the occluder casts a shadow');
+  ShadowMapWith(worldShift,5,occluder);
+  custom:=DrawQuad(quadUV,nil,true);
+  Check(MaxDiff(custom,lit)<=1,'a moved occluder: the shadow moves too');
+  // a surface lifted towards the light does not shadow itself
+  lift:=Customization('lift','uniform float shift;'#10+
+   'void WorldVertex(in VertexInput i, inout VertexData v) { v.position += v.normal*shift; }');
+  ShadowMapWith(lift,0.5,quadUV);
+  BeginScene(true);
+  shader.UsePBR(lift);
+  shader.Material(material);
+  shader.SetUniform('shift',0.5);
+  quadUV.Draw;
+  shadowed:=EndScene;
+  BeginScene(false);
+  shader.UsePBR(lift);
+  shader.Material(material);
+  shader.SetUniform('shift',0.5);
+  quadUV.Draw;
+  custom:=EndScene;
+  Check(MaxDiff(shadowed,custom)<=1,'shadow lookup uses the moved position: max diff '+IntToStr(MaxDiff(shadowed,custom)));
+  // outputs come from the final values
+  blue:=Customization('blue','#pragma inputs(color)'#10+
+   'void ObjectVertex(in VertexInput i, inout VertexData v) { v.color = vec4(0.0,0.0,1.0,1.0); }');
+  custom:=DrawQuad(quadColor,blue,false);
+  Check((Channel(custom[centre],0)>Channel(custom[centre],2)+50),'vertex color from ObjectVertex: '+
+    IntToHex(custom[centre],8));
+  // a Surface with derivatives next to a vertex hook: each stage gets its own bodies
+  both:=Customization('bothStages','#pragma inputs(uv0)'#10+
+   'void WorldVertex(in VertexInput i, inout VertexData v) {}'#10+
+   'void Surface(in SurfaceInput i, inout SurfaceData s) { s.roughness += fwidth(i.uv0.x)*0.0; }');
+  stock:=DrawQuad(quadUV,nil,false);
+  custom:=DrawQuad(quadUV,both,false);
+  Check(MaxDiff(stock,custom)<=1,'fwidth in Surface with a vertex hook');
+  Check(not HasIssue('Shift"') and not HasIssue('"lift"'),'nothing reported');
+ finally
+  empty.Free; objShift.Free; worldShift.Free; lift.Free; blue.Free; both.Free;
+ end;
+ EndTest;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
  inherited;appSetup.title:='TestShaderCustomization';requestBackend.graphicsAPI:=gaOpenGL2;
@@ -498,6 +670,7 @@ begin
    TestInputs;
    TestBindingValues;
    TestCoverage;
+   TestVertexHooks;
    TestDiagnostics;
   finally
    quadUV.Free;quadColor.Free;quadTangent.Free;occluder.Free;

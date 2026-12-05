@@ -205,8 +205,10 @@ interface
  TShaderHook=(shSurface,shCoverage,shObjectVertex,shWorldVertex,shCompositeColor);
  TShaderHooks=set of TShaderHook;
 
- // Customization of a stock shader: GLSL source with hook functions (manual: ch29).
+ // Customization of a stock shader: GLSL source with hook functions (manual: model_materials).
  // Inputs come from "#pragma inputs(uv0, color)", hooks are found by their definitions.
+ // Each shader stage gets the whole source except the bodies of the other stage's hooks:
+ // helper functions are compiled in both stages.
  // Immutable after creation, safe to share between render threads.
  // Raises EError on invalid source: unknown input, no hooks, a hook not supported yet,
  // an identifier with the reserved "eng" prefix. The name must be unique (TNamedObject).
@@ -216,6 +218,7 @@ interface
   fSource,fCode:String8;
   fInputs:TShaderInputs;
   fHooks:TShaderHooks;
+  fBodies:array[TShaderHook] of record first,last:integer; end; // braces of each hook body in fCode
   class function ClassHash:pointer; override;
   procedure Parse(const name:String8);
  public
@@ -226,6 +229,8 @@ interface
   property code:String8 read fCode; // source for the compiler: engine directives blanked, lines kept
   property inputs:TShaderInputs read fInputs;
   property hooks:TShaderHooks read fHooks;
+  // The code for one shader stage: bodies of the hooks not in "stage" are blanked, lines kept
+  function StageCode(stage:TShaderHooks):String8;
  end;
 
  const
@@ -892,10 +897,45 @@ procedure TShaderCustomization.Parse(const name:String8);
  var
   text,ident,prev:String8;
   i,j,n,lineStart:integer;
-  hook:TShaderHook;
  procedure Fail(const msg:String8);
   begin
    raise EError.Create('Shader customization "%s": %s',[name,msg]);
+  end;
+ // Position of the bracket that closes the one at "start" (0 - none)
+ function Closing(start:integer;open,close:AnsiChar):integer;
+  var
+   depth,k:integer;
+  begin
+   depth:=0;
+   for k:=start to n do
+    if text[k]=open then inc(depth)
+    else
+    if text[k]=close then begin
+     dec(depth);
+     if depth=0 then exit(k);
+    end;
+   result:=0;
+  end;
+ // "void Name(...) {": a hook definition; a prototype ("...);") is not
+ procedure HookDefinition(const ident:String8;paren:integer);
+  var
+   hook:TShaderHook;
+   k,last:integer;
+  begin
+   for hook:=low(TShaderHook) to high(TShaderHook) do
+    if ident=SHADER_HOOK_NAMES[hook] then begin
+     k:=Closing(paren,'(',')');
+     if k=0 then exit;
+     inc(k);
+     while (k<=n) and (text[k] in [' ',#9,#10,#13]) do inc(k);
+     if (k>n) or (text[k]<>'{') then exit;
+     last:=Closing(k,'{','}');
+     if last=0 then Fail(ident+': no closing brace');
+     if hook in fHooks then Fail(ident+' is defined twice');
+     include(fHooks,hook);
+     fBodies[hook].first:=k;
+     fBodies[hook].last:=last;
+    end;
   end;
  // "#pragma inputs(a, b)" on the line [lineStart..i-1]: parse and blank it in the code
  procedure ParseDirective(lineEnd:integer);
@@ -962,9 +1002,7 @@ procedure TShaderCustomization.Parse(const name:String8);
     if prev='void' then begin
      i:=j;
      while (i<=n) and (text[i] in [' ',#9,#10,#13]) do inc(i);
-     if (i<=n) and (text[i]='(') then
-      for hook:=low(TShaderHook) to high(TShaderHook) do
-       if ident=SHADER_HOOK_NAMES[hook] then include(fHooks,hook);
+     if (i<=n) and (text[i]='(') then HookDefinition(ident,i);
     end;
     prev:=ident;
     i:=j;
@@ -979,9 +1017,21 @@ procedure TShaderCustomization.Parse(const name:String8);
   end;
   if fHooks=[] then
    Fail('no hook functions (void Surface(...) etc.)');
-  for hook:=shObjectVertex to high(TShaderHook) do
-   if hook in fHooks then
-    Fail(SHADER_HOOK_NAMES[hook]+' is not supported yet');
+  if shCompositeColor in fHooks then
+   Fail(SHADER_HOOK_NAMES[shCompositeColor]+' is not supported yet');
+ end;
+
+function TShaderCustomization.StageCode(stage:TShaderHooks):String8;
+ var
+  hook:TShaderHook;
+  k:integer;
+ begin
+  result:=fCode;
+  if fHooks-stage=[] then exit;
+  UniqueString(result);
+  for hook in fHooks-stage do
+   for k:=fBodies[hook].first+1 to fBodies[hook].last-1 do
+    if not (result[k] in [#10,#13]) then result[k]:=' ';
  end;
 
 { TVertexBuffer }
