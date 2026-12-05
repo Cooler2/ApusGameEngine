@@ -80,6 +80,10 @@ function listen(s: TNativeSocket; backlog: LongInt): LongInt;
 function accept(s: TNativeSocket; addr: PSockAddr; addrlen: PLongInt): TNativeSocket;
 function recv(s: TNativeSocket; var buf; len: NativeUInt; flags: LongInt): LongInt;
 function send(s: TNativeSocket; const buf; len: NativeUInt; flags: LongInt): LongInt;
+// Datagram I/O. recvfrom returns the source address and updates addrlen.
+// Both calls return the transferred size or SOCKET_ERROR (see WSAGetLastError).
+function recvfrom(s:TNativeSocket;var buf;len:LongInt;addr:PSockAddr;var addrlen:LongInt):LongInt;
+function sendto(s:TNativeSocket;const buf;len:LongInt;addr:PSockAddr;addrlen:LongInt):LongInt;
 function ioctlsocket(s: TNativeSocket; cmd: LongInt; var arg: Cardinal): LongInt;
 function select(nfds: LongInt; readfds, writefds, exceptfds: PFDSet; timeout: PTimeVal): LongInt;
 function WSAGetLastError: LongInt;
@@ -106,6 +110,8 @@ uses Apus.Conv;
 function _bind(s:TNativeSocket; name:PSockAddr; namelen:Integer): Integer; stdcall; external 'ws2_32.dll' name 'bind';
 function _connect(s:TNativeSocket; name:PSockAddr; namelen:Integer): Integer; stdcall; external 'ws2_32.dll' name 'connect';
 function _WSAAccept(s:TNativeSocket; addr:PSockAddr; addrlen:PLongint; lpfnCondition:Pointer; dwCallbackData:UIntPtr):TNativeSocket; stdcall; external 'ws2_32.dll' name 'WSAAccept';
+function _recvfrom(s:TNativeSocket;buf:Pointer;len,flags:Integer;addr:PSockAddr;var addrlen:Integer):Integer; stdcall; external 'ws2_32.dll' name 'recvfrom';
+function _sendto(s:TNativeSocket;buf:Pointer;len,flags:Integer;addr:PSockAddr;addrlen:Integer):Integer; stdcall; external 'ws2_32.dll' name 'sendto';
 function _setsockopt(s:TNativeSocket; level,optname:Integer; optval:Pointer; optlen:Integer):Integer; stdcall; external 'ws2_32.dll' name 'setsockopt';
 {$ENDIF}
 
@@ -166,6 +172,30 @@ begin
   result:=WinSock2.send(s,buf,len,flags);
   {$ELSE}
   result:=fpSend(s,@buf,len,flags);
+  {$ENDIF}
+end;
+
+function recvfrom(s:TNativeSocket;var buf;len:LongInt;addr:PSockAddr;var addrlen:LongInt):LongInt;
+{$IFNDEF MSWINDOWS}
+var
+  size:TSockLen;
+{$ENDIF}
+begin
+  {$IFDEF MSWINDOWS}
+  result:=_recvfrom(s,@buf,len,0,addr,addrlen);
+  {$ELSE}
+  size:=addrlen;
+  result:=fpRecvFrom(s,@buf,len,0,addr,@size);
+  addrlen:=size;
+  {$ENDIF}
+end;
+
+function sendto(s:TNativeSocket;const buf;len:LongInt;addr:PSockAddr;addrlen:LongInt):LongInt;
+begin
+  {$IFDEF MSWINDOWS}
+  result:=_sendto(s,@buf,len,0,addr,addrlen);
+  {$ELSE}
+  result:=fpSendTo(s,@buf,len,0,addr,addrlen);
   {$ENDIF}
 end;
 
