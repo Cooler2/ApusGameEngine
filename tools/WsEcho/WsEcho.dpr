@@ -1,9 +1,14 @@
-﻿// WebSocket echo peer for conformance tests (Autobahn TestSuite) and manual checks from a browser.
+﻿// WebSocket echo peer for conformance tests (Autobahn TestSuite) and checks from a browser.
 // Every Text/Binary message is sent back as it came.
 // Usage:
-//   WsEcho [port] [-all]
+//   WsEcho [port] [-all] [-ping ms]
 //     a server on Apus.HttpServer; port - default 9001; -all - listen on all interfaces
-//     (default: 127.0.0.1 only). Runs until killed (Ctrl+C).
+//     (default: 127.0.0.1 only); -ping - server ping after ms of silence, the pong is expected
+//     within the same time (default: the server's 30 s and 15 s). Runs until killed (Ctrl+C).
+//     http://127.0.0.1:9001/ opens echo.html: browser tests against this server.
+//     Paths of the page: /info - settings for it, /report - it posts the results here (printed).
+//     WebSocket paths: /small - message limit 1024, /reject - answered with 403,
+//     /proto - selects the first subprotocol offered, any other - plain echo.
 //   WsEcho -client ws://host:port [agent]
 //     a client on Apus.WSClient against the Autobahn fuzzingserver: runs every case it offers,
 //     then asks it to write the report. agent - the name in the report, default ApusWsClient
@@ -11,7 +16,7 @@ program WsEcho;
 {$APPTYPE CONSOLE}
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
-  SysUtils, Apus.Core, Apus.WebSocket, Apus.HttpServer, Apus.WSClient;
+  SysUtils, Apus.Core, Apus.Strings, Apus.Files, Apus.WebSocket, Apus.HttpServer, Apus.WSClient;
 
 type
   TEcho=class
@@ -24,13 +29,51 @@ type
 var
   server:THttpServer;
   echo:TEcho;
+  pingMs:integer; // -ping, 0 - server defaults
+
+// echo.html: next to the executable, or in tools/WsEcho when it runs from bin64/ or bin/
+function LoadPage(out page:String8):boolean;
+var
+  dir,fname:String8;
+begin
+  dir:=Files.GetPath(String8(ParamStr(0)));
+  fname:=dir+'echo.html';
+  if not Files.Exists(fname) then fname:=dir+'../tools/WsEcho/echo.html';
+  result:=Files.Exists(fname);
+  if result then page:=Files.LoadAsString(fname);
+end;
 
 procedure TEcho.OnRequest(ctx:THttpContext);
+var
+  protocol,page:String8;
+  maxSize:integer;
 begin
-  if ctx.IsWebSocket then
-    ctx.AcceptWebSocket
+  if ctx.IsWebSocket then begin
+    if ctx.uri='reject' then begin
+      ctx.RespondError('403 Forbidden');
+      exit;
+    end;
+    protocol:='';
+    if (ctx.uri='proto') and (ctx.Header('Sec-WebSocket-Protocol')<>'') then
+      protocol:=ctx.Header('Sec-WebSocket-Protocol').Split(',')[0].Trim;
+    maxSize:=0;
+    if ctx.uri='small' then maxSize:=1024;
+    if ctx.AcceptWebSocket(protocol,maxSize) and (pingMs>0) then
+      server.WebSocket(ctx.Handle).pongTimeout:=pingMs;
+  end else
+  if (ctx.uri='') or (ctx.uri='index.html') then begin
+    if LoadPage(page) then ctx.Respond(page,'text/html; charset=utf-8')
+    else ctx.Respond('Apus WebSocket echo server (echo.html not found)');
+  end else
+  if ctx.uri='info' then
+    ctx.Respond('{"ping":'+IntToStr(pingMs)+'}','application/json')
   else
-    ctx.Respond('Apus WebSocket echo server');
+  if ctx.uri='report' then begin
+    writeln(ctx.Param('text'));
+    Flush(Output); // stdout may be a file: the report must show up at once
+    ctx.Respond('ok');
+  end else
+    ctx.RespondError('404 Not Found');
 end;
 
 procedure TEcho.OnWsMessage(handle:THttpReqHandle;const msg:TWsMessage);
@@ -57,6 +100,7 @@ begin
   server.wsMaxMessageSize:=64 shl 20;
   server.wsMaxSendQueue:=128 shl 20;
   server.requestPenalty:=0;
+  if pingMs>0 then server.wsPingInterval:=pingMs;
   server.onRequest:=echo.OnRequest;
   server.onWsMessage:=echo.OnWsMessage;
   writeln('WebSocket echo on port ',port,BoolToStr(bindAll,' (all interfaces)',' (127.0.0.1)'));
@@ -133,8 +177,16 @@ begin
   end;
   port:=9001;
   bindAll:=false;
-  for i:=1 to ParamCount do
+  pingMs:=0;
+  i:=1;
+  while i<=ParamCount do begin
     if ParamStr(i)='-all' then bindAll:=true
-    else port:=StrToIntDef(ParamStr(i),port);
+    else if ParamStr(i)='-ping' then begin
+      inc(i);
+      pingMs:=StrToIntDef(ParamStr(i),0);
+    end else
+      port:=StrToIntDef(ParamStr(i),port);
+    inc(i);
+  end;
   RunServer(port,bindAll);
 end.

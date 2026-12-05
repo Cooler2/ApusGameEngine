@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Apus WebSocket: browser check</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 24px; max-width: 900px; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: 3px 8px; border-bottom: 1px solid #ddd; vertical-align: top; }
+  td.res { width: 3em; font-weight: bold; }
+  td.ms { width: 5em; text-align: right; color: #666; }
+  .ok { color: #080; } .fail { color: #c00; } .skip { color: #888; }
+  #summary { font-size: 16px; font-weight: bold; margin: 12px 0; }
+  #log { height: 160px; overflow: auto; background: #f4f4f4; padding: 6px; font: 12px monospace; }
+  input[type=text] { width: 60%; }
+</style>
+</head>
+<body>
+<h2>Apus WebSocket: browser check</h2>
+<p>Tests of the browser's WebSocket against WsEcho (Apus.HttpServer). They run on page load;
+the results are also posted to the server, which prints them.</p>
+<div id="summary">Running...</div>
+<table id="results"></table>
+<p><button id="rerun">Run again</button></p>
+
+<h3>Manual</h3>
+<p><input type="text" id="msg" value="Hello, Apus!"> <button id="send">Send</button>
+  <button id="connect">Connect</button> <button id="close">Close</button></p>
+<div id="log"></div>
+
+<script>
+'use strict';
+// ws:// next to the page (wss:// when the page came over https, e.g. through a TLS proxy)
+const base = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host +
+  location.pathname.replace(/[^\/]*$/, '');
+
+function connect(path, protocols) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(base + path, protocols);
+    ws.binaryType = 'arraybuffer';
+    const q = [], waiters = [];
+    let closeEvent = null;
+    ws.closed = new Promise(res => ws.addEventListener('close', e => {
+      closeEvent = e;
+      for (const w of waiters.splice(0)) w.reject(new Error('closed: ' + e.code + ' ' + e.reason));
+      res(e);
+    }));
+    ws.addEventListener('message', e => {
+      if (waiters.length) waiters.shift().resolve(e.data); else q.push(e.data);
+    });
+    // the next message, in order of arrival
+    ws.next = (ms = 10000) => {
+      if (q.length) return Promise.resolve(q.shift());
+      if (closeEvent) return Promise.reject(new Error('closed: ' + closeEvent.code));
+      return new Promise((resolve, reject) => {
+        const w = { resolve, reject };
+        waiters.push(w);
+        setTimeout(() => {
+          const i = waiters.indexOf(w);
+          if (i >= 0) { waiters.splice(i, 1); reject(new Error('no message in ' + ms + ' ms')); }
+        }, ms);
+      });
+    };
+    ws.addEventListener('open', () => resolve(ws));
+    ws.addEventListener('error', () => reject(new Error('connection failed')));
+  });
+}
+
+function check(cond, what) { if (!cond) throw new Error(what); }
+function delay(ms) { return new Promise(res => setTimeout(res, ms)); }
+function timeout(promise, ms, what) {
+  return Promise.race([promise, delay(ms).then(() => { throw new Error(what + ': no answer in ' + ms + ' ms'); })]);
+}
+function bytes(n, seed) { // pseudo-random, xorshift32
+  const a = new Uint8Array(n);
+  let x = seed | 1;
+  for (let i = 0; i < n; i++) { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; a[i] = x & 255; }
+  return a;
+}
+function sameBytes(buf, expected) {
+  check(buf instanceof ArrayBuffer, 'expected binary, got ' + typeof buf);
+  const a = new Uint8Array(buf);
+  check(a.length === expected.length, 'length ' + a.length + ', expected ' + expected.length);
+  for (let i = 0; i < a.length; i++)
+    if (a[i] !== expected[i]) throw new Error('byte ' + i + ' differs');
+}
+function sameText(got, expected) {
+  check(typeof got === 'string', 'expected text, got binary');
+  check(got.length === expected.length, 'length ' + got.length + ', expected ' + expected.length);
+  check(got === expected, 'text differs');
+}
+
+let ws, info;
+
+async function echoText(text) { ws.send(text); sameText(await ws.next(30000), text); }
+async function echoBinary(data) { ws.send(data); sameBytes(await ws.next(30000), data); }
+
+const tests = [
+  ['open: no extensions negotiated, no subprotocol', async () => {
+    ws = await connect('');
+    check(ws.extensions === '', 'extensions: ' + ws.extensions);
+    check(ws.protocol === '', 'protocol: ' + ws.protocol);
+  }],
+  ['text', () => echoText('hello')],
+  ['text: UTF-8 (Cyrillic, CJK, emoji)', () => echoText('Привет, мир! 中文 🌍 ✓ é')],
+  ['text: empty', () => echoText('')],
+  ['binary: bytes 0..255', () => echoBinary(Uint8Array.from({ length: 256 }, (_, i) => i))],
+  ['binary: empty', () => echoBinary(new Uint8Array(0))],
+  ['text: 125/126/65535/65536 bytes (length encodings)', async () => {
+    for (const n of [125, 126, 127, 65535, 65536]) await echoText('x'.repeat(n));
+  }],
+  ['text: 1 MB with multibyte characters', () => echoText('abcЖ中🌍'.repeat(1 << 17))],
+  ['binary: 16 MB', () => echoBinary(bytes(16 << 20, 12345))],
+  ['1000 messages in a row: order kept', async () => {
+    for (let i = 0; i < 1000; i++) ws.send('m' + i);
+    for (let i = 0; i < 1000; i++) sameText(await ws.next(), 'm' + i);
+  }],
+  ['text and binary interleaved', async () => {
+    const sent = [];
+    for (let i = 0; i < 200; i++) {
+      const m = i % 2 ? bytes(i * 37, i) : 'msg ' + i + ' ✓';
+      sent.push(m); ws.send(m);
+    }
+    for (const m of sent) {
+      const got = await ws.next();
+      if (typeof m === 'string') sameText(got, m); else sameBytes(got, m);
+    }
+  }],
+  ['idle with server pings: the browser answers them', async () => {
+    if (!info.ping) return 'skipped: run WsEcho with -ping ms';
+    await delay(info.ping * 4); // server pings after ping ms of silence, wants a pong within ping ms
+    check(ws.readyState === WebSocket.OPEN, 'closed by the server');
+    await echoText('still alive');
+  }],
+  ['close 1000 from the browser: clean close', async () => {
+    ws.close(1000, 'bye');
+    const e = await timeout(ws.closed, 5000, 'close');
+    check(e.wasClean, 'not clean');
+    check(e.code === 1000, 'code ' + e.code);
+  }],
+  ['close 4000 with a reason', async () => {
+    const w = await connect('');
+    w.close(4000, 'причина');
+    const e = await timeout(w.closed, 5000, 'close');
+    check(e.wasClean && e.code === 4000, 'code ' + e.code + ', clean ' + e.wasClean);
+  }],
+  ['subprotocol: the server selects the first offered', async () => {
+    const w = await connect('proto', ['v2.apus', 'v1.apus']);
+    check(w.protocol === 'v2.apus', 'protocol: ' + w.protocol);
+    w.send('p'); sameText(await w.next(), 'p');
+    w.close();
+  }],
+  ['message over the limit (1024): the server closes with 1009', async () => {
+    const w = await connect('small');
+    w.send('a'.repeat(1000)); sameText(await w.next(), 'a'.repeat(1000));
+    w.send('b'.repeat(2000));
+    const e = await timeout(w.closed, 5000, 'close');
+    check(e.code === 1009, 'code ' + e.code + ' ' + e.reason);
+  }],
+  ['upgrade rejected with 403: the connection fails', async () => {
+    let opened = false;
+    try { (await connect('reject')).close(); opened = true; } catch (e) { }
+    check(!opened, 'opened');
+  }],
+];
+
+async function run() {
+  const table = document.getElementById('results');
+  const summary = document.getElementById('summary');
+  table.innerHTML = '';
+  summary.textContent = 'Running...';
+  info = await (await fetch('info')).json();
+  let ok = 0, fail = 0, skip = 0;
+  const lines = [];
+  for (const [name, fn] of tests) {
+    const row = table.insertRow();
+    const res = row.insertCell(), cname = row.insertCell(), cms = row.insertCell(), detail = row.insertCell();
+    res.className = 'res'; cms.className = 'ms';
+    cname.textContent = name;
+    const t0 = performance.now();
+    let status, text = '';
+    try {
+      const r = await fn();
+      if (typeof r === 'string') { status = 'skip'; text = r; skip++; } else { status = 'ok'; ok++; }
+    } catch (e) {
+      status = 'fail'; text = e.message; fail++;
+    }
+    const ms = Math.round(performance.now() - t0);
+    res.textContent = status.toUpperCase(); res.className += ' ' + status;
+    cms.textContent = ms + ' ms';
+    detail.textContent = text;
+    lines.push('  ' + status.toUpperCase().padEnd(5) + name + (text ? ' - ' + text : '') + ' (' + ms + ' ms)');
+  }
+  const total = 'Browser: ' + ok + ' OK, ' + fail + ' FAIL, ' + skip + ' skipped';
+  summary.textContent = total;
+  summary.className = fail ? 'fail' : 'ok';
+  const report = navigator.userAgent + '\n' + lines.join('\n') + '\n' + total;
+  try { await fetch('report', { method: 'POST', body: new URLSearchParams({ text: report }) }); } catch (e) { }
+}
+
+// manual
+let manual = null;
+function log(s) { const l = document.getElementById('log'); l.textContent += s + '\n'; l.scrollTop = l.scrollHeight; }
+document.getElementById('connect').onclick = async () => {
+  try {
+    manual = await connect('');
+    log('open');
+    manual.addEventListener('message', e => log('< ' + (typeof e.data === 'string' ? e.data : '[binary ' + e.data.byteLength + ' bytes]')));
+    manual.closed.then(e => log('close ' + e.code + ' ' + e.reason));
+  } catch (e) { log(e.message); }
+};
+document.getElementById('send').onclick = () => {
+  const s = document.getElementById('msg').value;
+  if (manual && manual.readyState === WebSocket.OPEN) { manual.send(s); log('> ' + s); } else log('not connected');
+};
+document.getElementById('close').onclick = () => { if (manual) manual.close(1000, 'manual'); };
+document.getElementById('rerun').onclick = run;
+run();
+</script>
+</body>
+</html>

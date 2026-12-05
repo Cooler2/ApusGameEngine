@@ -325,6 +325,18 @@ The second argument offers subprotocols; the server selects one with
 client would have to fail the connection anyway. Use a subprotocol name to version your
 protocol.
 
+## Checking interoperability
+
+`tools/WsEcho` is an echo server on `THttpServer` (and an echo client on `TWsClient`):
+
+- **Browser:** run `WsEcho -ping 1000` and open `http://127.0.0.1:9001/`. The page
+  (`tools/WsEcho/echo.html`) tests the browser's `WebSocket` against the server: UTF-8 text,
+  binary, all length encodings, 16 MB messages, order, server pings, close codes, a
+  subprotocol, the message limit, a refused upgrade. It also has a box for manual messages.
+  Open it through your proxy to check the proxy configuration as well.
+- **Autobahn TestSuite** (the standard conformance suite, needs Docker):
+  `tools/WsEcho/autobahn/server.sh` and `client.sh`.
+
 ## Known limitations
 
 - No TLS, no permessage-deflate, no client transport (see above).
