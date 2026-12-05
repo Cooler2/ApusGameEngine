@@ -67,13 +67,6 @@ type
   procedure TrackElementBufferBinding(buffer:cardinal);
  end;
 
- // Snapshot of the whole transformation state (see TTransformationAPI.SaveState)
- TTransformState=record
-  view,invView,invVP,obj,base,proj:TMat4d;
-  objBaseIsIdentity:boolean;
-  zMin,zMax,xMax,xMin,yMax,yMin:single;
- end;
-
  // Shared transformation state (model/view/projection) for current render context.
  // Backend-specific renderer reads matrices from here, game code writes camera/object transforms.
  TTransformationAPI=class(TInterfacedObject,ITransformation)
@@ -109,6 +102,7 @@ type
   function GetMVPMatrix:TMat4d;
   function GetProjMatrix:TMat4d;
   function GetViewMatrix:TMat4d;
+  function CameraMatrix:TMat4d;
   function GetObjMatrix:TMat4d;
   function ITransformation.MVPMatrix = GetMVPMatrix;
   function ITransformation.ProjMatrix = GetProjMatrix;
@@ -130,8 +124,7 @@ type
   function Depth(pnt:TVec3):single; overload; // get point depth (i.e. distance along camera view vector)
   function MinDepth:single; inline; // get minimal depth value (zMin)
   function MaxDepth:single; inline; // get maximal depth value (zMax)
-  // Engine-internal: save/restore the complete state (incl. base matrix) around a nested
-  // render pass, since EndPaint leaves the default view instead of the caller's transform
+  // Save/restore the complete state around a nested render pass (see ITransformation)
   function SaveState:TTransformState;
   procedure RestoreState(const st:TTransformState);
  type
@@ -258,6 +251,7 @@ procedure TTransformationAPI.CalcInvVP;
 constructor TTransformationAPI.Create;
  begin
   viewMatrix:=identMat4d;
+  invViewMatrix:=identMat4d;
   objMatrix:=identMat4d;
   baseMatrix:=identMat4d;
   objBaseIsIdentity:=true;
@@ -322,6 +316,11 @@ function TTransformationAPI.GetProjMatrix:TMat4d;
 function TTransformationAPI.GetViewMatrix:TMat4d;
  begin
   result:=viewMatrix;
+ end;
+
+function TTransformationAPI.CameraMatrix:TMat4d;
+ begin
+  result:=invViewMatrix;
  end;
 
 function TTransformationAPI.MaxDepth:single;

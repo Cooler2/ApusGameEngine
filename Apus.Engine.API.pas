@@ -404,6 +404,14 @@ type
   function Prepare(x1,y1,x2,y2:single):boolean; overload;  //< return false if r doesn't intersect the current clipping rect (so no need to draw anything inside r)
  end;
 
+ // Snapshot of the transformation state of the calling thread (ITransformation.SaveState).
+ // Treat it as opaque: fill it only with SaveState and pass it only to RestoreState.
+ TTransformState=record
+  view,invView,invVP,obj,base,proj:TMat4d;
+  objBaseIsIdentity:boolean;
+  zMin,zMax,xMax,xMin,yMax,yMin:single;
+ end;
+
  // Control transformation and projection
  ITransformation=interface
   // Switch to default 2D view (use screen coordinates)
@@ -430,8 +438,11 @@ type
   procedure Orthographic(scale,zMin,zMax:double);
   // Set arbitrary projection matrix
   procedure SetProjection(proj:TMat4d);
-  // Set view transformation matrix (camera position)
-  // View matrix is (R - right, D - down, F - forward, O - origin):
+  // Set the camera pose: a camera space -> world space matrix (the camera placed in the world
+  // like an object, see SetObj). The engine inverts it for rendering.
+  // NOTE: this is the inverse of ViewMatrix; to get back the value passed here use CameraMatrix,
+  // and to restore the whole camera after a nested pass use SaveState/RestoreState.
+  // Rows of the matrix are camera axes and position in world space (R - right, D - down, F - forward, O - origin):
   // Rx Ry Rz
   // Dx Dy Dz
   // Fx Fy Fz
@@ -459,7 +470,13 @@ type
   // Get Model-View-Projection matrix (i.e. transformation from model space to screen space)
   function MVPMatrix:TMat4d;
   function ProjMatrix:TMat4d;
+  // World space -> camera space (the inverse of the camera pose set by SetView/SetCamera).
+  // NOT a valid SetView argument: SetView(ViewMatrix) moves the camera. ViewMatrix*ProjMatrix
+  // maps world space to clip space (e.g. the light matrix for IShader.UseShadowMap).
   function ViewMatrix:TMat4d;
+  // Camera pose: camera space -> world space, the same matrix SetView and SetCamera set,
+  // so SetView(CameraMatrix) changes nothing. Inverse of ViewMatrix.
+  function CameraMatrix:TMat4d;
   function ObjMatrix:TMat4d;
   // Transform point using combined MVP matrix
   function Transform(source:TVec3d):TVec3d; overload;
@@ -476,6 +493,19 @@ type
   function Depth(pnt:TVec3):single; // get point depth (i.e. distance along camera view vector)
   function MinDepth:single; // get minimal depth value (zMin)
   function MaxDepth:single; // get maximal depth value (zMax)
+
+  // Save the transformation state of the calling thread, e.g. before a nested render pass
+  // (BeginPaint/EndPaint into a shadow map or another target), since EndPaint leaves the default
+  // 2D view instead of the caller's transform. The snapshot holds exactly:
+  //  - camera: the view matrix and its inverse (SetView, SetCamera);
+  //  - projection: the matrix and its view volume (Perspective, Orthographic, SetProjection,
+  //    DefaultView), which ProjWidth/ProjHeight, MinDepth/MaxDepth and ViewDir read;
+  //  - base and object matrices (SetBase, SetObj).
+  // It does NOT hold the render target, viewport, clipping, depth/blend/cull modes, lighting,
+  // material, shadow or shader settings: restore those through their own APIs.
+  function SaveState:TTransformState;
+  // Restore a snapshot made by SaveState on the same thread; the next draw uses it
+  procedure RestoreState(const st:TTransformState);
  end;
 
  // Shaders-related API

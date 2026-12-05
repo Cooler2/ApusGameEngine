@@ -103,6 +103,7 @@ run_test tests/TestHttpGameClient.dpr
 run_test tests/TestUdpTransport.dpr
 run_test tests/TestMesh3D.dpr
 run_test tests/TestMeshOps.dpr
+run_test tests/TestTransform.dpr
 run_test tests/TestMeshShapes.dpr
 run_test tests/TestObjMesh.dpr
 run_test tests/TestAemLoader.dpr
