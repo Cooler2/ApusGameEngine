@@ -100,8 +100,8 @@ interface
  function CheckInternetConnection:integer;
 
 implementation
- uses {$IFDEF MSWINDOWS}windows,winsock,{$ELSE}Sockets,BaseUnix,{$ENDIF}
-      {$IFDEF IOS}CFBase,{$ENDIF}SysUtils,Apus.Network,Classes,Apus.EventMan,Apus.Core,Apus.Conv,Apus.Log,Apus.Threads;
+ uses {$IFDEF MSWINDOWS}windows,{$ENDIF}
+      {$IFDEF IOS}Sockets,CFBase,{$ENDIF}SysUtils,Classes,Apus.Socket,Apus.EventMan,Apus.Core,Apus.Conv,Apus.Log,Apus.Threads;
  const
   // Connection statuses
   csIdle = 1; // not connected, no action needed
@@ -134,8 +134,9 @@ implementation
   end;
 
  var
-  udp:UDPSocket2;
+  udp:TSocket; // valid while initialized>0
   initialized:integer; // NetInit nesting count
+  statSent,statReceived,statSentBytes,statReceivedBytes:int64; // since NetInit
   thread:TNetThread;
   critSect:TLock;
   threadSect:TLock; // NetInit/NetDone
@@ -143,11 +144,6 @@ implementation
   MainTimer:cardinal=10000; // offset to leave some room in the past
 
   lastPacketID:cardinal;
-
-  // Address resolution
-  resolveAdr:string;
-  resolvedIP:cardinal;
-  resolvedPort:word;
 
 
   connections:array[0..4095] of TConnection;
@@ -204,6 +200,53 @@ implementation
     raise EError.Create('NET: transport is not initialized, call NetInit first');
   end;
 
+ // Open the transport socket: non-blocking, broadcast allowed, bound to port on all interfaces
+ procedure OpenSocket(port:word);
+  var
+   err:integer;
+  begin
+   try
+    udp:=TSocket.Create(TSocketProto.UDP);
+   except
+    on e:Exception do
+     raise EError.Create('NET: cannot create UDP socket: '+ExceptionMsg(e));
+   end;
+   if not SetBroadcast(udp.sock,true) then begin
+    err:=WSAGetLastError;
+    udp.Close;
+    raise EError.Create('NET: cannot allow broadcast, error '+inttostr(err));
+   end;
+   if not udp.Bind(port,0) then begin
+    err:=udp.lastError;
+    udp.Close;
+    raise EError.Create('NET: cannot bind UDP port '+inttostr(port)+', error '+inttostr(err));
+   end;
+   statSent:=0; statReceived:=0;
+   statSentBytes:=0; statReceivedBytes:=0;
+   Log.Msg('NET: UDP socket bound, port '+inttostr(port));
+  end;
+
+ // Send a datagram; raises EWarning if it was not sent (callers log it)
+ procedure SendPacket(ip:cardinal;port:word;const buf;size:integer);
+  begin
+   if not udp.SendTo(ip,port,buf,size) then
+    raise EWarning.Create('UDP send error '+inttostr(udp.lastError));
+   inc(statSent);
+   inc(statSentBytes,size);
+  end;
+
+ // Receive a datagram: false if there is none, raises EError on a socket error
+ function ReceivePacket(var ip:cardinal;var port:word;var buf;var size:integer):boolean;
+  begin
+   result:=udp.ReceiveFrom(ip,port,buf,size);
+   if result then begin
+    inc(statReceived);
+    inc(statReceivedBytes,size);
+   end else
+   if udp.lastError<>WSAEWOULDBLOCK then
+    raise EError.Create('UDP receive error '+inttostr(udp.lastError));
+  end;
+
  procedure NetInit(port:word);
   begin
    threadSect.Enter;
@@ -213,19 +256,14 @@ implementation
     end;
     critSect.Enter;
     try
-     try
-      udp:=UDPSocket2.Create(port,true);
-     except
-      on e:Exception do
-       raise EError.Create('NET: cannot bind UDP port '+inttostr(port)+': '+ExceptionMsg(e));
-     end;
+     OpenSocket(port);
     finally
      critSect.Leave;
     end;
     try
      thread:=TNetThread.Create(false);
     except
-     FreeAndNil(udp);
+     udp.Close;
      raise;
     end;
     initialized:=1;
@@ -250,7 +288,7 @@ implementation
     FreeAndNil(thread);
     critSect.Enter;
     try
-     FreeAndNil(udp);
+     udp.Close;
      // nothing can be delivered without the thread: connections are closed locally
      for i:=0 to high(connections) do
       if connections[i]<>nil then with connections[i] do
@@ -271,98 +309,36 @@ implementation
 function GetNetStat(ind:integer):int64;
  begin
   result:=0;
-  if udp=nil then exit;
+  if initialized<=0 then exit;
   case ind of
-   1:result:=udp.sent;
-   2:result:=udp.received;
-   3:result:=udp.sentBytes;
-   4:result:=udp.receivedBytes;
+   1:result:=statSent;
+   2:result:=statReceived;
+   3:result:=statSentBytes;
+   4:result:=statReceivedBytes;
   end;
- end;
-
-{$IFDEF UNIX}
-const
-  { Net type }
-  socklib = 'c';
-  { Error constants. Returned by LastError method of THost, TNet}
-
-  NETDB_INTERNAL= -1;       { see errno }
-  NETDB_SUCCESS = 0;        { no problem }
-  HOST_NOT_FOUND= 1;        { Authoritative Answer Host not found }
-  TRY_AGAIN     = 2;        { Non-Authoritive Host not found, or SERVERFAIL }
-  NO_RECOVERY   = 3;        { Non recoverable errors, FORMERR, REFUSED, NOTIMP }
-  NO_DATA       = 4;        { Valid name, no data record of requested type }
-  NO_ADDRESS    = NO_DATA;  { no address, look for MX record }
-
-
-Type
-  { THostEnt Object }
-  THostEnt = record
-    H_Name     : pchar;   { Official name }
-    H_Aliases  : ppchar;  { Null-terminated list of aliases}
-    H_Addrtype : longint;   { Host address type }
-    H_length  : longint;   { Length of address }
-    H_Addr : ppchar;    { null-terminated list of adresses }
-  end;
-  PHostEnt = ^THostEnt;
-
-{ C style calls, linked in from Libc }
-function gethostbyname ( Name : Pchar) : PHostEnt; cdecl; external socklib;
-function inet_addr(addr:PChar):cardinal; cdecl; external socklib;
-{$ENDIF}
-
-procedure ResolveAddress;
- var
-  i:integer;
-  address:string;
-  port:word;
-  ip:cardinal;
-  h:PHostEnt;
-  fl:boolean;
- begin
-  address:=ResolveAdr;
-  port:=0;
-  try
-   i:=pos(':',address);
-   if (i>0) or (pos('.',address)=0) then  begin
-    port:=StrToInt(copy(address,i+1,length(address)-i));
-    SetLength(address,i-1);
-   end;
-   if address<>'' then begin
-    fl:=true;
-    for i:=1 to length(address) do
-     if not (address[i] in ['0'..'9','.']) then fl:=false;
-    if fl then begin
-     address:=address+#0;
-     ip:=inet_addr(@address[1]);
-    end else begin
-     address:=address+#0;
-     Log.Msg('Resolving host address: '+address);
-     // wait for socket initialization
-     for i:=1 to 50 do if udp=nil then sleep(5);
-     sleep(10);
-     h:=GetHostByName(@address[1]);
-     if h=nil then begin
-      ip:=0;
-     end else
-      move(h^.h_addr^[0],ip,4);
-     Log.Msg('Resolved IP: '+Conv.FormatIp(ip));
-    end;
-   end else
-    ip:=$FFFFFFFF;
-  except
-  end;
-  ResolveAdr:='';
-  ResolvedIP:=ip;
-  ResolvedPort:=port;
  end;
 
  procedure GetInternetAddress(adr:string;var ip:cardinal;var port:word);
+  var
+   i:integer;
   begin
-   resolveAdr:=adr;
-   ResolveAddress;
-   ip:=ResolvedIP;
-   port:=ResolvedPort;
+   ip:=0;
+   port:=0;
+   try
+    i:=pos(':',adr);
+    if (i>0) or (pos('.',adr)=0) then begin // "host:port" or just "port"
+     port:=StrToInt(copy(adr,i+1,length(adr)-i));
+     SetLength(adr,i-1);
+    end;
+    if adr<>'' then begin
+     Log.Msg('Resolving host address: '+adr);
+     ip:=ResolveIPv4Address(String8(adr));
+     Log.Msg('Resolved IP: '+Conv.FormatIp(ip));
+    end else
+     ip:=$FFFFFFFF;
+   except
+    on e:Exception do Log.Msg('NET: bad address "'+adr+'": '+ExceptionMsg(e));
+   end;
   end;
 
   { TConnection }
@@ -736,7 +712,7 @@ var
   sendbuf[5]:=0;
   sendbuf[6]:=4;
   try
-   udp.Send(con.remIP,con.remPort,sendbuf,8);
+   SendPacket(con.remIP,con.remPort,sendbuf,8);
   except
    on e:exception do Log.Force('NET: send error #4: '+e.message);
   end;
@@ -769,7 +745,7 @@ begin
    try
     while true do begin
      size:=16500;
-     if not udp.Receive(rem_adr,rem_port,recvbuf,size) then break;
+     if not ReceivePacket(rem_adr,rem_port,recvbuf,size) then break;
      if size<8 then continue;
      move(recvbuf[0],SID,4);
      move(recvbuf[4],pnum,2);
@@ -813,7 +789,7 @@ begin
          move(connections[i].sessID,recvbuf[8],4);
          recvbuf[6]:=2; // accepted
          try
-          udp.Send(rem_adr,rem_port,recvbuf,12);
+          SendPacket(rem_adr,rem_port,recvbuf,12);
          except
           on e:exception do begin
            Log.Force('NET: send error #2: '+e.message);
@@ -848,7 +824,7 @@ begin
         move(connections[j].sessID,recvbuf[8],4);
         recvbuf[6]:=2; // accepted
         try
-         udp.Send(rem_adr,rem_port,recvbuf,12);
+         SendPacket(rem_adr,rem_port,recvbuf,12);
          Log.Msg('NET: acceptance to '+Conv.FormatIp(rem_adr)+':'+inttostr(rem_port)+' conn '+inttostr(j)+' sessID='+inttostr(connections[j].sessID));
         except
          on e:exception do begin
@@ -863,7 +839,7 @@ begin
         recvbuf[2]:=0;
         recvbuf[3]:=0;
         try
-         udp.Send(rem_adr,rem_port,recvbuf,8);
+         SendPacket(rem_adr,rem_port,recvbuf,8);
          Log.Msg('NET: rejection to '+Conv.FormatIp(rem_adr)+':'+inttostr(rem_port));
         except
          on e:exception do begin
@@ -934,7 +910,7 @@ begin
        try
         move(con.remID,recvbuf[0],4);
         recvbuf[6]:=6;
-        udp.Send(rem_adr,rem_port,recvBuf,8);
+        SendPacket(rem_adr,rem_port,recvBuf,8);
         Log.Msg('NET: packet '+inttostr(pnum)+' received from conn: '+
          inttostr(con.sessID and $FFF)+' size '+inttostr(size-8)+#13#10+
          Conv.HexDump(@recvbuf[8],Min(size-8,64)),6);
@@ -1097,7 +1073,7 @@ begin
       j:=length(firstSend.data);
       move(firstSend.data[0],sendBuf[8],j);
       try
-       udp.Send(remIP,remPort,sendBuf,8+j);
+       SendPacket(remIP,remPort,sendBuf,8+j);
       except
        on e:exception do begin
         Log.Force('Send error: '+e.message);
@@ -1176,7 +1152,7 @@ begin
        sendbuf[6]:=1;
        if remIP=0 then remIP:=$FFFFFFFF;
        try
-        udp.Send(remIP,remPort,sendbuf,8);
+        SendPacket(remIP,remPort,sendbuf,8);
         Log.Msg('NET: sending conn '+inttostr(i)+' request to '+Conv.FormatIp(remIP)+':'+inttostr(remPort));
         status:=csConnWait;
        except
@@ -1193,7 +1169,7 @@ begin
         sendbuf[4]:=0;
         sendbuf[5]:=0;
         sendbuf[6]:=4;
-        udp.Send(remIP,remPort,sendbuf,8);
+        SendPacket(remIP,remPort,sendbuf,8);
         Log.Msg('NET: sending conn '+inttostr(i)+' disconnect to '+Conv.FormatIp(remIP)+':'+inttostr(remPort));
        except
         on E:Exception do Log.Force('Error in disconnection: '+e.message);

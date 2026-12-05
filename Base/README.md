@@ -19,7 +19,7 @@ All modules are written in Pascal (compatible with Delphi 12+ and FPC 3.2+).
 | **Specialized** | Crypto, RSA, Database, Translation, HtmlTree, Config, ControlFiles, Publics | Domain-specific modules (`Config`: configuration documents, see `manual/config_files.md`; `ControlFiles`: the CTL2 predecessor; `Publics`: named variables and expression evaluation) |
 | **Auxiliary** | Compress, Huffman, ADPCM, LongMath, RegExpr, SCGI | Compression, codecs, math |
 
-`Network` is deprecated (use `Socket`); it stays only for `Apus.Engine.UdpTransport`.
+The deprecated `Network` (UDP `UDPSocket2`) is in `legacy/Base/`: use `Socket`.
 
 ## Directory Structure
 

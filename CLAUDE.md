@@ -65,7 +65,7 @@ function Foo(const st:UnicodeString):...;
 ```
 This replaces the old `ADDANSI` pattern. Use `{$IFDEF UNICODE}` directly.
 
-### Base Library (`Base/Apus.*.pas`) - 58 modules
+### Base Library (`Base/Apus.*.pas`) - 57 modules
 
 Full table with descriptions: `Base/README.md`; per-module build/test status: `Base/engine5_status.md`.
 
@@ -76,7 +76,7 @@ Full table with descriptions: `Base/README.md`; per-module build/test status: `B
 - **Graphics**: Colors, FastGFX, Images, GfxFormats, GfxFilters, Regions
 - **Text**: UnicodeFont, FreeTypeFont, GlyphCache
 - **Animation**: AnimatedValues, Tweenings
-- **Network**: Socket, TCP, HttpRequests, HttpServer, WebSocket, WSClient, GeoIP (Network - deprecated)
+- **Network**: Socket, TCP, HttpRequests, HttpServer, WebSocket, WSClient, GeoIP
 - **Platform**: Android
 - **Utilities**: Utils, Files, Log, Logging, Threads, WorkPool, Profiling, StackTrace, CPU, MemoryLeakUtils
 - **Specialized**: Crypto, RSA, Database, Translation, HtmlTree, Config, ControlFiles, Publics
@@ -109,7 +109,7 @@ higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintr
 ## Deprecated Code
 
 **To remove/replace:**
-- `Apus.Network.pas` → use `Apus.Socket` (marked deprecated 2023)
+- `Apus.Network.pas` → use `Apus.Socket`; moved to `legacy/Base/` (2026-12-06), `UdpTransport` no longer uses it
 - `Apus.Engine.PainterGL.pas` / `Apus.Engine.PainterGL2.pas` - removed legacy painter backends
 - `Apus.Engine.UdpTransport.pas` - symmetric UDP transport (legacy name: `Apus.Engine.Networking2`)
 - `Apus.Engine.Networking3.pas` - renamed to `Apus.Engine.HttpGameClient`; no compatibility facade

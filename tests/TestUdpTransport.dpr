@@ -7,7 +7,7 @@ uses
   SysUtils,
   Apus.Core,
   Apus.EventMan,
-  Apus.Network,
+  Apus.Socket,
   Apus.Engine.UdpTransport;
 
 {$I ..\Base\tests\Test.inc}
@@ -146,6 +146,42 @@ begin
   EndTest;
 end;
 
+type
+  // Peer side socket: plain UDP over Apus.Socket, bound to the port on all interfaces
+  TPeerSocket=class
+    sock:TSocket;
+    constructor Create(port:word); // raises EError if the port is busy
+    destructor Destroy; override;
+    procedure Send(ip:cardinal;port:word;const buf;size:integer);
+    function Receive(var ip:cardinal;var port:word;var buf;var size:integer):boolean;
+  end;
+
+constructor TPeerSocket.Create(port:word);
+begin
+  sock:=TSocket.Create(TSocketProto.UDP);
+  if not sock.Bind(port,0) then begin
+    sock.Close;
+    raise EError.Create('peer: cannot bind port '+IntToStr(port));
+  end;
+end;
+
+destructor TPeerSocket.Destroy;
+begin
+  sock.Close;
+  inherited;
+end;
+
+procedure TPeerSocket.Send(ip:cardinal;port:word;const buf;size:integer);
+begin
+  if not sock.SendTo(ip,port,buf,size) then
+    raise EError.Create('peer: send error '+IntToStr(sock.lastError));
+end;
+
+function TPeerSocket.Receive(var ip:cardinal;var port:word;var buf;var size:integer):boolean;
+begin
+  result:=sock.ReceiveFrom(ip,port,buf,size);
+end;
+
 { Receive path: a hand-written wire peer talks to the transport over loopback }
 
 const
@@ -167,7 +203,7 @@ type
   end;
 
 var
-  peer:UDPSocket2;
+  peer:TPeerSocket;
   netPort,peerPort:word;
   // filled by event handlers in the network thread
   tagConnected,tagRejected,tagClosed,tagBroken,tagUserMsg:TTag;
@@ -244,7 +280,7 @@ begin
 end;
 
 // from=nil - the main peer socket
-procedure PeerSend(sid:cardinal;pnum:word;cmd:byte;payload:PByte;size:integer;from:UDPSocket2=nil);
+procedure PeerSend(sid:cardinal;pnum:word;cmd:byte;payload:PByte;size:integer;from:TPeerSocket=nil);
 var
   buf:array[0..1499] of byte;
 begin
@@ -258,7 +294,7 @@ begin
 end;
 
 // Wait for a packet with the given command from the transport, return its size (0 - timeout)
-function PeerWait(cmd:byte;var buf:array of byte;from:UDPSocket2=nil):integer;
+function PeerWait(cmd:byte;var buf:array of byte;from:TPeerSocket=nil):integer;
 var
   deadline:int64;
   adr:cardinal;
@@ -278,7 +314,7 @@ begin
 end;
 
 // Connect the peer to an accepting connection, return the connection's session ID (0 - failed)
-function PeerConnect(peerSID:cardinal;from:UDPSocket2=nil):cardinal;
+function PeerConnect(peerSID:cardinal;from:TPeerSocket=nil):cardinal;
 var
   buf:array[0..1499] of byte;
   attempt:integer;
@@ -314,7 +350,7 @@ begin
   SetEventHandler('NET\Conn\ConnectionRejected',OnRejected);
   SetEventHandler('NET\Conn\ConnectionClosed',OnClosed);
   SetEventHandler('NET\Conn\UserMsg',OnUserMsgSignal);
-  peer:=UDPSocket2.Create(peerPort,false);
+  peer:=TPeerSocket.Create(peerPort);
   NetInit(netPort);
   conA:=nil; conC:=nil;
   try
@@ -450,7 +486,7 @@ begin
   SetEventHandler('NET\Conn\UserMsg',OnUserMsgSignal);
   saved:=MaxMessageSize;
   MaxMessageSize:=LIMIT;
-  peer:=UDPSocket2.Create(peerPort,false);
+  peer:=TPeerSocket.Create(peerPort);
   NetInit(netPort);
   con:=nil; con2:=nil; con3:=nil;
   try
@@ -517,7 +553,7 @@ end;
 // Strict bind, readiness on return, unbalanced and immediate stop
 procedure TestLifecycle;
 var
-  holder,probe:UDPSocket2;
+  holder,probe:TPeerSocket;
   con:TConnection;
   port:word;
   failed:boolean;
@@ -537,7 +573,7 @@ begin
 
   // a busy port is an error, not a silent move to another port
   port:=20000+Random(20000);
-  holder:=UDPSocket2.Create(port,false);
+  holder:=TPeerSocket.Create(port);
   try
     failed:=false;
     try
@@ -548,7 +584,7 @@ begin
     Check(failed,'NetInit fails on a busy port');
     probe:=nil;
     try
-      probe:=UDPSocket2.Create(port+100,false);
+      probe:=TPeerSocket.Create(port+100);
     except
     end;
     Check(probe<>nil,'no fallback socket is opened on port+100');
@@ -571,7 +607,7 @@ begin
   end;
   probe:=nil;
   try
-    probe:=UDPSocket2.Create(port,false);
+    probe:=TPeerSocket.Create(port);
   except
   end;
   Check(probe<>nil,'repeated start/stop releases the port');
@@ -597,7 +633,7 @@ end;
 procedure TestSessionIdentity;
 var
   conA,conB,first,second:TConnection;
-  peer2:UDPSocket2;
+  peer2:TPeerSocket;
   r1,r2:integer;
   sidA,sidB:cardinal;
 begin
@@ -606,8 +642,8 @@ begin
   peerPort:=netPort+1;
   tagClosed:=0;
   SetEventHandler('NET\Conn\ConnectionClosed',OnClosed);
-  peer:=UDPSocket2.Create(peerPort,false);
-  peer2:=UDPSocket2.Create(peerPort+1,false);
+  peer:=TPeerSocket.Create(peerPort);
+  peer2:=TPeerSocket.Create(peerPort+1);
   NetInit(netPort);
   conA:=nil; conB:=nil;
   try

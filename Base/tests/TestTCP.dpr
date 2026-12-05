@@ -6,6 +6,7 @@ uses
   Classes,
   Apus.Core,
   Apus.Types,
+  Apus.Socket,
   Apus.TCP;
 
 {$INCLUDE Test.inc}
@@ -205,11 +206,82 @@ begin
   EndTest;
 end;
 
+// Apus.Socket datagram I/O: TSocket.SendTo/ReceiveFrom over loopback
+procedure TestUdpDatagrams;
+const
+  PORT_A=35441;
+  PORT_B=35442;
+  PORT_CLOSED=35443; // nothing listens here
+var
+  a,b:TSocket;
+  msg,buf:array[0..99] of byte;
+  ip,loopback:cardinal;
+  port:word;
+  size,i:integer;
+  ok:boolean;
+
+  // wait for a datagram on a non-blocking socket
+  function Receive(var s:TSocket):boolean;
+  var
+    deadline:int64;
+  begin
+    deadline:=Time.Ticks+2000;
+    repeat
+      size:=Length(buf);
+      result:=s.ReceiveFrom(ip,port,buf,size);
+      if result or (s.lastError<>WSAEWOULDBLOCK) then exit;
+      Time.Sleep(2);
+    until Time.Ticks>deadline;
+  end;
+
+begin
+  StartTest('UDP datagrams');
+  loopback:=htonl(LOCAL_IP);
+  a:=TSocket.Create(TSocketProto.UDP);
+  b:=TSocket.Create(TSocketProto.UDP);
+  try
+    Check(a.Bind(PORT_A) and b.Bind(PORT_B),'bind');
+    Check(SetBroadcast(a.sock,true),'SO_BROADCAST');
+    for i:=0 to High(msg) do msg[i]:=byte(i*7+1);
+
+    size:=Length(buf);
+    Check(not b.ReceiveFrom(ip,port,buf,size) and (b.lastError=WSAEWOULDBLOCK),'no datagram: WOULDBLOCK');
+
+    Check(a.SendTo(loopback,PORT_B,msg,40),'SendTo');
+    Check(Receive(b),'ReceiveFrom');
+    Check((size=40) and CompareMem(@msg,@buf,40),'datagram content');
+    Check((ip=loopback) and (port=PORT_A),'sender address');
+
+    // datagram boundaries are kept
+    Check(a.SendTo(loopback,PORT_B,msg,1) and a.SendTo(loopback,PORT_B,msg[1],77) and
+      a.SendTo(loopback,PORT_B,msg[2],0),'SendTo x3');
+    ok:=Receive(b) and (size=1) and (buf[0]=msg[0]);
+    ok:=ok and Receive(b) and (size=77) and CompareMem(@msg[1],@buf,77);
+    ok:=ok and Receive(b) and (size=0);
+    Check(ok,'one ReceiveFrom per datagram, empty datagram included');
+
+    // a datagram to a closed port must not break the sender: Windows reports the ICMP reply
+    // as WSAECONNRESET on the next receive
+    Check(a.SendTo(loopback,PORT_CLOSED,msg,10),'SendTo a closed port');
+    Time.Sleep(50);
+    size:=Length(buf);
+    Check(not a.ReceiveFrom(ip,port,buf,size) and (a.lastError=WSAEWOULDBLOCK),
+      'unreachable port is not a receive error');
+    Check(b.SendTo(loopback,PORT_A,msg,20) and Receive(a) and (size=20) and (port=PORT_B),
+      'socket works after an unreachable port');
+  finally
+    a.Close;
+    b.Close;
+  end;
+  EndTest;
+end;
+
 begin
   writeln('=== TCP Tests ===');
   writeln;
   try
     TestMultiThreadEcho;
+    TestUdpDatagrams;
 
     writeln;
     if testsFailed=0 then

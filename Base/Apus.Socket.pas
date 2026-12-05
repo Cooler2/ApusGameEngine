@@ -71,6 +71,14 @@ type
    function Bind(port:word;ip:cardinal=LOCAL_IP):boolean;
    function Listen:integer;
    function Accept(out newSocket:TSocket):boolean;
+   // UDP: send a datagram to ip:port (ip in network byte order, port in host order).
+   // false if it wasn't sent whole, see lastError
+   function SendTo(ip:cardinal;port:word;const buf;size:integer):boolean;
+   // UDP: receive a datagram, size: buffer size in, datagram size out; ip:port of the sender
+   // as in SendTo. false if there is no datagram (lastError=WSAEWOULDBLOCK) or on error.
+   // A datagram longer than the buffer is dropped on Windows and truncated on Unix:
+   // use a buffer longer than any expected datagram
+   function ReceiveFrom(var ip:cardinal;var port:word;var buf;var size:integer):boolean;
    procedure Close;
  end;
 
@@ -101,6 +109,8 @@ function SetTcpNoDelay(s:TNativeSocket;enable:boolean):boolean;
 // previous run sit in TIME_WAIT. No-op on Windows: there the option lets another process
 // take a port in use, and TIME_WAIT doesn't block bind anyway
 function SetReuseAddr(s:TNativeSocket):boolean;
+// SO_BROADCAST: allow sending UDP datagrams to a broadcast address. false if it failed
+function SetBroadcast(s:TNativeSocket;enable:boolean):boolean;
 
 implementation
 uses Apus.Conv;
@@ -384,6 +394,18 @@ begin
   {$ENDIF}
 end;
 
+function SetBroadcast(s:TNativeSocket;enable:boolean):boolean;
+var
+  value:LongInt;
+begin
+  value:=ord(enable);
+  {$IFDEF MSWINDOWS}
+  result:=_setsockopt(s,SOL_SOCKET,SO_BROADCAST,@value,sizeof(value))=0;
+  {$ELSE}
+  result:=fpSetSockOpt(s,SOL_SOCKET,SO_BROADCAST,@value,sizeof(value))=0;
+  {$ENDIF}
+end;
+
 function ResolveIPv4Address(address:String8):cardinal;
 var
   {$IFDEF DARWIN}
@@ -481,6 +503,45 @@ begin
   ioctlsocket(s,longint(FIONBIO),arg);
   newSocket.sock:=s;
  end;
+end;
+
+function TSocket.SendTo(ip:cardinal;port:word;const buf;size:integer):boolean;
+var
+ addr:SOCKADDR_IN;
+ res:integer;
+begin
+ fillchar(addr,sizeof(addr),0);
+ addr.sin_family:=PF_INET;
+ addr.sin_port:=htons(port);
+ addr.sin_addr.S_addr:=ip;
+ res:=Apus.Socket.sendto(sock,buf,size,PSockAddr(@addr),sizeof(addr));
+ result:=res=size;
+ if res<0 then lastError:=WSAGetLastError
+  else lastError:=0;
+end;
+
+function TSocket.ReceiveFrom(var ip:cardinal;var port:word;var buf;var size:integer):boolean;
+var
+ addr:SOCKADDR_IN;
+ addrLen,res:LongInt;
+begin
+ repeat
+  addrLen:=sizeof(addr);
+  res:=Apus.Socket.recvfrom(sock,buf,size,PSockAddr(@addr),addrLen);
+  if res>=0 then break;
+  lastError:=WSAGetLastError;
+  {$IFDEF MSWINDOWS}
+  // WSAECONNRESET reports an ICMP "port unreachable" for an earlier datagram sent from this
+  // socket, WSAEMSGSIZE - a dropped datagram longer than the buffer: neither is fatal
+  if (lastError=WinSock2.WSAECONNRESET) or (lastError=WinSock2.WSAEMSGSIZE) then continue;
+  {$ENDIF}
+  exit(false);
+ until false;
+ lastError:=0;
+ size:=res;
+ ip:=addr.sin_addr.S_addr;
+ port:=ntohs(addr.sin_port);
+ result:=true;
 end;
 
 procedure TSocket.Close;

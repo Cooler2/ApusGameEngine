@@ -131,14 +131,13 @@ tests or the engine.
 | `Apus.Logging` | Win/Linux/macOS | - |  |
 | `Apus.LongMath` | Win/Linux/macOS | - |  |
 | `Apus.MemoryLeakUtils` | Win/Linux/macOS | - |  |
-| `Apus.Network` | not in sweep | - | Deprecated (prefer `Apus.Socket`); kept only for `Apus.Engine.UdpTransport`, which `tests/TestUdpTransport` compiles. |
 | `Apus.Profiling` | Win | - | Not built on Linux/macOS: the implementation uses the `Windows` unit. |
 | `Apus.Publics` | Win/Linux/macOS | - |  |
 | `Apus.RSA` | Win/Linux/macOS | - |  |
 | `Apus.RegExpr` | Win/Linux/macOS | - |  |
 | `Apus.Regions` | Win/Linux/macOS | - |  |
 | `Apus.SCGI` | Win/Linux/macOS | - |  |
-| `Apus.Socket` | Win/Linux/macOS | - |  |
+| `Apus.Socket` | Win/Linux/macOS | TestTCP | UDP datagram I/O covered by `TestTCP` (`UDP datagrams`) and `tests/TestUdpTransport`. |
 | `Apus.Spatial` | Win/Linux/macOS | TestSpatial |  |
 | `Apus.StackTrace` | Win/Linux/macOS | - |  |
 | `Apus.Strings` | Win/Linux/macOS | TestStrings, BenchStrings |  |

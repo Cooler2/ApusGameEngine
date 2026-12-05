@@ -4,6 +4,17 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## Socket: UDP datagram I/O (2026-12-06)
+
+- New: `recvfrom`/`sendto` (the BSD-style layer), `TSocket.SendTo`/`ReceiveFrom` (address as
+  `ip`+`port`, `ip` in network byte order) and `SetBroadcast`. `Apus.Socket` now covers what
+  `Apus.Network.UDPSocket2` did.
+- **Moved:** `Apus.Network` -> `legacy/Base/` (it still compiles, but nothing in the engine uses
+  it). Replace `UDPSocket2.Create(port)` with `TSocket.Create(TSocketProto.UDP)` +
+  `Bind(port,0)` (+ `SetBroadcast`), `Send`/`Receive` with `SendTo`/`ReceiveFrom`.
+- `ReceiveFrom` on Windows skips `WSAECONNRESET` (ICMP "port unreachable" for an earlier
+  datagram) and `WSAEMSGSIZE`: `UDPSocket2` reopened the socket on the first one.
+
 ## GfxFormats: image info is returned, `imgInfo` removed (2026-12-02)
 
 - **Removed:** `threadvar imgInfo`. `CheckImageFormat(data,info)` and

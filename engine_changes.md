@@ -6,6 +6,16 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## UdpTransport on Apus.Socket (2026-12-06)
+
+- `Apus.Engine.UdpTransport` no longer uses the deprecated `Apus.Network` (`UDPSocket2`) nor
+  WinSock/libc directly: the socket is `Apus.Socket.TSocket`, address resolution is
+  `ResolveIPv4Address`. The public API and the wire protocol are unchanged.
+- `GetInternetAddress` returns `ip=0` when the address can't be parsed (it was left
+  uninitialized).
+- An ICMP "port unreachable" on Windows no longer makes the transport close and reopen its
+  socket.
+
 ## Stock PBR customization (2026-12-05)
 
 - New: `TShaderCustomization` (GLSL with `Surface`, `Coverage`, `ObjectVertex` and

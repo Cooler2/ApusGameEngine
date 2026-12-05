@@ -35,6 +35,10 @@ For geometry and static 3D content use the engine5 units `Apus.Engine.Mesh`,
 
 ## Base
 
+- `Base/Apus.Network.pas` -> `legacy/Base/`: the old UDP socket (`UDPSocket2`), deprecated since
+  2023. Unlike the units above it still compiles (it needs only `Apus.Core`/`Conv`/`Log`), but
+  `Apus.Engine.UdpTransport` moved to `Base/Apus.Socket` (`TSocket.SendTo`/`ReceiveFrom`) and
+  nothing uses it now.
 - `Base/demo/tcp/TestTCP.dpr` -> `legacy/Base/demo/tcp/`: an old TCP demo on
   `Apus.Common`; `Base/tests/TestTCP.dpr` covers `Apus.TCP` now.
 - `Base/tools/ListFonts` -> `legacy/Base/tools/ListFonts/`: font listing tool on the
