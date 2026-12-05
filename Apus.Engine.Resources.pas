@@ -197,6 +197,44 @@ interface
   class function ClassHash:pointer; override;
  end;
 
+ // Inputs a shader customization reads besides the ones always present
+ // (world position, view direction, normal, object origin and seed)
+ TShaderInput=(siUV0,siUV1,siColor,siTangent);
+ TShaderInputs=set of TShaderInput;
+ // Hook functions a customization may define
+ TShaderHook=(shSurface,shCoverage,shObjectVertex,shWorldVertex,shCompositeColor);
+ TShaderHooks=set of TShaderHook;
+
+ // Customization of a stock shader: GLSL source with hook functions (manual: ch29).
+ // Inputs come from "#pragma inputs(uv0, color)", hooks are found by their definitions.
+ // Immutable after creation, safe to share between render threads.
+ // Raises EError on invalid source: unknown input, no hooks, a hook not supported yet,
+ // an identifier with the reserved "eng" prefix. The name must be unique (TNamedObject).
+ TShaderCustomization=class(TNamedObject)
+ protected
+  fId:integer;
+  fSource,fCode:String8;
+  fInputs:TShaderInputs;
+  fHooks:TShaderHooks;
+  class function ClassHash:pointer; override;
+  procedure Parse(const name:String8);
+ public
+  constructor Create(const name,source:String8);
+  constructor Load(const fileName:String8); // through Files; the name is fileName
+  property id:integer read fId; // unique in the process, never reused, part of the program key
+  property source:String8 read fSource;
+  property code:String8 read fCode; // source for the compiler: engine directives blanked, lines kept
+  property inputs:TShaderInputs read fInputs;
+  property hooks:TShaderHooks read fHooks;
+ end;
+
+ const
+  SHADER_HOOK_NAMES:array[TShaderHook] of String8=
+    ('Surface','Coverage','ObjectVertex','WorldVertex','CompositeColor');
+  SHADER_INPUT_NAMES:array[TShaderInput] of String8=('uv0','uv1','color','tangent');
+  MAX_SHADER_CUSTOMIZATION_ID=32767; // the id takes 15 bits of the program key
+
+ type
  TBufferUsage=(buStatic,   // filled once, used many times
                buDynamic,  // filled many times, used many times
                buTemporary);  // one-time buffer: filled once, used once
@@ -277,6 +315,8 @@ implementation
   texturesHash:TObjectHash;  // Search hash: name->texture
   texFileHash:TObjectMap;    // Search hash: filename->texture
   shadersHash:TObjectHash;   // Search hash: name->shader
+  customizationsHash:TObjectHash; // Search hash: name->shader customization
+  customizationCounter:integer; // last TShaderCustomization.id
   fileImageList:TTextures;   // standalone textures with a load request, see TTexture.fileIndex
   fileImageCount:integer;
   viewLock:TLock;            // file image list and view lists (inner to GLTexMan)
@@ -786,6 +826,163 @@ class function TShader.VectorFromColor3(color:cardinal): TVec3;
   result.z:=c.b/255;
  end;
 
+{ TShaderCustomization }
+
+// Comments replaced by spaces, line breaks kept: positions match the source
+function StripGLSLComments(const src:String8):String8;
+ var
+  i,n:integer;
+ begin
+  result:=src;
+  UniqueString(result);
+  n:=length(result);
+  i:=1;
+  while i<=n do begin
+   if (result[i]='/') and (i<n) and (result[i+1]='/') then begin
+    while (i<=n) and not (result[i] in [#10,#13]) do begin
+     result[i]:=' ';
+     inc(i);
+    end;
+   end else
+   if (result[i]='/') and (i<n) and (result[i+1]='*') then begin
+    while (i<=n) and not ((result[i]='*') and (i<n) and (result[i+1]='/')) do begin
+     if not (result[i] in [#10,#13]) then result[i]:=' ';
+     inc(i);
+    end;
+    if i<=n then result[i]:=' ';
+    if i<n then result[i+1]:=' ';
+    inc(i,2);
+   end else
+    inc(i);
+  end;
+ end;
+
+function IsIdentStart(c:AnsiChar):boolean; inline;
+ begin
+  result:=c in ['A'..'Z','a'..'z','_'];
+ end;
+
+function IsIdentChar(c:AnsiChar):boolean; inline;
+ begin
+  result:=c in ['A'..'Z','a'..'z','_','0'..'9'];
+ end;
+
+class function TShaderCustomization.ClassHash:pointer;
+ begin
+  result:=@customizationsHash;
+ end;
+
+constructor TShaderCustomization.Create(const name,source:String8);
+ begin
+  inherited Create;
+  fSource:=source;
+  Parse(name);
+  fId:=Atomic.Inc(customizationCounter);
+  if fId>MAX_SHADER_CUSTOMIZATION_ID then
+   raise EError.Create('Shader customization "%s": too many customizations',[name]);
+  self.name:=name;
+ end;
+
+constructor TShaderCustomization.Load(const fileName:String8);
+ begin
+  Create(fileName,Files.LoadAsString(fileName));
+ end;
+
+procedure TShaderCustomization.Parse(const name:String8);
+ var
+  text,ident,prev:String8;
+  i,j,n,lineStart:integer;
+  hook:TShaderHook;
+ procedure Fail(const msg:String8);
+  begin
+   raise EError.Create('Shader customization "%s": %s',[name,msg]);
+  end;
+ // "#pragma inputs(a, b)" on the line [lineStart..i-1]: parse and blank it in the code
+ procedure ParseDirective(lineEnd:integer);
+  var
+   line,list,item:String8;
+   p,k:integer;
+   items:Strings8;
+   input:TShaderInput;
+   found:boolean;
+  begin
+   line:=copy(text,lineStart,lineEnd-lineStart);
+   line:=line.Trim;
+   if not line.StartsWith('#') then exit;
+   line:=copy(line,2,length(line));
+   line:=line.Trim;
+   if not line.StartsWith('pragma') then exit;
+   line:=copy(line,7,length(line));
+   line:=line.Trim;
+   if not line.StartsWith('inputs') then exit;
+   line:=copy(line,7,length(line));
+   line:=line.Trim;
+   p:=pos(')',line);
+   if (line='') or (line[1]<>'(') or (p=0) then Fail('expected #pragma inputs(...)');
+   list:=copy(line,2,p-2);
+   items:=list.Split(',');
+   for k:=0 to high(items) do begin
+    item:=items[k];
+    item:=item.Trim;
+    if item='' then continue;
+    found:=false;
+    for input:=low(TShaderInput) to high(TShaderInput) do
+     if item=SHADER_INPUT_NAMES[input] then begin
+      include(fInputs,input);
+      found:=true;
+     end;
+    if not found then Fail('unknown input "'+item+'"');
+   end;
+   for k:=lineStart to lineEnd-1 do
+    if not (fCode[k] in [#10,#13]) then fCode[k]:=' ';
+  end;
+ begin
+  fInputs:=[];
+  fHooks:=[];
+  fCode:=fSource;
+  UniqueString(fCode);
+  text:=StripGLSLComments(fSource);
+  n:=length(text);
+  // Directives, line by line
+  lineStart:=1;
+  for i:=1 to n+1 do
+   if (i>n) or (text[i] in [#10,#13]) then begin
+    if i>lineStart then ParseDirective(i);
+    lineStart:=i+1;
+   end;
+  // Identifiers: reserved names and hook definitions ("void Name(")
+  i:=1; prev:='';
+  while i<=n do begin
+   if IsIdentStart(text[i]) then begin
+    j:=i;
+    while (j<=n) and IsIdentChar(text[j]) do inc(j);
+    ident:=copy(text,i,j-i);
+    if (length(ident)>3) and ident.StartsWith('eng') and (ident[4] in ['A'..'Z']) then
+     Fail('"'+ident+'": the "eng" prefix is reserved for engine names');
+    if prev='void' then begin
+     i:=j;
+     while (i<=n) and (text[i] in [' ',#9,#10,#13]) do inc(i);
+     if (i<=n) and (text[i]='(') then
+      for hook:=low(TShaderHook) to high(TShaderHook) do
+       if ident=SHADER_HOOK_NAMES[hook] then include(fHooks,hook);
+    end;
+    prev:=ident;
+    i:=j;
+   end else begin
+    if text[i] in ['0'..'9'] then // number: skip suffixes and exponents
+     while (i<=n) and (IsIdentChar(text[i]) or (text[i]='.')) do inc(i)
+    else begin
+     if not (text[i] in [' ',#9,#10,#13]) then prev:='';
+     inc(i);
+    end;
+   end;
+  end;
+  if fHooks=[] then
+   Fail('no hook functions (void Surface(...) etc.)');
+  for hook:=succ(shSurface) to high(TShaderHook) do
+   if hook in fHooks then
+    Fail(SHADER_HOOK_NAMES[hook]+' is not supported yet');
+ end;
 
 { TVertexBuffer }
 

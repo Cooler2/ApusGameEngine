@@ -111,6 +111,77 @@ The shader outputs coverage as alpha. The caller controls the pass order, depth
 writes and blend mode. RGB is sRGB-encoded for the existing framebuffer, where
 blending takes place in gamma space.
 
+## Customizing the surface
+
+A game can change how the stock PBR computes a surface and keep the engine's lighting,
+shadows and output. The code is a GLSL function `Surface` in a `TShaderCustomization`:
+
+```glsl
+// ground.glsl
+#pragma inputs(uv0, color)
+uniform sampler2D groundDetail;
+uniform float groundTileMetres;
+
+void Surface(in SurfaceInput i, inout SurfaceData s) {
+  float grain = texture(groundDetail, i.uv0 * groundTileMetres).r;
+  s.baseColor *= mix(0.7, 1.15, grain);
+  s.roughness = 0.95;
+}
+```
+
+```pascal
+// scene Load: once
+ground:=TShaderCustomization.Load('shaders\ground.glsl');
+
+// Render
+shader.UsePBR(ground);
+shader.Material(groundMaterial);
+shader.UseTexture(groundDetail,'groundDetail',1);
+shader.SetUniform('groundTileMetres',4.0);
+groundMesh.Draw;
+shader.UsePBR; // the next draws are stock again
+```
+
+`Surface` receives the stock values in `s`: the material, its color map, the vertex
+color and the normal map are already applied. It may change any field; the engine then
+normalizes `s.normal`, applies the alpha cutoff and lights the result.
+
+| `SurfaceInput` | |
+|---|---|
+| `worldPos`, `viewDir` | world position, direction to the camera |
+| `geomNormal` | interpolated normal, flipped on back faces of double-sided parts |
+| `uv0`, `uv1`, `color` | with `#pragma inputs(uv0, uv1, color)`; `color` is linear |
+| `tangentFrame` | with `#pragma inputs(tangent)`: tangent, bitangent, normal |
+| `objectOrigin`, `objectSeed` | origin of the object in the world, a stable 0..1 value from it |
+| `alpha` | the stock coverage |
+
+| `SurfaceData` | |
+|---|---|
+| `baseColor` | linear RGB |
+| `normal` | world space |
+| `roughness`, `metallic`, `specular` | as in `TModelMaterial` |
+| `occlusion` | scales the ambient light, 1 - none |
+| `emission` | linear RGB, added after lighting |
+
+Fields of undeclared inputs are zero. A mesh without a declared input is drawn with the
+stock shader, and the log reports it once.
+
+Rules:
+
+- `UsePBR(custom)` starts a binding. Values from `SetUniform` and samplers from
+  `UseTexture(tex,name,stage)` apply to every draw until the next `UsePBR`, `UseSimple`
+  or `Reset`. Set them after `UsePBR(custom)`: a uniform of the customization that is not
+  set in the binding keeps the previous value in the program, and the log reports it.
+- Changing a value does not build a program; the program depends on the mesh layout, the
+  material features (maps, cutout, shadows) and the customization.
+- Names starting with `eng` followed by a capital letter are reserved for the engine.
+  `Create` raises an exception for them, for an unknown input and for a source without
+  `Surface`. A GLSL error names the customization and shows its lines.
+- Stages 0..15 of `UseTexture` are free: the PBR samples its own maps from engine units.
+- The shadow depth pass ignores the customization.
+- Create a customization once (it is a `TNamedObject`, the name is unique) and free it
+  when no longer drawn.
+
 ## Demo
 
 Build with `build.cmd ModelMaterials` and run from `bin64` (or `bin` for

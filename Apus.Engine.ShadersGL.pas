@@ -55,8 +55,13 @@ type
   vSrc,fSrc:String8; // shader source code
   isCustom:boolean;
   matrixRevision:integer; // used to determine if matrix uniforms should be updated
+  uObject:integer; // object origin (xyz) and seed (w) for customized PBR programs (named "engObject")
+  customId:integer; // TShaderCustomization.id of a customized PBR program, 0 - stock
+  customUniforms:Strings8; // active uniforms declared by the customization
   constructor Create(h:TGLShaderHandle);
   destructor Destroy; override;
+  procedure LocatePBRUniforms; // PBR programs name the stock uniforms with the "eng" prefix
+  procedure CollectCustomUniforms;
   procedure SetUniform(name:String8;value:integer); overload; override;
   procedure SetUniform(name:String8;value:single); overload; override;
   procedure SetUniform(name:String8;const value:TVec2); overload; override;
@@ -122,7 +127,8 @@ type
   procedure NormalMapOff;
 
   // Define material properties
-  procedure UsePBR;
+  procedure UsePBR; overload;
+  procedure UsePBR(custom:TShaderCustomization); overload;
   procedure UseSimple;
   function IsPBR:boolean;
   procedure Material(color:cardinal); overload;
@@ -138,6 +144,8 @@ type
   procedure ApplyMeshLayout(layout:TGpuLayout);
   procedure BeginDebugDraw;
   procedure EndDebugDraw;
+  // Diagnostics reported by this thread (missing inputs or uniforms of customizations), each once
+  function ReportedIssues:Strings8;
  private
   class threadvar
    curTextures:array[0..TEX_UNIT_SCRATCH-1] of TTexture; // user stages, then engine units (see ResManGL)
@@ -189,6 +197,9 @@ type
 
    // Pending uniforms (for customized shader)
    custUniforms:Strings8;
+   pbrCustom:TShaderCustomization; // customization of the stock PBR (UsePBR(custom)), nil - stock
+   custDirty:boolean; // custUniforms changed since they were uploaded
+   issueLog:Strings8; // see ReportedIssues
    customized:Strings8; // source IDs are local to the thread's shader caches
    threadStateReady:boolean;
    shaderCache:TSimpleHash;
@@ -202,6 +213,7 @@ type
     customShader:TGLShader;
     uniforms:Strings8;
     meshPBR:boolean;
+    pbrCustom:TShaderCustomization;
     ambientColor,directColor,tint:cardinal;
     directDir,linearAmbient,linearDir,linearDirect:TVec3;
    end;
@@ -215,6 +227,10 @@ type
   function GetMeshShaderFor(layout:TGpuLayout):TGLShader;
   function CreateMeshShaderFor(layout:TGpuLayout):TGLShader;
   function PBRVariant(layout:TGpuLayout):cardinal;
+  function PBRCustomization(layout:TGpuLayout;depth:boolean):TShaderCustomization;
+  function IsPBRCustomized:boolean;
+  procedure ReportIssue(const msg:String8);
+  procedure CheckCustomUniforms;
   function CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLShader;
   // Upload matrices/textures/lights to the active shader (shared Apply tail)
   procedure ApplyShaderState(shaderChanged:boolean);
@@ -239,6 +255,7 @@ uses
   Apus.Colors,
   Apus.Geom3D,
   Apus.Engine.OpenGL,
+  Apus.Engine.Resources,
   Apus.Engine.Window
   {$IFDEF MSWINDOWS},Windows{$ENDIF};
 
@@ -261,6 +278,7 @@ const
  PBR_DIRECT = 32;
  PBR_SHADOW = 64;
  PBR_DEPTH = 128;
+ PBR_CUSTOM_SHIFT = 16; // bits 16..30 of a PBR variant: TShaderCustomization.id
  SHADER_KEY_PBR = Low(Int64); // bit 63 separates PBR variants from Simple modes for nonnegative layout IDs
 
  // Values of the stock shader "alphaCut" uniform
@@ -372,11 +390,27 @@ procedure TGLShader.SetUniformVec4Array(location:integer;values:System.PSingle;c
   CheckForGLError(402);
  end;
 
+// Stable 0..1 value for an object position (millimetre grid)
+function ObjectSeed(x,y,z:double):single;
+ var
+  ix,iy,iz,h:int64;
+ begin
+  ix:=Round(x*1000) and $FFFFFFFF;
+  iy:=Round(y*1000) and $FFFFFFFF;
+  iz:=Round(z*1000) and $FFFFFFFF;
+  h:=((ix*73856093) xor (iy*19349663) xor (iz*83492791)) and $FFFFFFFF;
+  h:=h xor (h shr 15);
+  h:=(h*$2C1B3C6D) and $FFFFFFFF;
+  h:=h xor (h shr 12);
+  result:=(h and $FFFFFF)/16777216;
+ end;
+
 procedure TGLShader.UpdateMatrices(revision:integer;const shadowMapMatrix:TMat4);
  var
   mat:TMat4;
   nrm:TMat3;
   m3:TMat3d;
+  m4:TMat4d;
  begin
   matrixRevision:=revision;
   if uMVP>=0 then begin
@@ -403,6 +437,10 @@ procedure TGLShader.UpdateMatrices(revision:integer;const shadowMapMatrix:TMat4)
   end;
   if uShadowMapMat>=0 then begin
    glUniformMatrix4fv(uShadowMapMat,1,GLboolean(GL_FALSE),@shadowMapMatrix);
+  end;
+  if uObject>=0 then begin
+   m4:=transformationAPI.objMatrix;
+   glUniform4f(uObject,m4[3,0],m4[3,1],m4[3,2],ObjectSeed(m4[3,0],m4[3,1],m4[3,2]));
   end;
  end;
 
@@ -453,6 +491,59 @@ constructor TGLShader.Create(h:TGLShaderHandle);
   uNormalStrength:=glGetUniformLocation(h,'normalStrength');
   uAlphaCut:=glGetUniformLocation(h,'alphaCut');
   alphaCut:=ALPHA_CUT_UNSET;
+  uObject:=-1;
+ end;
+
+procedure TGLShader.LocatePBRUniforms;
+ begin
+  uTexShadowMap:=glGetUniformLocation(handle,'engShadowMap');
+  uLightDir:=glGetUniformLocation(handle,'engLightDir');
+  uLightColor:=glGetUniformLocation(handle,'engLightColor');
+  uAmbientColor:=glGetUniformLocation(handle,'engAmbientColor');
+  uModelColorMap:=glGetUniformLocation(handle,'engColorMap');
+  uBaseColor:=glGetUniformLocation(handle,'engBaseColor');
+  uPBRParams:=glGetUniformLocation(handle,'engPbrParams');
+  uEmission:=glGetUniformLocation(handle,'engEmission');
+  uCameraPos:=glGetUniformLocation(handle,'engCameraPos');
+  uUseCoverage:=glGetUniformLocation(handle,'engUseCoverage');
+  uNormalMap:=glGetUniformLocation(handle,'engNormalMap');
+  uNormalStrength:=glGetUniformLocation(handle,'engNormalStrength');
+  uObject:=glGetUniformLocation(handle,'engObject');
+  uMaterialColor:=-1;
+  uAlphaCut:=-1;
+ end;
+
+// Active uniforms that are not the engine's: declared by the customization
+procedure TGLShader.CollectCustomUniforms;
+ const
+  STOCK_NAMES:array[0..3] of String8=('MVP','ModelMatrix','NormalMatrix','ShadowMapMatrix');
+ var
+  count,i,k:integer;
+  len:GLsizei;
+  size:GLint;
+  uType:GLenum;
+  buf:array[0..255] of AnsiChar;
+  st:String8;
+  stock:boolean;
+ begin
+  customUniforms:=nil;
+  count:=0;
+  glGetProgramiv(handle,GL_ACTIVE_UNIFORMS,@count);
+  for i:=0 to count-1 do begin
+   len:=0;
+   glGetActiveUniform(handle,i,length(buf),{$IFDEF GLES}@{$ENDIF}len,{$IFDEF GLES}@{$ENDIF}size,
+     {$IFDEF GLES}@{$ENDIF}uType,@buf[0]);
+   SetString(st,PAnsiChar(@buf[0]),len);
+   k:=pos('[',st);
+   if k>0 then SetLength(st,k-1); // arrays are reported as "name[0]"
+   if (st='') or st.StartsWith('eng') or st.StartsWith('gl_') then continue;
+   stock:=false;
+   for k:=0 to high(STOCK_NAMES) do
+    if st=STOCK_NAMES[k] then stock:=true;
+   for k:=0 to 7 do // "texN" is bound by UseTexture(tex,N), like in other programs
+    if st='tex'+Conv.ToStr(k) then stock:=true;
+   if not stock then customUniforms.Add(st);
+  end;
  end;
 
 destructor TGLShader.Destroy;
@@ -567,13 +658,14 @@ function BuildVertexShader(notes:String8;hasColor,hasNormal,hasUV:boolean;lighti
   AddLine(result,'}');
  end;
 
-procedure AddNormalMapping(var source:String8);
+procedure AddNormalMapping(var source:String8;const mapName:String8='normalMap';
+  const strengthName:String8='normalStrength');
  begin
   // T follows +U, B=cross(T,N)*handedness follows +V.
   AddLine(source,'   vec3 nmT = normalize(vTangent.xyz-normal*dot(normal,vTangent.xyz));');
   AddLine(source,'   vec3 nmB = cross(nmT,normal)*vTangent.w;');
-  AddLine(source,'   vec3 nmS = texture(normalMap,vTexCoord).rgb*2.0-1.0;');
-  AddLine(source,'   nmS.xy *= normalStrength;');
+  AddLine(source,'   vec3 nmS = texture('+mapName+',vTexCoord).rgb*2.0-1.0;');
+  AddLine(source,'   nmS.xy *= '+strengthName+';');
   AddLine(source,'   normal = normalize(nmT*nmS.x+nmB*nmS.y+normal*nmS.z);');
  end;
 
@@ -698,6 +790,7 @@ function BuildFragmentShader(notes:String8;hasColor,hasNormal,hasUV,hasMaterial:
 function TGLShadersAPI.PBRVariant(layout:TGpuLayout):cardinal;
  var
   depth,cutout,hasUV,direct:boolean;
+  custom:TShaderCustomization;
  begin
   // Key only the inputs that change GLSL. Numeric material properties are uniforms.
   depth:=Bits.HasAll(curTexMode.lighting,LIGHT_DEPTHPASS);
@@ -715,12 +808,150 @@ function TGLShadersAPI.PBRVariant(layout:TGpuLayout):cardinal;
   Bits.Modify(result,PBR_DOUBLE_SIDED,not depth and pbrMaterial.doubleSided);
   Bits.Modify(result,PBR_DIRECT,direct);
   Bits.Modify(result,PBR_SHADOW,direct and Bits.HasAll(curTexMode.lighting,LIGHT_SHADOWMAP));
+  custom:=PBRCustomization(layout,depth);
+  if custom<>nil then
+   result:=result or (cardinal(custom.id) shl PBR_CUSTOM_SHIFT);
+ end;
+
+// The customization to build into the PBR program for this layout, nil - stock.
+// The depth pass ignores it: it has no hooks there yet.
+function TGLShadersAPI.PBRCustomization(layout:TGpuLayout;depth:boolean):TShaderCustomization;
+ var
+  missing:String8;
+ begin
+  result:=nil;
+  if (pbrCustom=nil) or depth then exit;
+  missing:='';
+  if (siUV0 in pbrCustom.inputs) and (layout.Find(TMeshSemantic.TexCoord)<0) then
+   missing:=missing+' uv0';
+  if (siUV1 in pbrCustom.inputs) and (layout.Find(TMeshSemantic.TexCoord,1)<0) then
+   missing:=missing+' uv1';
+  if (siColor in pbrCustom.inputs) and (layout.Find(TMeshSemantic.Color)<0) then
+   missing:=missing+' color';
+  if (siTangent in pbrCustom.inputs) and ((layout.Find(TMeshSemantic.Tangent)<0) or
+     (layout.Find(TMeshSemantic.Normal)<0)) then
+   missing:=missing+' tangent';
+  if missing='' then exit(pbrCustom);
+  ReportIssue('Customization "'+pbrCustom.name+'" needs'+missing+', mesh layout '+
+    layout.Describe+' lacks it: drawn with the stock shader');
+ end;
+
+function TGLShadersAPI.IsPBRCustomized:boolean;
+ begin
+  result:=meshPBR and (pbrCustom<>nil) and not isCustom and not IsCustomized;
+ end;
+
+procedure TGLShadersAPI.ReportIssue(const msg:String8);
+ begin
+  if issueLog.IndexOf(msg)>=0 then exit;
+  issueLog.Add(msg);
+  Log.Warn(msg);
+ end;
+
+function TGLShadersAPI.ReportedIssues:Strings8;
+ begin
+  result:=issueLog;
+ end;
+
+// Every uniform the customization declares must be set in the current binding
+procedure TGLShadersAPI.CheckCustomUniforms;
+ var
+  i,j,l:integer;
+  found:boolean;
+ begin
+  for i:=0 to high(activeShader.customUniforms) do begin
+   found:=false;
+   l:=length(activeShader.customUniforms[i]);
+   for j:=0 to high(custUniforms) do
+    if (length(custUniforms[j])>l) and (custUniforms[j][l+1]=#0) and
+       (copy(custUniforms[j],1,l)=activeShader.customUniforms[i]) then begin
+     found:=true;
+     break;
+    end;
+   if not found and (pbrCustom<>nil) then
+    ReportIssue('Customization "'+pbrCustom.name+'": uniform "'+activeShader.customUniforms[i]+
+      '" is not set since UsePBR');
+  end;
+ end;
+
+const
+ // Declared before the code of a PBR customization (Work/R-41_stage1_interface.md)
+ SURFACE_CONTRACT=
+  'struct SurfaceInput {'#13#10+
+  '  vec3 worldPos;'#13#10+
+  '  vec3 viewDir;'#13#10+
+  '  vec3 geomNormal;'#13#10+
+  '  vec2 uv0;'#13#10+
+  '  vec2 uv1;'#13#10+
+  '  vec4 color;'#13#10+
+  '  mat3 tangentFrame;'#13#10+
+  '  vec3 objectOrigin;'#13#10+
+  '  float objectSeed;'#13#10+
+  '  float alpha;'#13#10+
+  '};'#13#10+
+  'struct SurfaceData {'#13#10+
+  '  vec3 baseColor;'#13#10+
+  '  vec3 normal;'#13#10+
+  '  float roughness;'#13#10+
+  '  float metallic;'#13#10+
+  '  float specular;'#13#10+
+  '  float occlusion;'#13#10+
+  '  vec3 emission;'#13#10+
+  '};'#13#10+
+  'void Surface(in SurfaceInput i, inout SurfaceData s);'#13#10;
+
+function LineCount(const st:String8):integer;
+ var
+  i:integer;
+ begin
+  result:=0;
+  for i:=1 to length(st) do
+   if st[i]=#10 then inc(result);
+ end;
+
+// Customization code numbered as source string 1, then the generated text resumes its numbering
+procedure AddCustomizationCode(var src:String8;custom:TShaderCustomization);
+ begin
+  src:=src+SURFACE_CONTRACT;
+  AddLine(src,'#line 1 1');
+  src:=src+custom.code;
+  if (src<>'') and (src[length(src)]<>#10) then src:=src+#13#10;
+  AddLine(src,'#line '+Conv.ToStr(LineCount(src)+2)+' 0');
+ end;
+
+// Error context for a failed customized program: the lines of the customization
+// when the compiler reports source string 1 ("1(12)" or "1:12:")
+function CustomizationErrorContext(const msg:String8;custom:TShaderCustomization):String8;
+ var
+  i,j,line,first:integer;
+  lines:Strings8;
+ begin
+  result:='';
+  line:=0;
+  for i:=1 to length(msg)-2 do
+   if (msg[i]='1') and ((i=1) or not (msg[i-1] in ['0'..'9'])) and (msg[i+1] in ['(',':']) then begin
+    j:=i+2;
+    while (j<=length(msg)) and (msg[j] in ['0'..'9']) do inc(j);
+    if (j>i+2) and (j<=length(msg)) and (msg[j] in [')',':']) then begin
+     line:=Conv.ToInt(copy(msg,i+2,j-i-2));
+     break;
+    end;
+   end;
+  if line<=0 then exit;
+  lines:=custom.source.SplitLines;
+  first:=Max(line-4,1);
+  result:=#13#10'Customization "'+custom.name+'":';
+  for i:=first to Min(line+3,length(lines)) do
+   result:=result+#13#10+Conv.ToStr(i)+': '+lines[i-1];
  end;
 
 function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLShader;
  var
   vSrc,fSrc,notes:String8;
   depth,cutout,vertexColor,colorMap,normalMap,hasNormal,direct,shadow:boolean;
+  cUV0,cUV1,cColor,cTangent:boolean;
+  custom:TShaderCustomization;
+  customId:integer;
   vertexLighting:cardinal;
  begin
   depth:=Bits.HasAll(variant,PBR_DEPTH);
@@ -731,64 +962,110 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
   hasNormal:=not depth and (layout.Find(TMeshSemantic.Normal)>=0);
   direct:=Bits.HasAll(variant,PBR_DIRECT);
   shadow:=Bits.HasAll(variant,PBR_SHADOW);
+  customId:=variant shr PBR_CUSTOM_SHIFT;
+  custom:=nil;
+  if customId<>0 then begin
+   custom:=pbrCustom;
+   ASSERT((custom<>nil) and (custom.id=customId) and not depth);
+  end;
+  cUV0:=(custom<>nil) and (siUV0 in custom.inputs);
+  cUV1:=(custom<>nil) and (siUV1 in custom.inputs);
+  cColor:=(custom<>nil) and (siColor in custom.inputs);
+  cTangent:=(custom<>nil) and (siTangent in custom.inputs);
   vertexLighting:=0;
   Bits.Modify(vertexLighting,LIGHT_SHADOWMAP,shadow);
   notes:='PBR mesh shader '+Conv.ToHex(variant)+' '+layout.Describe;
-  vSrc:=BuildVertexShader(notes,vertexColor,hasNormal,colorMap or normalMap,
-    vertexLighting,true,normalMap,false,not depth,not depth);
+  if custom<>nil then notes:=notes+' customization "'+custom.name+'"';
+  vSrc:=BuildVertexShader(notes,vertexColor or cColor,hasNormal,colorMap or normalMap or cUV0,
+    vertexLighting,true,normalMap or cTangent,cUV1,not depth,not depth);
   AddShaderPreamble(fSrc,true);
   AddLine(fSrc,'// '+notes);
   if not depth or cutout then begin
-   AddLine(fSrc,'uniform vec4 baseColor;');
-   AddLine(fSrc,'uniform vec4 pbrParams;'); // roughness, metallic, specular, alpha cutoff
-   AddLine(fSrc,'uniform sampler2D modelColorMap;',colorMap);
-   AddLine(fSrc,'in vec2 vTexCoord;',colorMap or normalMap);
-   AddLine(fSrc,'in vec4 vColor;',vertexColor);
+   AddLine(fSrc,'uniform vec4 engBaseColor;');
+   AddLine(fSrc,'uniform vec4 engPbrParams;'); // roughness, metallic, specular, alpha cutoff
+   AddLine(fSrc,'uniform sampler2D engColorMap;',colorMap);
+   AddLine(fSrc,'in vec2 vTexCoord;',colorMap or normalMap or cUV0);
+   AddLine(fSrc,'in vec4 vColor;',vertexColor or cColor);
   end;
   if not depth then begin
-   AddLine(fSrc,'uniform vec3 ambientColor, emission, cameraPos;');
-   AddLine(fSrc,'uniform vec3 lightDir, lightColor;',direct);
-   AddLine(fSrc,'uniform sampler2DShadow texShadowMap;',shadow);
-   AddLine(fSrc,'uniform sampler2D normalMap;',normalMap);
-   AddLine(fSrc,'uniform float normalStrength;',normalMap);
-   AddLine(fSrc,'uniform bool useCoverage;');
+   AddLine(fSrc,'uniform vec3 engAmbientColor, engEmission, engCameraPos;');
+   AddLine(fSrc,'uniform vec3 engLightDir, engLightColor;',direct);
+   AddLine(fSrc,'uniform sampler2DShadow engShadowMap;',shadow);
+   AddLine(fSrc,'uniform sampler2D engNormalMap;',normalMap);
+   AddLine(fSrc,'uniform float engNormalStrength;',normalMap);
+   AddLine(fSrc,'uniform bool engUseCoverage;');
+   AddLine(fSrc,'uniform vec4 engObject;',custom<>nil); // origin, seed
    AddLine(fSrc,'in vec3 vWorldPos;');
    AddLine(fSrc,'in vec3 vLightPos;',shadow);
    AddLine(fSrc,'in vec3 vNormal;',hasNormal);
-   AddLine(fSrc,'in vec4 vTangent;',normalMap);
+   AddLine(fSrc,'in vec4 vTangent;',normalMap or cTangent);
+   AddLine(fSrc,'in vec2 vTexCoord2;',cUV1);
    AddLine(fSrc,'out vec4 fragColor;');
-   AddLine(fSrc,'vec3 EncodeSRGB(vec3 c) {');
+   AddLine(fSrc,'vec3 engEncodeSRGB(vec3 c) {');
    AddLine(fSrc,'  c = clamp(c,0.0,1.0);');
    AddLine(fSrc,'  return mix(1.055*pow(c,vec3(1.0/2.4))-0.055,c*12.92,step(c,vec3(0.0031308)));');
    AddLine(fSrc,'}');
-   AddLine(fSrc,'vec3 EnvBRDF(vec3 f0, float roughness, float nv) {');
+   AddLine(fSrc,'vec3 engEnvBRDF(vec3 f0, float roughness, float nv) {');
    AddLine(fSrc,'  vec4 r = roughness*vec4(-1.0,-0.0275,-0.572,0.022)+vec4(1.0,0.0425,1.04,-0.04);');
    AddLine(fSrc,'  vec2 ab = vec2(-1.04,1.04)*(min(r.x*r.x,exp2(-9.28*nv))*r.x+r.y)+r.zw;');
    AddLine(fSrc,'  return max(f0*ab.x+ab.y,vec3(0.0));');
    AddLine(fSrc,'}');
+   if custom<>nil then AddCustomizationCode(fSrc,custom);
   end;
   AddLine(fSrc,'void main() {');
   if not depth or cutout then begin
-   AddLine(fSrc,'  vec4 base = baseColor;');
-   AddLine(fSrc,'  base *= texture(modelColorMap,vTexCoord);',colorMap);
+   AddLine(fSrc,'  vec4 base = engBaseColor;');
+   AddLine(fSrc,'  base *= texture(engColorMap,vTexCoord);',colorMap);
    AddLine(fSrc,'  base *= vColor;',vertexColor);
-   AddLine(fSrc,'  if (base.a < pbrParams.w) discard;',cutout);
+   // A customization may need derivatives: it runs before the discard
+   AddLine(fSrc,'  if (base.a < engPbrParams.w) discard;',cutout and (custom=nil));
   end;
   if not depth then begin
    AddLine(fSrc,'  vec3 normal = normalize(vNormal);',hasNormal);
    AddLine(fSrc,'  vec3 normal = vec3(0.0,0.0,1.0);',not hasNormal);
    AddLine(fSrc,'  if (!gl_FrontFacing) normal = -normal;',Bits.HasAll(variant,PBR_DOUBLE_SIDED));
-   if normalMap then AddNormalMapping(fSrc);
-   AddLine(fSrc,'  vec3 V = normalize(cameraPos-vWorldPos);');
+   if cTangent then begin
+    AddLine(fSrc,'  vec3 engT = normalize(vTangent.xyz-normal*dot(normal,vTangent.xyz));');
+    AddLine(fSrc,'  vec3 engB = cross(engT,normal)*vTangent.w;');
+   end;
+   AddLine(fSrc,'  vec3 geomNormal = normal;',custom<>nil);
+   if normalMap then AddNormalMapping(fSrc,'engNormalMap','engNormalStrength');
+   AddLine(fSrc,'  vec3 V = normalize(engCameraPos-vWorldPos);');
+   AddLine(fSrc,'  vec3 albedo = base.rgb;');
+   AddLine(fSrc,'  float r = engPbrParams.x, m = engPbrParams.y, spec = engPbrParams.z, ao = 1.0;');
+   AddLine(fSrc,'  vec3 emission = engEmission;');
+   if custom<>nil then begin
+    AddLine(fSrc,'  SurfaceInput i;');
+    AddLine(fSrc,'  i.worldPos = vWorldPos;');
+    AddLine(fSrc,'  i.viewDir = V;');
+    AddLine(fSrc,'  i.geomNormal = geomNormal;');
+    if cUV0 then AddLine(fSrc,'  i.uv0 = vTexCoord;')
+     else AddLine(fSrc,'  i.uv0 = vec2(0.0);');
+    if cUV1 then AddLine(fSrc,'  i.uv1 = vTexCoord2;')
+     else AddLine(fSrc,'  i.uv1 = vec2(0.0);');
+    if cColor then AddLine(fSrc,'  i.color = vColor;')
+     else AddLine(fSrc,'  i.color = vec4(0.0);');
+    if cTangent then AddLine(fSrc,'  i.tangentFrame = mat3(engT,engB,geomNormal);')
+     else AddLine(fSrc,'  i.tangentFrame = mat3(0.0);');
+    AddLine(fSrc,'  i.objectOrigin = engObject.xyz;');
+    AddLine(fSrc,'  i.objectSeed = engObject.w;');
+    AddLine(fSrc,'  i.alpha = base.a;');
+    AddLine(fSrc,'  SurfaceData s = SurfaceData(albedo,normal,r,m,spec,ao,emission);');
+    AddLine(fSrc,'  Surface(i,s);');
+    AddLine(fSrc,'  albedo = s.baseColor;');
+    AddLine(fSrc,'  normal = normalize(s.normal);');
+    AddLine(fSrc,'  r = s.roughness; m = s.metallic; spec = s.specular; ao = s.occlusion;');
+    AddLine(fSrc,'  emission = s.emission;');
+    AddLine(fSrc,'  if (base.a < engPbrParams.w) discard;',cutout);
+   end;
    AddLine(fSrc,'  float nv = max(dot(normal,V),0.0);');
-   AddLine(fSrc,'  float r = pbrParams.x, m = pbrParams.y;');
-   AddLine(fSrc,'  vec3 f0 = mix(vec3(0.08*pbrParams.z),base.rgb,m);');
-   AddLine(fSrc,'  vec3 diffuse = base.rgb*(1.0-m);');
-   AddLine(fSrc,'  vec3 c = ambientColor*(diffuse+EnvBRDF(f0,r,nv))+emission;');
+   AddLine(fSrc,'  vec3 f0 = mix(vec3(0.08*spec),albedo,m);');
+   AddLine(fSrc,'  vec3 diffuse = albedo*(1.0-m);');
+   AddLine(fSrc,'  vec3 c = engAmbientColor*(diffuse+engEnvBRDF(f0,r,nv))*ao+emission;');
    if direct then begin
-    AddLine(fSrc,'  float nl = max(dot(normal,lightDir),0.0);');
+    AddLine(fSrc,'  float nl = max(dot(normal,engLightDir),0.0);');
     AddLine(fSrc,'  if (nl > 0.0) {');
-    AddLine(fSrc,'    vec3 h = V+lightDir;');
+    AddLine(fSrc,'    vec3 h = V+engLightDir;');
     AddLine(fSrc,'    vec3 H = h*inversesqrt(max(dot(h,h),1e-8));');
     AddLine(fSrc,'    float nh = clamp(dot(normal,H),0.0,1.0), vh = clamp(dot(V,H),0.0,1.0);');
     AddLine(fSrc,'    float a = max(r*r,0.0025), a2 = a*a;');
@@ -796,18 +1073,32 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
     AddLine(fSrc,'    float vis = 0.5/max(nl*sqrt(nv*nv*(1.0-a2)+a2)+nv*sqrt(nl*nl*(1.0-a2)+a2),1e-6);');
     AddLine(fSrc,'    vec3 F = f0+(1.0-f0)*pow(1.0-vh,5.0);');
     // The pi from sun power cancels the pi in the GGX distribution.
-    AddLine(fSrc,'    vec3 incoming = lightColor*nl;');
-    AddLine(fSrc,'    incoming *= texture(texShadowMap,vLightPos);',shadow);
+    AddLine(fSrc,'    vec3 incoming = engLightColor*nl;');
+    AddLine(fSrc,'    incoming *= texture(engShadowMap,vLightPos);',shadow);
     AddLine(fSrc,'    c += incoming*(diffuse+F*(a2/(d*d))*vis);');
     AddLine(fSrc,'  }');
    end;
-   AddLine(fSrc,'  fragColor = vec4(EncodeSRGB(c),useCoverage ? base.a : 1.0);');
+   AddLine(fSrc,'  fragColor = vec4(engEncodeSRGB(c),engUseCoverage ? base.a : 1.0);');
   end;
   AddLine(fSrc,'}');
   Log.Msg('Building: '+notes);
-  result:=Build(vSrc,fSrc) as TGLShader;
+  try
+   result:=Build(vSrc,fSrc) as TGLShader;
+  except
+   on e:Exception do
+    if custom<>nil then
+     raise EError.Create('Customization "'+custom.name+'", PBR color pass, layout '+layout.Describe+': '+
+       e.Message+CustomizationErrorContext(e.Message,custom))
+    else
+     raise;
+  end;
   result.name:=notes+' h'+Conv.ToHex(result.handle);
   result.pbr:=true;
+  result.LocatePBRUniforms;
+  if custom<>nil then begin
+   result.customId:=custom.id;
+   result.CollectCustomUniforms;
+  end;
   UpdateShaderProgramLabel(result);
  end;
 
@@ -963,6 +1254,7 @@ procedure TGLShadersAPI.ReleaseThreadShaders;
   end;
   customized:=nil;
   custUniforms:=nil;
+  pbrCustom:=nil;
   threadStateReady:=false;
  end;
 
@@ -1020,12 +1312,25 @@ procedure TGLShadersAPI.UseSimple;
    curTexMode:=stockTexMode;
    SetLength(custUniforms,0);
   end;
+  if pbrCustom<>nil then begin
+   pbrCustom:=nil;
+   SetLength(custUniforms,0);
+  end;
  end;
 
 procedure TGLShadersAPI.UsePBR;
  begin
   UseSimple;
   meshPBR:=true;
+ end;
+
+procedure TGLShadersAPI.UsePBR(custom:TShaderCustomization);
+ begin
+  UsePBR;
+  if custom=nil then exit;
+  pbrCustom:=custom;
+  SetLength(custUniforms,0); // a new binding
+  custDirty:=true; // check the uniforms at the next draw even if none are set
  end;
 
 function TGLShadersAPI.IsPBR:boolean;
@@ -1065,7 +1370,7 @@ procedure TGLShadersAPI.Material(const material:TModelMaterial; colorMap:TTextur
 
 procedure TGLShadersAPI.CustomizedUniform(name:string8;valueType:AnsiChar;const value);
  var
-  l,size:integer;
+  i,l,size:integer;
  begin
   case valueType of
    'f','i':size:=4;
@@ -1081,6 +1386,14 @@ procedure TGLShadersAPI.CustomizedUniform(name:string8;valueType:AnsiChar;const 
   name[l+1]:=#0;
   name[l+2]:=valueType;
   move(value,name[l+3],size);
+  custDirty:=true;
+  // a repeated name replaces the value: per-draw values must not grow the list
+  for i:=0 to high(custUniforms) do
+   if (length(custUniforms[i])>l) and (custUniforms[i][l+1]=#0) and
+      CompareMem(@custUniforms[i][1],@name[1],l) then begin
+    custUniforms[i]:=name;
+    exit;
+   end;
   custUniforms.Add(name);
  end;
 
@@ -1135,6 +1448,7 @@ procedure TGLShadersAPI.BeginDebugDraw;
   if isCustom then debugState.customShader:=activeShader;
   debugState.uniforms:=custUniforms;
   debugState.meshPBR:=meshPBR;
+  debugState.pbrCustom:=pbrCustom;
   debugState.ambientColor:=ambientLightColor;
   debugState.directColor:=directLightColor;
   debugState.tint:=materialColor;
@@ -1159,6 +1473,8 @@ procedure TGLShadersAPI.EndDebugDraw;
   custUniforms:=debugState.uniforms;
   debugState.uniforms:=nil;
   meshPBR:=debugState.meshPBR;
+  pbrCustom:=debugState.pbrCustom;
+  custDirty:=true;
   ambientLightColor:=debugState.ambientColor;
   directLightColor:=debugState.directColor;
   materialColor:=debugState.tint;
@@ -1375,6 +1691,7 @@ procedure TGLShadersAPI.UseCustomized(colorCalc:String8;numTextures:integer=1);
    idx:=high(customized);
   end;
   ASSERT((idx>=0) and (idx<16));
+  pbrCustom:=nil;
   if not Bits.HasAll(curTexMode.lighting,LIGHT_CUSTOMIZED) then stockTexMode:=curTexMode;
   curTexMode.lighting:=idx+LIGHT_CUSTOMIZED;
   curTexmode.stage[2]:=numTextures; // for customized shader this is a placeholder for texture samplers number
@@ -1409,7 +1726,7 @@ procedure TGLShadersAPI.Reset;
 
 procedure TGLShadersAPI.SetUniform(name:String8;value:single);
  begin
-  if IsCustomized then begin
+  if IsCustomized or IsPBRCustomized then begin
    CustomizedUniform(name,'f',value); exit;
   end;
   ASSERT(activeShader<>nil);
@@ -1418,7 +1735,7 @@ procedure TGLShadersAPI.SetUniform(name:String8;value:single);
 
 procedure TGLShadersAPI.SetUniform(name:String8;value:integer);
  begin
-  if IsCustomized then begin
+  if IsCustomized or IsPBRCustomized then begin
    CustomizedUniform(name,'i',value); exit;
   end;
   ASSERT(activeShader<>nil);
@@ -1427,7 +1744,7 @@ procedure TGLShadersAPI.SetUniform(name:String8;value:integer);
 
 procedure TGLShadersAPI.SetUniform(name:String8;const value:TVec2);
  begin
-  if IsCustomized then begin
+  if IsCustomized or IsPBRCustomized then begin
    CustomizedUniform(name,'2',value); exit;
   end;
   ASSERT(activeShader<>nil);
@@ -1436,7 +1753,7 @@ procedure TGLShadersAPI.SetUniform(name:String8;const value:TVec2);
 
 procedure TGLShadersAPI.SetUniform(name:String8;const value:TVec3);
  begin
-  if IsCustomized then begin
+  if IsCustomized or IsPBRCustomized then begin
    CustomizedUniform(name,'3',value); exit;
   end;
   ASSERT(activeShader<>nil);
@@ -1445,7 +1762,7 @@ procedure TGLShadersAPI.SetUniform(name:String8;const value:TVec3);
 
 procedure TGLShadersAPI.SetUniform(name:String8;const value:TMat4);
  begin
-  if IsCustomized then begin
+  if IsCustomized or IsPBRCustomized then begin
    CustomizedUniform(name,'m',value); exit;
   end;
   ASSERT(activeShader<>nil);
@@ -1454,7 +1771,7 @@ procedure TGLShadersAPI.SetUniform(name:String8;const value:TMat4);
 
 procedure TGLShadersAPI.SetUniform(name:String8;const value:TMat4d);
  begin
-  if IsCustomized then begin
+  if IsCustomized or IsPBRCustomized then begin
    CustomizedUniform(name,'M',value); exit;
   end;
   ASSERT(activeShader<>nil);
@@ -1463,7 +1780,7 @@ procedure TGLShadersAPI.SetUniform(name:String8;const value:TMat4d);
 
 procedure TGLShadersAPI.SetUniform(name:String8;const value:TQuat);
  begin
-  if IsCustomized then begin
+  if IsCustomized or IsPBRCustomized then begin
    CustomizedUniform(name,'4',value); exit;
   end;
   ASSERT(activeShader<>nil);
@@ -1599,6 +1916,12 @@ procedure TGLShadersAPI.ApplyShaderState(shaderChanged:boolean);
    activeShader.UpdateMatrices(matrixRevision,shadowMapMatrix);
   end;
   if IsCustomized then ApplyCustomizedUniforms;
+  if (activeShader.customId<>0) and (shaderChanged or custDirty) then begin
+   // a program keeps the values of the previous binding: report what this one lacks
+   ApplyCustomizedUniforms;
+   CheckCustomUniforms;
+   custDirty:=false;
+  end;
   // Transparent fragments: dropped, except in blMove where they replace the target
   if activeShader.uAlphaCut>=0 then begin
    if renderTargetAPI.CurrentBlendMode=blMove then cut:=ALPHA_CUT_NONE

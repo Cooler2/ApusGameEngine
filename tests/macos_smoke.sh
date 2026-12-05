@@ -76,6 +76,7 @@ if [ "$SCOPE" = "all" ] || [ "$SCOPE" = "engine" ]; then
   compile_only tests/TestImageReload.dpr # needs a GL window: run locally
   compile_only tests/TestTextureUnits.dpr # needs a GL window: run locally
   compile_only tests/TestTextureNPOT.dpr # needs a GL window: run locally
+  compile_only tests/TestShaderCustomization.dpr # needs a GL window: run locally
   compile_only tests/TestBlendModes.dpr # needs a GL window: run locally
   compile_only tests/TestFillShapes.dpr # needs a GL window: run locally
   compile_only tests/TestStyleFill.dpr # needs a GL window: run locally

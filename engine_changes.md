@@ -6,6 +6,17 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Stock PBR customization (2026-12-05)
+
+- New: `TShaderCustomization` (GLSL with a `Surface` function) and
+  `shader.UsePBR(custom)`. See [Stock materials](manual/model_materials.md#customizing-the-surface).
+- The stock PBR program names its own uniforms and functions with the `eng` prefix
+  (`engBaseColor`, `engLightDir`, `engShadowMap`...). Only code that reads the generated
+  program is affected; programs of `UseCustom` keep the old names (`lightDir`, `normalMap`,
+  `texShadowMap`...).
+- `SetUniform` with `UseCustomized` replaces a value set earlier under the same name
+  instead of queuing it again; the result is the same, the queue no longer grows.
+
 ## Model stock materials load like the asset (2026-12-02)
 
 - `TModelStockMaterials` follows the steps of `TModelAsset`: `Create(asset)` and `Prepare`

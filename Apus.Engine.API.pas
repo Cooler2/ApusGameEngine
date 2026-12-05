@@ -348,6 +348,7 @@ type
                  shadowMainPass); // Render using shadowmap (enable shadows)
 
  TShader = Apus.Engine.Resources.TShader;
+ TShaderCustomization = Apus.Engine.Resources.TShaderCustomization;
 
  // Control render target
  IRenderTarget=interface
@@ -532,7 +533,12 @@ type
   procedure NormalMap(tex:TTexture;strength:single=1.0);
   procedure NormalMapOff;
   // Select a stock shader for subsequent GPU mesh draws.
-  procedure UsePBR;
+  procedure UsePBR; overload;
+  // Stock PBR with a customization; nil is the same as UsePBR.
+  // Starts a new binding: values set by SetUniform and UseTexture(tex,name,stage)
+  // after this call apply to every draw until the next UsePBR, UseSimple or Reset.
+  // The program is chosen per draw (mesh layout + material features + customization).
+  procedure UsePBR(custom:TShaderCustomization); overload;
   procedure UseSimple;
   function IsPBR:boolean;
   // Mesh tint for Simple and custom shaders exposing materialColor.

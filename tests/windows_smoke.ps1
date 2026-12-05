@@ -117,6 +117,7 @@ Invoke-FpcTarget 'tests/TestTextFXStyle.dpr' -CompileOnly # needs a GL window: r
 Invoke-FpcTarget 'tests/TestImageReload.dpr' -CompileOnly # needs a GL window: run locally
 Invoke-FpcTarget 'tests/TestTextureUnits.dpr' -CompileOnly # needs a GL window: run locally
 Invoke-FpcTarget 'tests/TestTextureNPOT.dpr' -CompileOnly # needs a GL window: run locally
+Invoke-FpcTarget 'tests/TestShaderCustomization.dpr' -CompileOnly # needs a GL window: run locally
 Invoke-FpcTarget 'tests/TestBlendModes.dpr' -CompileOnly # needs a GL window: run locally
 Invoke-FpcTarget 'tests/TestFillShapes.dpr' -CompileOnly # needs a GL window: run locally
 Invoke-FpcTarget 'tests/TestStyleFill.dpr' -CompileOnly # needs a GL window: run locally
