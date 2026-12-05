@@ -1,0 +1,5 @@
+/WsEcho
+/_fpc/
+/autobahn/reports/
+/autobahn/wsecho.log
+/autobahn/*.tmp.json

@@ -1,0 +1,9 @@
+{
+  "outdir": "/config/reports/server",
+  "servers": [
+    {"agent": "ApusWsEcho", "url": "ws://apus-wsecho:9001"}
+  ],
+  "cases": ["*"],
+  "exclude-cases": ["12.*", "13.*"],
+  "exclude-agent-cases": {}
+}
