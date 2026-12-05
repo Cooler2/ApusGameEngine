@@ -979,7 +979,7 @@ procedure TShaderCustomization.Parse(const name:String8);
   end;
   if fHooks=[] then
    Fail('no hook functions (void Surface(...) etc.)');
-  for hook:=succ(shSurface) to high(TShaderHook) do
+  for hook:=shObjectVertex to high(TShaderHook) do
    if hook in fHooks then
     Fail(SHADER_HOOK_NAMES[hook]+' is not supported yet');
  end;

@@ -814,13 +814,15 @@ function TGLShadersAPI.PBRVariant(layout:TGpuLayout):cardinal;
  end;
 
 // The customization to build into the PBR program for this layout, nil - stock.
-// The depth pass ignores it: it has no hooks there yet.
+// The depth pass needs it only for the coverage of a cutout material.
 function TGLShadersAPI.PBRCustomization(layout:TGpuLayout;depth:boolean):TShaderCustomization;
  var
   missing:String8;
  begin
   result:=nil;
-  if (pbrCustom=nil) or depth then exit;
+  if pbrCustom=nil then exit;
+  if depth and not ((shCoverage in pbrCustom.hooks) and
+     (pbrMaterial.alphaMode=TModelAlphaMode.Cutout)) then exit;
   missing:='';
   if (siUV0 in pbrCustom.inputs) and (layout.Find(TMeshSemantic.TexCoord)<0) then
    missing:=missing+' uv0';
@@ -875,7 +877,7 @@ procedure TGLShadersAPI.CheckCustomUniforms;
  end;
 
 const
- // Declared before the code of a PBR customization (Work/R-41_stage1_interface.md)
+ // Declared before the code of a PBR customization (manual: model_materials.md)
  SURFACE_CONTRACT=
   'struct SurfaceInput {'#13#10+
   '  vec3 worldPos;'#13#10+
@@ -898,7 +900,16 @@ const
   '  float occlusion;'#13#10+
   '  vec3 emission;'#13#10+
   '};'#13#10+
-  'void Surface(in SurfaceInput i, inout SurfaceData s);'#13#10;
+  'void Surface(in SurfaceInput i, inout SurfaceData s);'#13#10+
+  'struct CoverageInput {'#13#10+
+  '  vec3 worldPos;'#13#10+
+  '  vec2 uv0;'#13#10+
+  '  vec2 uv1;'#13#10+
+  '  vec4 color;'#13#10+
+  '  vec3 objectOrigin;'#13#10+
+  '  float objectSeed;'#13#10+
+  '};'#13#10+
+  'void Coverage(in CoverageInput i, inout float alpha);'#13#10;
 
 function LineCount(const st:String8):integer;
  var
@@ -949,10 +960,15 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
  var
   vSrc,fSrc,notes:String8;
   depth,cutout,vertexColor,colorMap,normalMap,hasNormal,direct,shadow:boolean;
-  cUV0,cUV1,cColor,cTangent:boolean;
+  cUV0,cUV1,cColor,cTangent,hasSurface,hasCoverage:boolean;
   custom:TShaderCustomization;
   customId:integer;
   vertexLighting:cardinal;
+ procedure AddInputValue(const field,value,zero:String8;present:boolean);
+  begin
+   if present then AddLine(fSrc,'  '+field+' = '+value+';')
+    else AddLine(fSrc,'  '+field+' = '+zero+';');
+  end;
  begin
   depth:=Bits.HasAll(variant,PBR_DEPTH);
   cutout:=Bits.HasAll(variant,PBR_CUTOUT);
@@ -966,18 +982,20 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
   custom:=nil;
   if customId<>0 then begin
    custom:=pbrCustom;
-   ASSERT((custom<>nil) and (custom.id=customId) and not depth);
+   ASSERT((custom<>nil) and (custom.id=customId));
   end;
+  hasSurface:=(custom<>nil) and not depth and (shSurface in custom.hooks);
+  hasCoverage:=(custom<>nil) and (shCoverage in custom.hooks);
   cUV0:=(custom<>nil) and (siUV0 in custom.inputs);
   cUV1:=(custom<>nil) and (siUV1 in custom.inputs);
   cColor:=(custom<>nil) and (siColor in custom.inputs);
-  cTangent:=(custom<>nil) and (siTangent in custom.inputs);
+  cTangent:=(custom<>nil) and not depth and (siTangent in custom.inputs);
   vertexLighting:=0;
   Bits.Modify(vertexLighting,LIGHT_SHADOWMAP,shadow);
   notes:='PBR mesh shader '+Conv.ToHex(variant)+' '+layout.Describe;
   if custom<>nil then notes:=notes+' customization "'+custom.name+'"';
   vSrc:=BuildVertexShader(notes,vertexColor or cColor,hasNormal,colorMap or normalMap or cUV0,
-    vertexLighting,true,normalMap or cTangent,cUV1,not depth,not depth);
+    vertexLighting,true,normalMap or cTangent,cUV1,not depth or (custom<>nil),not depth or (custom<>nil));
   AddShaderPreamble(fSrc,true);
   AddLine(fSrc,'// '+notes);
   if not depth or cutout then begin
@@ -987,6 +1005,9 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
    AddLine(fSrc,'in vec2 vTexCoord;',colorMap or normalMap or cUV0);
    AddLine(fSrc,'in vec4 vColor;',vertexColor or cColor);
   end;
+  AddLine(fSrc,'uniform vec4 engObject;',custom<>nil); // origin, seed
+  AddLine(fSrc,'in vec3 vWorldPos;',not depth or (custom<>nil));
+  AddLine(fSrc,'in vec2 vTexCoord2;',cUV1);
   if not depth then begin
    AddLine(fSrc,'uniform vec3 engAmbientColor, engEmission, engCameraPos;');
    AddLine(fSrc,'uniform vec3 engLightDir, engLightColor;',direct);
@@ -994,12 +1015,9 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
    AddLine(fSrc,'uniform sampler2D engNormalMap;',normalMap);
    AddLine(fSrc,'uniform float engNormalStrength;',normalMap);
    AddLine(fSrc,'uniform bool engUseCoverage;');
-   AddLine(fSrc,'uniform vec4 engObject;',custom<>nil); // origin, seed
-   AddLine(fSrc,'in vec3 vWorldPos;');
    AddLine(fSrc,'in vec3 vLightPos;',shadow);
    AddLine(fSrc,'in vec3 vNormal;',hasNormal);
    AddLine(fSrc,'in vec4 vTangent;',normalMap or cTangent);
-   AddLine(fSrc,'in vec2 vTexCoord2;',cUV1);
    AddLine(fSrc,'out vec4 fragColor;');
    AddLine(fSrc,'vec3 engEncodeSRGB(vec3 c) {');
    AddLine(fSrc,'  c = clamp(c,0.0,1.0);');
@@ -1010,15 +1028,26 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
    AddLine(fSrc,'  vec2 ab = vec2(-1.04,1.04)*(min(r.x*r.x,exp2(-9.28*nv))*r.x+r.y)+r.zw;');
    AddLine(fSrc,'  return max(f0*ab.x+ab.y,vec3(0.0));');
    AddLine(fSrc,'}');
-   if custom<>nil then AddCustomizationCode(fSrc,custom);
   end;
+  if custom<>nil then AddCustomizationCode(fSrc,custom);
   AddLine(fSrc,'void main() {');
   if not depth or cutout then begin
    AddLine(fSrc,'  vec4 base = engBaseColor;');
    AddLine(fSrc,'  base *= texture(engColorMap,vTexCoord);',colorMap);
    AddLine(fSrc,'  base *= vColor;',vertexColor);
+   if hasCoverage then begin
+    // The same inputs in the color and the depth pass: the shadow follows the silhouette
+    AddLine(fSrc,'  CoverageInput ci;');
+    AddLine(fSrc,'  ci.worldPos = vWorldPos;');
+    AddInputValue('ci.uv0','vTexCoord','vec2(0.0)',cUV0);
+    AddInputValue('ci.uv1','vTexCoord2','vec2(0.0)',cUV1);
+    AddInputValue('ci.color','vColor','vec4(0.0)',cColor);
+    AddLine(fSrc,'  ci.objectOrigin = engObject.xyz;');
+    AddLine(fSrc,'  ci.objectSeed = engObject.w;');
+    AddLine(fSrc,'  Coverage(ci,base.a);');
+   end;
    // A customization may need derivatives: it runs before the discard
-   AddLine(fSrc,'  if (base.a < engPbrParams.w) discard;',cutout and (custom=nil));
+   AddLine(fSrc,'  if (base.a < engPbrParams.w) discard;',cutout and (depth or not hasSurface));
   end;
   if not depth then begin
    AddLine(fSrc,'  vec3 normal = normalize(vNormal);',hasNormal);
@@ -1028,25 +1057,21 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
     AddLine(fSrc,'  vec3 engT = normalize(vTangent.xyz-normal*dot(normal,vTangent.xyz));');
     AddLine(fSrc,'  vec3 engB = cross(engT,normal)*vTangent.w;');
    end;
-   AddLine(fSrc,'  vec3 geomNormal = normal;',custom<>nil);
+   AddLine(fSrc,'  vec3 geomNormal = normal;',hasSurface);
    if normalMap then AddNormalMapping(fSrc,'engNormalMap','engNormalStrength');
    AddLine(fSrc,'  vec3 V = normalize(engCameraPos-vWorldPos);');
    AddLine(fSrc,'  vec3 albedo = base.rgb;');
    AddLine(fSrc,'  float r = engPbrParams.x, m = engPbrParams.y, spec = engPbrParams.z, ao = 1.0;');
    AddLine(fSrc,'  vec3 emission = engEmission;');
-   if custom<>nil then begin
+   if hasSurface then begin
     AddLine(fSrc,'  SurfaceInput i;');
     AddLine(fSrc,'  i.worldPos = vWorldPos;');
     AddLine(fSrc,'  i.viewDir = V;');
     AddLine(fSrc,'  i.geomNormal = geomNormal;');
-    if cUV0 then AddLine(fSrc,'  i.uv0 = vTexCoord;')
-     else AddLine(fSrc,'  i.uv0 = vec2(0.0);');
-    if cUV1 then AddLine(fSrc,'  i.uv1 = vTexCoord2;')
-     else AddLine(fSrc,'  i.uv1 = vec2(0.0);');
-    if cColor then AddLine(fSrc,'  i.color = vColor;')
-     else AddLine(fSrc,'  i.color = vec4(0.0);');
-    if cTangent then AddLine(fSrc,'  i.tangentFrame = mat3(engT,engB,geomNormal);')
-     else AddLine(fSrc,'  i.tangentFrame = mat3(0.0);');
+    AddInputValue('i.uv0','vTexCoord','vec2(0.0)',cUV0);
+    AddInputValue('i.uv1','vTexCoord2','vec2(0.0)',cUV1);
+    AddInputValue('i.color','vColor','vec4(0.0)',cColor);
+    AddInputValue('i.tangentFrame','mat3(engT,engB,geomNormal)','mat3(0.0)',cTangent);
     AddLine(fSrc,'  i.objectOrigin = engObject.xyz;');
     AddLine(fSrc,'  i.objectSeed = engObject.w;');
     AddLine(fSrc,'  i.alpha = base.a;');
@@ -1087,7 +1112,8 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
   except
    on e:Exception do
     if custom<>nil then
-     raise EError.Create('Customization "'+custom.name+'", PBR color pass, layout '+layout.Describe+': '+
+     raise EError.Create('Customization "'+custom.name+'", PBR '+
+       IfThen(depth,'depth','color')+' pass, layout '+layout.Describe+': '+
        e.Message+CustomizationErrorContext(e.Message,custom))
     else
      raise;

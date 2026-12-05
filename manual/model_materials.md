@@ -166,6 +166,36 @@ normalizes `s.normal`, applies the alpha cutoff and lights the result.
 Fields of undeclared inputs are zero. A mesh without a declared input is drawn with the
 stock shader, and the log reports it once.
 
+### Coverage
+
+A second function, `Coverage`, changes the alpha: cut-outs (wheel spokes, leaves, a fence)
+that the shadow must follow too. A customization may have `Surface`, `Coverage` or both.
+
+```glsl
+#pragma inputs(uv0)
+uniform sampler2D spokeMask;
+
+void Coverage(in CoverageInput i, inout float alpha) {
+  alpha *= texture(spokeMask, i.uv0).r;
+}
+```
+
+| `CoverageInput` | |
+|---|---|
+| `worldPos` | world position |
+| `uv0`, `uv1`, `color` | declared inputs, as in `SurfaceInput` |
+| `objectOrigin`, `objectSeed` | as in `SurfaceInput` |
+
+`alpha` comes in as the stock coverage (material alpha, color map, vertex color). The
+result is `SurfaceInput.alpha`, the cutoff test and the output alpha of a Blend material.
+For a Cutout material the shadow depth pass runs the same `Coverage`, so the shadow has
+the same holes: draw the shadow pass with the same `UsePBR(custom)` and values. Normals,
+the view direction and tangents are not available in `Coverage`: the depth pass has none.
+An opaque material ignores `Coverage`.
+
+The shadow map has a different resolution and projection, so a coverage texture is read
+from a different mip level there: thin details may get thicker or vanish in the shadow.
+
 Rules:
 
 - `UsePBR(custom)` starts a binding. Values from `SetUniform` and samplers from
@@ -176,9 +206,9 @@ Rules:
   material features (maps, cutout, shadows) and the customization.
 - Names starting with `eng` followed by a capital letter are reserved for the engine.
   `Create` raises an exception for them, for an unknown input and for a source without
-  `Surface`. A GLSL error names the customization and shows its lines.
+  `Surface` or `Coverage`. A GLSL error names the customization, the pass and its lines.
 - Stages 0..15 of `UseTexture` are free: the PBR samples its own maps from engine units.
-- The shadow depth pass ignores the customization.
+- The shadow depth pass ignores `Surface`; it runs `Coverage` for Cutout materials.
 - Create a customization once (it is a `TNamedObject`, the name is unique) and free it
   when no longer drawn.
 

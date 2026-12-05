@@ -1,4 +1,4 @@
-// Stock PBR customization (R-41 stage 1): the Surface hook, its inputs, binding values,
+// Stock PBR customization (R-41): the Surface and Coverage hooks, their inputs, binding values,
 // diagnostics and the return to the stock shader.
 // Requires a GL window: the smoke suites only compile it, run it locally.
 {$APPTYPE CONSOLE}
@@ -8,7 +8,7 @@ uses
  SysUtils,Types,Apus.Core,Apus.Images,Apus.EventMan,Apus.Geom2D,Apus.Geom3D,
  Apus.Engine.API,Apus.Engine.Types,Apus.Engine.Resources,Apus.Engine.GameApp,
  Apus.Engine.Scene,Apus.Engine.Mesh,Apus.Engine.GpuMesh,Apus.Engine.Model,
- Apus.Engine.ShadersGL;
+ Apus.Engine.AEMLoader,Apus.Engine.ShadersGL;
 {$I ..\Base\tests\Test.inc}
 type
  TTestApp=class(TGameApplication)
@@ -375,8 +375,94 @@ begin
  finally c.Free; end;
  Expect('badInput','#pragma inputs(uv2)'#10'void Surface(in SurfaceInput i, inout SurfaceData s) {}','unknown input "uv2"');
  Expect('noHooks','void main2() {}','no hook functions');
- Expect('coverage','void Coverage(in float i, inout float alpha) {}','Coverage is not supported yet');
+ Expect('vertex','void ObjectVertex(inout vec3 p) {}','ObjectVertex is not supported yet');
  Expect('reserved','uniform float engTint;'#10'void Surface(in SurfaceInput i, inout SurfaceData s) {}','"engTint"');
+ EndTest;
+end;
+
+procedure TestCoverage;
+const
+ CUT_LEFT='#pragma inputs(uv0)'#10+
+  'uniform float cutBelow;'#10+
+  'void Coverage(in CoverageInput i, inout float alpha) { if (i.uv0.x < cutBelow) alpha = 0.0; }';
+var
+ c,both,ref:TShaderCustomization;
+ stock,p,lit,shadowed,open:TPixels;
+ x,y,wrong,centre:integer;
+ cutout:TModelMaterial;
+ procedure ShadowMapWith(cutBelow:single;const mat:TModelMaterial);
+ begin
+  gfx.BeginPaint(shadowMap);
+  try
+   gfx.target.Clear(0,1);
+   gfx.target.SetDepthMode(TDepthTest.Less,TDepthWrite.On);
+   gfx.SetCullMode(TCullMode.DrawAll);
+   shader.Shadow(shadowDepthPass);
+   transform.SetCamera(SUN*single(5.0),Vec3(0,0,0),Vec3(0,1,0));
+   transform.Orthographic(SHADOW_SIZE/4,1,10);
+   transform.ResetObj;
+   shader.UsePBR(c);
+   shader.Material(mat);
+   shader.SetUniform('cutBelow',cutBelow);
+   occluder.Draw;
+  finally
+   gfx.EndPaint;
+   shader.Shadow(shadowDisabled);
+   shader.UsePBR;
+  end;
+ end;
+begin
+ StartTest('Coverage');
+ centre:=RT_SIZE*RT_SIZE div 2+RT_SIZE div 2;
+ cutout:=material;
+ cutout.alphaMode:=TModelAlphaMode.Cutout;
+ cutout.alphaCutoff:=0.5;
+ c:=Customization('cutLeft',CUT_LEFT);
+ both:=nil; ref:=nil;
+ try
+  Check(c.hooks=[shCoverage],'a customization with Coverage only');
+  // color pass: the left half of the quad is cut
+  BeginScene(false);
+  shader.UsePBR;
+  shader.Material(cutout);
+  quadUV.Draw;
+  stock:=Grab;
+  shader.UsePBR(c);
+  shader.Material(cutout);
+  shader.SetUniform('cutBelow',0.5);
+  gfx.target.Clear($FF000000,1);
+  quadUV.Draw;
+  p:=EndScene;
+  wrong:=0;
+  for y:=0 to RT_SIZE-1 do
+   for x:=0 to RT_SIZE-1 do
+    if (x<RT_SIZE div 2-1) and (p[y*RT_SIZE+x]<>$FF000000) or
+       (x>RT_SIZE div 2) and (p[y*RT_SIZE+x]<>stock[y*RT_SIZE+x]) then inc(wrong);
+  Check(wrong=0,'left half discarded, right half stock: '+IntToStr(wrong)+' wrong pixels');
+  // depth pass: a cut occluder casts no shadow
+  lit:=DrawQuad(quadUV,nil,false);
+  ShadowMapWith(-1,cutout);
+  shadowed:=DrawQuad(quadUV,nil,true);
+  Check(Channel(shadowed[centre],2)<Channel(lit[centre],2),'an uncut occluder casts a shadow');
+  ShadowMapWith(2,cutout);
+  open:=DrawQuad(quadUV,nil,true);
+  Check(MaxDiff(open,lit)<=1,'a fully cut occluder casts no shadow: max diff '+IntToStr(MaxDiff(open,lit)));
+  ShadowMapWith(2,material);
+  p:=DrawQuad(quadUV,nil,true);
+  Check(MaxDiff(p,shadowed)<=1,'an opaque material ignores Coverage in the depth pass');
+  // Surface sees the coverage as i.alpha
+  both:=Customization('coverageAlpha','void Coverage(in CoverageInput i, inout float alpha) { alpha = 0.25; }'#10+
+   'void Surface(in SurfaceInput i, inout SurfaceData s) { s.baseColor = vec3(0.0); s.occlusion = 0.0;'+
+   ' s.specular = 0.0; s.emission = vec3(i.alpha); }');
+  ref:=Customization('fixedEmission','void Surface(in SurfaceInput i, inout SurfaceData s) { s.baseColor = vec3(0.0);'+
+   ' s.occlusion = 0.0; s.specular = 0.0; s.emission = vec3(0.25); }');
+  p:=DrawQuad(quadUV,both,false);
+  stock:=DrawQuad(quadUV,ref,false);
+  Check(MaxDiff(p,stock)<=1,'Surface receives the coverage: max diff '+IntToStr(MaxDiff(p,stock)));
+  Check(not HasIssue('cutLeft') and not HasIssue('coverageAlpha'),'nothing reported');
+ finally
+  c.Free; both.Free; ref.Free;
+ end;
  EndTest;
 end;
 
@@ -411,6 +497,7 @@ begin
    TestSurfaceFields;
    TestInputs;
    TestBindingValues;
+   TestCoverage;
    TestDiagnostics;
   finally
    quadUV.Free;quadColor.Free;quadTangent.Free;occluder.Free;
