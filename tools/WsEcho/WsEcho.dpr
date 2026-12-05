@@ -1,22 +1,29 @@
-﻿// WebSocket echo server on Apus.HttpServer: a peer for conformance tests (Autobahn TestSuite)
-// and manual checks from a browser. Every Text/Binary message is sent back as it came.
-// Usage: WsEcho [port] [-all]
-//   port - default 9001; -all - listen on all interfaces (default: 127.0.0.1 only)
-// Runs until killed (Ctrl+C).
+﻿// WebSocket echo peer for conformance tests (Autobahn TestSuite) and manual checks from a browser.
+// Every Text/Binary message is sent back as it came.
+// Usage:
+//   WsEcho [port] [-all]
+//     a server on Apus.HttpServer; port - default 9001; -all - listen on all interfaces
+//     (default: 127.0.0.1 only). Runs until killed (Ctrl+C).
+//   WsEcho -client ws://host:port [agent]
+//     a client on Apus.WSClient against the Autobahn fuzzingserver: runs every case it offers,
+//     then asks it to write the report. agent - the name in the report, default ApusWsClient
 program WsEcho;
 {$APPTYPE CONSOLE}
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
-  SysUtils, Apus.Core, Apus.WebSocket, Apus.HttpServer;
+  SysUtils, Apus.Core, Apus.WebSocket, Apus.HttpServer, Apus.WSClient;
 
 type
   TEcho=class
+    lastText:String8; // client: the last text message received
     procedure OnRequest(ctx:THttpContext);
     procedure OnWsMessage(handle:THttpReqHandle;const msg:TWsMessage);
+    procedure OnClientMessage(client:TWsClient;const msg:TWsMessage);
   end;
 
 var
   server:THttpServer;
+  echo:TEcho;
 
 procedure TEcho.OnRequest(ctx:THttpContext);
 begin
@@ -34,17 +41,17 @@ begin
     server.WsSend(handle,msg.data);
 end;
 
-var
-  echo:TEcho;
-  port,i:integer;
-  bindAll:boolean;
+procedure TEcho.OnClientMessage(client:TWsClient;const msg:TWsMessage);
 begin
-  port:=9001;
-  bindAll:=false;
-  for i:=1 to ParamCount do
-    if ParamStr(i)='-all' then bindAll:=true
-    else port:=StrToIntDef(ParamStr(i),port);
-  echo:=TEcho.Create;
+  if msg.opcode=TWsOpcode.Text then begin
+    lastText:=msg.Text;
+    client.SendText(lastText);
+  end else
+    client.Send(msg.data);
+end;
+
+procedure RunServer(port:integer;bindAll:boolean);
+begin
   server:=THttpServer.Create(port,bindAll);
   // conformance suites send messages up to 16 MB, open hundreds of connections from one address
   server.wsMaxMessageSize:=64 shl 20;
@@ -57,4 +64,77 @@ begin
     server.Poll;
     Sleep(1);
   end;
+end;
+
+// Connect, echo until the connection ends; false if the server didn't accept the upgrade
+function RunConnection(client:TWsClient;const url:String8;timeoutMs:integer):boolean;
+var
+  deadline:int64;
+begin
+  client.Connect(url);
+  deadline:=CoreTime.Ticks+timeoutMs;
+  while (client.state<>TWsClientState.Closed) and (CoreTime.Ticks<deadline) do begin
+    client.Poll;
+    Sleep(1);
+  end;
+  if client.state<>TWsClientState.Closed then begin
+    writeln('  timeout: ',url);
+    client.Close(WS_CLOSE_GOING_AWAY);
+    while client.state<>TWsClientState.Closed do begin
+      client.Poll;
+      Sleep(1);
+    end;
+  end;
+  result:=client.httpStatus=101;
+end;
+
+procedure RunClient(const baseUrl,agent:String8);
+var
+  client:TWsClient;
+  count,i:integer;
+  deadline:int64;
+begin
+  client:=TWsClient.Create;
+  client.maxMessageSize:=64 shl 20;
+  client.onMessage:=echo.OnClientMessage;
+  // the fuzzingserver may still be starting
+  deadline:=CoreTime.Ticks+30000;
+  repeat
+    echo.lastText:='';
+    if RunConnection(client,baseUrl+'/getCaseCount',10000) and (echo.lastText<>'') then break;
+    Sleep(500);
+  until CoreTime.Ticks>deadline;
+  count:=StrToIntDef(echo.lastText,0);
+  if count=0 then begin
+    writeln('No case count from ',baseUrl,': ',client.closeReason);
+    ExitCode:=1;
+    exit;
+  end;
+  writeln(count,' cases');
+  for i:=1 to count do begin
+    if not RunConnection(client,baseUrl+'/runCase?case='+IntToStr(i)+'&agent='+agent,120000) then
+      writeln('  case ',i,' not opened: ',client.closeCode,' ',client.closeReason);
+    if i mod 50=0 then writeln('  ',i,' done');
+  end;
+  RunConnection(client,baseUrl+'/updateReports?agent='+agent,60000);
+  writeln('Reports updated');
+  client.Free;
+end;
+
+var
+  port,i:integer;
+  bindAll:boolean;
+begin
+  echo:=TEcho.Create;
+  if ParamStr(1)='-client' then begin
+    if ParamCount>=3 then RunClient(ParamStr(2),ParamStr(3))
+    else RunClient(ParamStr(2),'ApusWsClient');
+    exit;
+  end;
+  port:=9001;
+  bindAll:=false;
+  for i:=1 to ParamCount do
+    if ParamStr(i)='-all' then bindAll:=true
+    else port:=StrToIntDef(ParamStr(i),port);
+  RunServer(port,bindAll);
 end.

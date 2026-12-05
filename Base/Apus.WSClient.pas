@@ -25,6 +25,9 @@ type
   // Events are called from Poll, after its network I/O, in this order: onOpen, onMessage
   // for each received message, onClose. A handler may call Send, Close or Connect (e.g.
   // reconnect from onClose), but must not free the client.
+  // With onMessage, received data is parsed one message at a time, each delivered before the
+  // next is parsed: what a handler does (raise Session.maxMessageSize, Close, answer) applies
+  // to the very next message, however TCP grouped them. After Close no message is delivered.
   // Not thread-safe: use from the thread that calls Poll.
   TWsClient=class
   private
@@ -44,6 +47,9 @@ type
     dropRequested:boolean; // free tcp at the end of the current Poll step
     dropping:boolean;      // tcp is being freed: ignore its callbacks
     gotData:boolean;       // the last tcp.Poll received something
+    lostPending:boolean;   // TCP is gone: end the session once the received data is parsed
+    inbox:ByteArray;       // received, not yet parsed: inbox[inboxPos..inboxLen-1]
+    inboxPos,inboxLen:integer;
     generation:cardinal;   // bumped by Connect: stale event loops stop
     procedure Fail(const reason:String8);
     procedure SetClosed(code:word;const reason:String8);
@@ -51,6 +57,9 @@ type
     procedure Flush;
     procedure DropTcp;
     procedure DeliverEvents;
+    procedure AddInput(data:pointer;size:integer);
+    function FeedInbox:boolean;
+    procedure CompactInbox;
     // TCP callbacks
     procedure TcpConnected;
     procedure TcpLost;
@@ -227,6 +236,9 @@ begin
   inc(generation);
   openPending:=false;
   closePending:=false;
+  lostPending:=false;
+  inboxPos:=0;
+  inboxLen:=0;
   fUrl:=url;
   fProtocol:='';
   fCloseCode:=0;
@@ -404,6 +416,45 @@ begin
   end;
 end;
 
+procedure TWsClient.AddInput(data:pointer;size:integer);
+begin
+  if size<=0 then exit;
+  if inboxLen+size>length(inbox) then SetLength(inbox,Max(inboxLen+size,length(inbox)*2));
+  move(data^,inbox[inboxLen],size);
+  inc(inboxLen,size);
+end;
+
+// Parse received data: one message with onMessage (so the handler sees it before the next
+// is parsed), else all complete ones. true if something was consumed
+function TWsClient.FeedInbox:boolean;
+var
+  buf:TBuffer;
+  left:integer;
+begin
+  result:=false;
+  if (fSession=nil) or (inboxPos>=inboxLen) then exit;
+  if fSession.state=TWsState.Closed then begin
+    inboxPos:=inboxLen; // nothing to read after the close
+    exit;
+  end;
+  left:=inboxLen-inboxPos;
+  buf.Create(@inbox[inboxPos],left);
+  fSession.Feed(buf,Assigned(fOnMessage)); // a partial frame stays
+  inc(inboxPos,left-buf.BytesLeft);
+  Flush; // pongs, the close echo
+  SyncState;
+  result:=buf.BytesLeft<left;
+end;
+
+procedure TWsClient.CompactInbox;
+begin
+  if inboxPos=0 then exit;
+  dec(inboxLen,inboxPos);
+  if inboxLen>0 then move(inbox[inboxPos],inbox[0],inboxLen)
+    else if length(inbox)>1 shl 20 then inbox:=nil; // don't keep a big buffer for nothing
+  inboxPos:=0;
+end;
+
 procedure TWsClient.DeliverEvents;
 var
   gen:cardinal;
@@ -415,10 +466,21 @@ begin
     if Assigned(fOnOpen) then fOnOpen(self);
     if gen<>generation then exit; // the handler reconnected
   end;
-  if Assigned(fOnMessage) then
-    while (gen=generation) and (fSession<>nil) and fSession.Receive(msg) do
-      fOnMessage(self,msg);
-  if gen<>generation then exit;
+  repeat
+    if Assigned(fOnMessage) then
+      while (gen=generation) and (fSession<>nil) and (fState<>TWsClientState.Closing) and
+        fSession.Receive(msg) do fOnMessage(self,msg);
+    if gen<>generation then exit;
+  until not FeedInbox;
+  CompactInbox;
+  if lostPending then begin
+    lostPending:=false;
+    if fState in [TWsClientState.Open,TWsClientState.Closing] then begin
+      fSession.ConnectionLost('Connection lost');
+      SyncState;
+    end;
+    inboxLen:=0; // a partial frame: never completes
+  end;
   if closePending then begin
     closePending:=false;
     if Assigned(fOnClose) then fOnClose(self,fCloseCode,fCloseReason);
@@ -441,8 +503,7 @@ begin
     TWsClientState.Connecting:
       Fail('Connection closed during the handshake');
     TWsClientState.Open,TWsClientState.Closing: begin
-      fSession.ConnectionLost('Connection lost');
-      SyncState;
+      lostPending:=true; // what came before is parsed and delivered first
       dropRequested:=true;
     end;
     TWsClientState.Closed:
@@ -472,13 +533,10 @@ begin
         openPending:=true;
       end;
     end;
-  if (fSession=nil) or (fState=TWsClientState.Closed) then begin
-    buf.Skip(buf.BytesLeft); // after the close: nothing to read
-    exit;
-  end;
-  fSession.Feed(buf); // a partial frame stays in buf
-  Flush;              // pongs, the close echo
-  SyncState;
+  // parsed in DeliverEvents, interleaved with onMessage
+  if (fSession<>nil) and (fState<>TWsClientState.Closed) and not lostPending then
+    AddInput(buf.readPos,buf.BytesLeft);
+  buf.Skip(buf.BytesLeft);
 end;
 
 end.

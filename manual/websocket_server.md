@@ -298,6 +298,10 @@ end;
   0 means no answer. A malformed URL or `wss://` raises `EError` in `Connect` at once.
 - **Reconnect:** call `Connect` again once `Closed`, also right from `onClose`. Add a delay
   (and back off) in real code rather than reconnecting in a loop.
+- **One message at a time**, as on the server: with `onMessage` the next message is parsed
+  only after the handler has returned, so what the handler does (raise
+  `Session.maxMessageSize` after a login, answer, `Close`) applies to the very next message,
+  however TCP grouped them. After `Close` no more messages are delivered.
 - **Polled mode:** without `onMessage` take messages with `client.Receive(msg)`.
 - **Limits:** the client trusts its server more than the server trusts clients:
   `maxMessageSize` is 16 MB by default. Ping every `pingInterval` (30 s).

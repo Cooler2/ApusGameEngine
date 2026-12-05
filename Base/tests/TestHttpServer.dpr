@@ -52,6 +52,8 @@ type
     opens,closes:integer;
     lastBinary:ByteArray;
     reconnectUrl:String8; // onClose connects here once, then clears it
+    closeOnText:String8;  // onMessage calls Close on this text
+    raiseOnText:String8;  // onMessage raises Session.maxMessageSize to 64 KB on this text
     procedure Reset;
     procedure OnOpen(client:TWsClient);
     procedure OnMessage(client:TWsClient;const msg:TWsMessage);
@@ -125,6 +127,15 @@ begin
     gServer.WsSend(handle,msg.data)
   else if msg.Text='close' then
     gServer.WsClose(handle,WS_CLOSE_NORMAL,'bye')
+  else if msg.Text='burst' then begin // several messages in one go
+    gServer.WsSendText(handle,'one');
+    gServer.WsSendText(handle,StringOfChar(AnsiChar('x'),5000));
+    gServer.WsSendText(handle,'three');
+  end else if msg.Text='burstclose' then begin
+    gServer.WsSendText(handle,'one');
+    gServer.WsSendText(handle,'two');
+    gServer.WsClose(handle,WS_CLOSE_NORMAL,'bye');
+  end
   else if msg.Text='login secret' then begin
     gServer.WsSetDeadline(handle,0);
     gServer.WebSocket(handle).maxMessageSize:=65536;
@@ -437,7 +448,7 @@ end;
 
 procedure TClientLog.Reset;
 begin
-  log:=''; opens:=0; closes:=0; lastBinary:=nil; reconnectUrl:='';
+  log:=''; opens:=0; closes:=0; lastBinary:=nil; reconnectUrl:=''; closeOnText:=''; raiseOnText:='';
 end;
 
 procedure TClientLog.OnOpen(client:TWsClient);
@@ -448,8 +459,12 @@ end;
 
 procedure TClientLog.OnMessage(client:TWsClient;const msg:TWsMessage);
 begin
-  if msg.opcode=TWsOpcode.Text then log:=log+'msg:'+msg.Text+';'
-  else begin
+  if msg.opcode=TWsOpcode.Text then begin
+    if length(msg.data)>100 then log:=log+'text:'+IntToStr(length(msg.data))+';'
+      else log:=log+'msg:'+msg.Text+';';
+    if (closeOnText<>'') and (msg.Text=closeOnText) then client.Close;
+    if (raiseOnText<>'') and (msg.Text=raiseOnText) then client.Session.maxMessageSize:=65536;
+  end else begin
     lastBinary:=msg.data;
     log:=log+'bin:'+IntToStr(length(msg.data))+';';
   end;
@@ -895,6 +910,77 @@ begin
   EndTest;
 end;
 
+// Let the server answer while the client doesn't read: the answer arrives in one batch
+procedure PumpServerOnly(ms:integer);
+var deadline:int64;
+begin
+  deadline:=CoreTime.Ticks+ms;
+  while CoreTime.Ticks<deadline do begin
+    gServer.Poll;
+    Sleep(1);
+  end;
+end;
+
+procedure TestWsClientOneByOne;
+var
+  client:TWsClient;
+begin
+  StartTest('WsClient: one message at a time');
+  // the handler raises the limit: it applies to the next message of the same batch
+  client:=NewClient;
+  try
+    client.maxMessageSize:=1000;
+    client.Connect(WsUrl('/ws?token=secret'));
+    if WaitState(client,TWsClientState.Open) then begin
+      gClientLog.raiseOnText:='one';
+      client.SendText('burst');
+      client.Poll;
+      PumpServerOnly(50);
+      Check(WaitLog(client,'msg:three;') and (gClientLog.log='open;msg:one;text:5000;msg:three;'),
+        'a limit raised by the handler: '+gClientLog.log);
+      Check(client.state=TWsClientState.Open,'still open');
+    end else
+      Check(false,'not open');
+  finally
+    client.Free;
+  end;
+  // Close from the handler: the rest of the batch is not delivered
+  client:=NewClient;
+  try
+    client.Connect(WsUrl('/ws?token=secret'));
+    if WaitState(client,TWsClientState.Open) then begin
+      gClientLog.closeOnText:='one';
+      client.SendText('burst');
+      client.Poll;
+      PumpServerOnly(50);
+      Check(WaitState(client,TWsClientState.Closed),'closed');
+      PumpFor(client,100);
+      Check(gClientLog.log='open;msg:one;close:1000 ;','nothing after Close: '+gClientLog.log);
+    end else
+      Check(false,'not open');
+  finally
+    client.Free;
+  end;
+  // messages, the server's Close and the lost TCP in one batch: all delivered, the code kept
+  client:=NewClient;
+  try
+    client.Connect(WsUrl('/ws?token=secret'));
+    if WaitState(client,TWsClientState.Open) then begin
+      client.SendText('burstclose');
+      client.Poll;
+      PumpServerOnly(50);
+      gServer.Close(gWsHandle);
+      PumpServerOnly(20);
+      Check(WaitState(client,TWsClientState.Closed),'closed');
+      Check(gClientLog.log='open;msg:one;msg:two;close:1000 bye;','all before the loss: '+gClientLog.log);
+    end else
+      Check(false,'not open');
+  finally
+    client.Free;
+  end;
+  EndTest;
+end;
+
 procedure TestWsClientFailures;
 var
   client:TWsClient;
@@ -1176,6 +1262,7 @@ begin
     TestWsSendQueue;
     TestWsLoginDeadline;
     TestWsClientEcho;
+    TestWsClientOneByOne;
     TestWsClientFailures;
     TestRealIP(server);
     TestCloseAfterFlush(server);
