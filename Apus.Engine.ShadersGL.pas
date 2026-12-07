@@ -43,6 +43,7 @@ type
   uNormalMat:integer; // normal matrix = inverse-transpose of model 3x3, for transforming normals (named "NormalMatrix")
   uShadowMapMat:integer; // light space matrix for shadow mapping
   uTexShadowMap:integer; // shadow texture sampler
+  uShadowInnerMatrix,uTexShadowInner:integer;
   uTex:array[0..15] of integer; // texture samplers (named "tex0".."texN")
   uLightDir,uLightColor,uAmbientColor:integer;
   uMaterialColor:integer; // material tint (named "materialColor", mesh shaders only)
@@ -73,7 +74,7 @@ type
   procedure SetUniform(uniLoc:integer;const value:TVec3); overload;
   function UniformLocation(const name:String8):integer; override;
   procedure SetUniformVec4Array(location:integer;values:PSingle;count:integer); override;
-  procedure UpdateMatrices(revision:integer;const shadowMapMatrix:TMat4); // Get transformation matrices and upload them to uniforms
+  procedure UpdateMatrices(revision:integer;const shadowMapMatrix,shadowInnerMatrix:TMat4);
  end;
 
  // Shader subsystem singleton for the engine.
@@ -140,6 +141,7 @@ type
   procedure Shadow(mode:TShadowMapMode;shadowMap:TTexture=nil;depthBias:single=0.002);
   procedure UseShadowMap(shadowMap:TTexture;const lightViewProjection:TMat4d;
     depthBias:single=0.002);
+  procedure UseShadowCascades(const inner,outer:TShadowCascade);
 
  procedure Apply(vertexLayout:TVertexLayout);
   procedure ApplyMeshLayout(layout:TGpuLayout);
@@ -194,7 +196,9 @@ type
    matrixRevision:integer; // increments when shader matrices change
    capturedLightViewProjection:TMat4d;
    shadowMapMatrix:TMat4; // world to shadow texture space
-   shadowMap:TTexture;
+   shadowMap:TTexture; // single map or outer cascade
+   shadowInnerMatrix:TMat4;
+   shadowInner:TTexture;
 
    // Pending uniforms (for customized shader)
    custUniforms:Strings8;
@@ -279,6 +283,7 @@ const
  PBR_DIRECT = 32;
  PBR_SHADOW = 64;
  PBR_DEPTH = 128;
+ PBR_CASCADES = 256;
  PBR_CUSTOM_SHIFT = 16; // bits 16..30 of a PBR variant: TShaderCustomization.id
  VERTEX_HOOKS:TShaderHooks = [shObjectVertex,shWorldVertex];
  FRAGMENT_HOOKS:TShaderHooks = [shSurface,shCoverage];
@@ -408,7 +413,7 @@ function ObjectSeed(x,y,z:double):single;
   result:=(h and $FFFFFF)/16777216;
  end;
 
-procedure TGLShader.UpdateMatrices(revision:integer;const shadowMapMatrix:TMat4);
+procedure TGLShader.UpdateMatrices(revision:integer;const shadowMapMatrix,shadowInnerMatrix:TMat4);
  var
   mat:TMat4;
   nrm:TMat3;
@@ -441,6 +446,8 @@ procedure TGLShader.UpdateMatrices(revision:integer;const shadowMapMatrix:TMat4)
   if uShadowMapMat>=0 then begin
    glUniformMatrix4fv(uShadowMapMat,1,GLboolean(GL_FALSE),@shadowMapMatrix);
   end;
+  if uShadowInnerMatrix>=0 then
+   glUniformMatrix4fv(uShadowInnerMatrix,1,GLboolean(GL_FALSE),@shadowInnerMatrix);
   if uObject>=0 then begin
    m4:=transformationAPI.objMatrix;
    glUniform4f(uObject,m4[3,0],m4[3,1],m4[3,2],ObjectSeed(m4[3,0],m4[3,1],m4[3,2]));
@@ -485,6 +492,8 @@ constructor TGLShader.Create(h:TGLShaderHandle);
    uTex[i]:=glGetUniformLocation(h,PAnsiChar(st));
   end;
   uTexShadowMap:=glGetUniformLocation(h,'texShadowMap'); // used for shadowmap
+  uShadowInnerMatrix:=-1;
+  uTexShadowInner:=-1;
   uLightDir:=glGetUniformLocation(h,'lightDir');
   uModelColorMap:=glGetUniformLocation(h,'modelColorMap');
   uBaseColor:=glGetUniformLocation(h,'baseColor');
@@ -506,6 +515,10 @@ constructor TGLShader.Create(h:TGLShaderHandle);
 procedure TGLShader.LocatePBRUniforms;
  begin
   uTexShadowMap:=glGetUniformLocation(handle,'engShadowMap');
+  uTexShadowInner:=glGetUniformLocation(handle,'engShadowInner');
+  uShadowInnerMatrix:=glGetUniformLocation(handle,'engShadowInnerMatrix');
+  if uShadowInnerMatrix>=0 then
+   uShadowMapMat:=glGetUniformLocation(handle,'engShadowOuterMatrix');
   uLightDir:=glGetUniformLocation(handle,'engLightDir');
   uLightColor:=glGetUniformLocation(handle,'engLightColor');
   uAmbientColor:=glGetUniformLocation(handle,'engAmbientColor');
@@ -818,6 +831,7 @@ function TGLShadersAPI.PBRVariant(layout:TGpuLayout):cardinal;
   Bits.Modify(result,PBR_DOUBLE_SIDED,not depth and pbrMaterial.doubleSided);
   Bits.Modify(result,PBR_DIRECT,direct);
   Bits.Modify(result,PBR_SHADOW,direct and Bits.HasAll(curTexMode.lighting,LIGHT_SHADOWMAP));
+  Bits.Modify(result,PBR_CASCADES,direct and (shadowInner<>nil));
   custom:=PBRCustomization(layout,depth);
   if custom<>nil then
    result:=result or (cardinal(custom.id) shl PBR_CUSTOM_SHIFT);
@@ -1066,7 +1080,7 @@ function BuildHookVertexShader(const notes:String8;custom:TShaderCustomization;
 function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLShader;
  var
   vSrc,fSrc,notes:String8;
-  depth,cutout,vertexColor,colorMap,normalMap,hasNormal,direct,shadow:boolean;
+  depth,cutout,vertexColor,colorMap,normalMap,hasNormal,direct,shadow,cascades:boolean;
   cUV0,cUV1,cColor,cTangent,hasSurface,hasCoverage:boolean;
   custom:TShaderCustomization;
   customId:integer;
@@ -1085,6 +1099,7 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
   hasNormal:=not depth and (layout.Find(TMeshSemantic.Normal)>=0);
   direct:=Bits.HasAll(variant,PBR_DIRECT);
   shadow:=Bits.HasAll(variant,PBR_SHADOW);
+  cascades:=Bits.HasAll(variant,PBR_CASCADES);
   customId:=variant shr PBR_CUSTOM_SHIFT;
   custom:=nil;
   if customId<>0 then begin
@@ -1124,7 +1139,30 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
   if not depth then begin
    AddLine(fSrc,'uniform vec3 engAmbientColor, engEmission, engCameraPos;');
    AddLine(fSrc,'uniform vec3 engLightDir, engLightColor;',direct);
-   AddLine(fSrc,'uniform sampler2DShadow engShadowMap;',shadow);
+   AddLine(fSrc,'uniform sampler2DShadow engShadowMap;',shadow or cascades);
+   if cascades then begin
+    AddLine(fSrc,'uniform sampler2DShadow engShadowInner;');
+    AddLine(fSrc,'uniform mat4 engShadowInnerMatrix, engShadowOuterMatrix;');
+    AddLine(fSrc,'float engCascadeEdge(vec3 p) {');
+    AddLine(fSrc,'  if (p.z < 0.0 || p.z > 1.0) return 1.0;');
+    AddLine(fSrc,'  vec2 edge = abs(p.xy*2.0-1.0);');
+    AddLine(fSrc,'  return max(edge.x,edge.y);');
+    AddLine(fSrc,'}');
+    AddLine(fSrc,'float engSunVisibility(vec3 worldPos) {');
+    AddLine(fSrc,'  vec4 p = vec4(worldPos,1.0);');
+    AddLine(fSrc,'  vec3 inner = vec3(engShadowInnerMatrix*p);');
+    AddLine(fSrc,'  float edge = engCascadeEdge(inner);');
+    AddLine(fSrc,'  if (edge <= 0.8) return texture(engShadowInner,inner);');
+    AddLine(fSrc,'  vec3 outer = vec3(engShadowOuterMatrix*p);');
+    AddLine(fSrc,'  float outerEdge = engCascadeEdge(outer);');
+    AddLine(fSrc,'  float sun = 1.0;');
+    AddLine(fSrc,'  if (outerEdge < 1.0)');
+    AddLine(fSrc,'    sun = mix(texture(engShadowMap,outer),1.0,smoothstep(0.9,1.0,outerEdge));');
+    AddLine(fSrc,'  if (edge < 1.0)');
+    AddLine(fSrc,'    sun = mix(texture(engShadowInner,inner),sun,smoothstep(0.8,1.0,edge));');
+    AddLine(fSrc,'  return sun;');
+    AddLine(fSrc,'}');
+   end;
    AddLine(fSrc,'uniform sampler2D engNormalMap;',normalMap);
    AddLine(fSrc,'uniform float engNormalStrength;',normalMap);
    AddLine(fSrc,'uniform bool engUseCoverage;');
@@ -1213,6 +1251,7 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
     // The pi from sun power cancels the pi in the GGX distribution.
     AddLine(fSrc,'    vec3 incoming = engLightColor*nl;');
     AddLine(fSrc,'    incoming *= texture(engShadowMap,vLightPos);',shadow);
+    AddLine(fSrc,'    incoming *= engSunVisibility(vWorldPos);',cascades);
     AddLine(fSrc,'    c += incoming*(diffuse+F*(a2/(d*d))*vis);');
     AddLine(fSrc,'  }');
    end;
@@ -1649,7 +1688,10 @@ procedure TGLShadersAPI.ForgetTexture(tex:TTexture);
   if debugState.active then
    for i:=0 to high(debugState.textures) do
     if debugState.textures[i]=tex then debugState.textures[i]:=nil;
-  if shadowMap=tex then shadowMap:=nil;
+  if (shadowMap=tex) or (shadowInner=tex) then begin
+   shadowMap:=nil;
+   shadowInner:=nil;
+  end;
   if pbrColorMap=tex then pbrColorMap:=nil;
   if pbrNormalMap=tex then pbrNormalMap:=nil;
   if normalMapTex=tex then normalMapTex:=nil;
@@ -1933,6 +1975,7 @@ procedure TGLShadersAPI.Shadow(mode:TShadowMapMode;shadowMap:TTexture;depthBias:
    exit;
   end;
   EnsureThreadState;
+  shadowInner:=nil;
   Bits.Clear(curTexMode.lighting,LIGHT_SHADOWMAP);
   Bits.Modify(curTexMode.lighting,LIGHT_DEPTHPASS,mode=shadowDepthPass);
   case mode of
@@ -1941,21 +1984,40 @@ procedure TGLShadersAPI.Shadow(mode:TShadowMapMode;shadowMap:TTexture;depthBias:
   end;
  end;
 
-procedure TGLShadersAPI.UseShadowMap(shadowMap:TTexture;const lightViewProjection:TMat4d;
-  depthBias:single);
+function ShadowTextureMatrix(const lightViewProjection:TMat4d;depthBias:single):TMat4;
  var
   clipToTexture:TMat4d;
  begin
-  EnsureThreadState;
-  Bits.SetFlag(curTexMode.lighting,LIGHT_SHADOWMAP);
-  Bits.Clear(curTexMode.lighting,LIGHT_DEPTHPASS);
   Mem.Clear(clipToTexture,sizeof(clipToTexture));
   clipToTexture[0,0]:=0.5; clipToTexture[3,0]:=0.5;
   clipToTexture[1,1]:=0.5; clipToTexture[3,1]:=0.5;
   clipToTexture[2,2]:=0.5; clipToTexture[3,2]:=0.5-depthBias;
   clipToTexture[3,3]:=1;
-  shadowMapMatrix.Init(lightViewProjection*clipToTexture);
+  result.Init(lightViewProjection*clipToTexture);
+ end;
+
+procedure TGLShadersAPI.UseShadowMap(shadowMap:TTexture;const lightViewProjection:TMat4d;
+  depthBias:single);
+ begin
+  EnsureThreadState;
+  shadowInner:=nil;
+  Bits.SetFlag(curTexMode.lighting,LIGHT_SHADOWMAP);
+  Bits.Clear(curTexMode.lighting,LIGHT_DEPTHPASS);
+  shadowMapMatrix:=ShadowTextureMatrix(lightViewProjection,depthBias);
   self.shadowMap:=shadowMap;
+  inc(matrixRevision);
+ end;
+
+procedure TGLShadersAPI.UseShadowCascades(const inner,outer:TShadowCascade);
+ begin
+  if (inner.texture=nil) or (outer.texture=nil) then
+   raise EError.Create('Two depth targets are required for PBR shadow cascades');
+  EnsureThreadState;
+  Bits.Clear(curTexMode.lighting,LIGHT_SHADOWMAP+LIGHT_DEPTHPASS);
+  shadowMap:=outer.texture;
+  shadowMapMatrix:=ShadowTextureMatrix(outer.lightViewProjection,outer.depthBias);
+  shadowInner:=inner.texture;
+  shadowInnerMatrix:=ShadowTextureMatrix(inner.lightViewProjection,inner.depthBias);
   inc(matrixRevision);
  end;
 
@@ -1993,6 +2055,7 @@ function TGLShadersAPI.SamplerLocation(texUnit:integer):integer;
   if texUnit<TEX_USER_UNITS then exit(activeShader.uTex[texUnit]);
   case texUnit of
    TEX_UNIT_SHADOWMAP:result:=activeShader.uTexShadowMap;
+   TEX_UNIT_SHADOWMAP+1:result:=activeShader.uTexShadowInner;
    TEX_UNIT_NORMALMAP:result:=activeShader.uNormalMap;
    TEX_UNIT_MODEL_COLOR:if activeShader.pbr then result:=activeShader.uModelColorMap
      else result:=-1;
@@ -2052,7 +2115,7 @@ procedure TGLShadersAPI.ApplyShaderState(shaderChanged:boolean);
    inc(matrixRevision);
   ASSERT(activeShader<>nil,'Apply called before any shader was activated');
   if activeShader.matrixRevision<>matrixRevision then begin
-   activeShader.UpdateMatrices(matrixRevision,shadowMapMatrix);
+   activeShader.UpdateMatrices(matrixRevision,shadowMapMatrix,shadowInnerMatrix);
   end;
   if IsCustomized then ApplyCustomizedUniforms;
   if (activeShader.customId<>0) and (shaderChanged or custDirty) then begin
@@ -2073,6 +2136,8 @@ procedure TGLShadersAPI.ApplyShaderState(shaderChanged:boolean);
   // Textures: engine units go through the same cache as user stages
   if (activeShader.uTexShadowMap>=0) and (shadowMap<>nil) then
    UseUnit(shadowMap,TEX_UNIT_SHADOWMAP);
+  if activeShader.uTexShadowInner>=0 then
+   UseUnit(shadowInner,TEX_UNIT_SHADOWMAP+1);
   if activeShader.uNormalMap>=0 then begin
    if activeShader.pbr then UseUnit(pbrNormalMap,TEX_UNIT_NORMALMAP)
     else if normalMapTex<>nil then UseUnit(normalMapTex,TEX_UNIT_NORMALMAP);

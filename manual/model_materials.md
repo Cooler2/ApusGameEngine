@@ -111,6 +111,21 @@ The shader outputs coverage as alpha. The caller controls the pass order, depth
 writes and blend mode. RGB is sRGB-encoded for the existing framebuffer, where
 blending takes place in gamma space.
 
+## Directional light cascades
+
+Render two orthographic depth targets with `Shadow(shadowDepthPass)`. Store each
+target, its light view-projection matrix and its normalized depth bias in a
+`TShadowCascade`. Bind the completed pair with `shader.UseShadowCascades(inner,outer)`
+before drawing the lit scene and call `Shadow(shadowDisabled)` at the end of the pass.
+The application chooses the projections. The outer target should cover the
+inner target's blend region on visible surfaces.
+
+Stock PBR uses the inner map where it covers the surface, blends into the outer
+map near the inner edge and fades to full sun near the outer edge. This attenuates
+the sun contribution. The maps stay bound across `UsePBR` material changes,
+including `Surface` customizations. Applications using a single map can continue
+to call `UseShadowMap`.
+
 ## Customizing the surface
 
 A game can change how the stock PBR computes a surface and keep the engine's lighting,
