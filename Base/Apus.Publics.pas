@@ -124,14 +124,63 @@ interface
    name,lowname,value:String8;
   end;
 
+  {$SCOPEDENUMS ON}
+  TVarInfoFlag=(ReadOnly,        // computed diagnostics: shown as a label, not edited
+                ApplyOnRelease); // a slider writes on release, an edit box on Enter
+  // Slider scale of a range
+  TVarScale=(Linear, // position ~ value, with an optional step
+             Log,    // position ~ ln(value): equal travel - equal ratio; 0<min<max
+             Cubic); // position ~ cbrt(value): fine near zero, any sign
+  {$SCOPEDENUMS OFF}
+  TVarInfoFlags=set of TVarInfoFlag;
+
+  // Tuning description of a published variable: how the debug tuner shows and edits it.
+  // Stored by name, independently of the publication: it may be set before PublishVar
+  // and survives UnpublishVar.
+  TVarInfo=record
+   name:String8;      // as first described
+   group:String8;     // section path, '/'-separated: 'Render/Shadows'
+   caption:String8;   // display name; '' - the published name
+   hint:String8;      // meaning and consequences of a change
+   units:String8;     // shown next to the value: 'm', 'texels'
+   minValue,maxValue:single; // slider range; minValue>=maxValue - no range (edit box)
+   step:single;       // Linear: value step, 0 - none; Log/Cubic: unused (3 significant digits)
+   scale:TVarScale;
+   flags:TVarInfoFlags;
+   changed:PBoolean;  // owner's flag set by every write through SetPublicValue; nil - none
+   function HasRange:boolean; inline;
+  end;
+
+  // Chained setters of a variable description. Each call updates the stored description
+  // under the Publics lock; the variable does not have to be published yet.
+  TVarRef=record
+   name:String8; // as given
+   function Group(const path:String8):TVarRef;
+   function Caption(const st:String8):TVarRef;
+   function Hint(const st:String8):TVarRef;
+   function Units(const st:String8):TVarRef;
+   // Linear slider range
+   function Range(minValue,maxValue:single;step:single=0):TVarRef;
+   // Logarithmic slider range; 0<minValue<maxValue
+   function LogRange(minValue,maxValue:single):TVarRef;
+   // Cubic slider range: fine control near zero, values of any sign
+   function CubicRange(minValue,maxValue:single):TVarRef;
+   function ReadOnly(value:boolean=true):TVarRef;
+   function ApplyOnRelease(value:boolean=true):TVarRef;
+   // Owner's flag: set to true after every write through SetPublicValue. Several
+   // variables may share one flag. The owner clears it when it applies the change.
+   function Changed(flag:PBoolean):TVarRef;
+  end;
+
  var
   // global array of publically available variables
   publicVars:array of TPublishedVariable;
   publicConsts:array of TPublishedConstant; // Sorted by name!
 
  // Main routines
- procedure PublishVar(variable:pointer;name:String8;vtype:TVarClass);
- procedure UnpublishVar(variable:pointer); // needed when objects are deleted
+ // Publish a variable; the result describes it for the tuner (may be ignored)
+ function PublishVar(variable:pointer;name:String8;vtype:TVarClass):TVarRef;
+ procedure UnpublishVar(variable:pointer); // needed when objects are deleted (keeps the description)
  procedure PublishConst(name:String8;value:String8);
  procedure UnpublishConst(name:String8);
  procedure PublishFunction(name:String8;f:TFunction;tag:integer=0); // e.g. f=sin(x): PublishFunction('sin',f);
@@ -149,27 +198,21 @@ interface
 
  function IsStringExpression(expression:String8;context:pointer=nil;contextClass:TVarClassStruct=nil):boolean;
 
- // OVERRIDABLE GLOBAL VARIABLES
- // ----------------------------
- var
-  // Global variables for tweaking
-  gF0,gF1,gF2,gF3,gF4,gF5,gF6,gF7:single;
-  gI0,gI1,gI2,gI3:integer;
-  gC0,gC1,gC2,gC3:cardinal;
+ // TUNING DESCRIPTIONS
+ // -------------------
+ // Describe (or redescribe) a variable by name, before or after it is published
+ function DescribeVar(const name:String8):TVarRef;
+ // Copy of the description; false - the name is not described
+ function GetVarInfo(const name:String8;out info:TVarInfo):boolean;
+ // Names of all described variables (published or not), a snapshot
+ function ListDescribedVars:Strings8;
 
- // Assign values to global variables.
- // The command looks like: "gF3=3.14; gI1=1;gC2=$FF807060; gi0(0..2)=2"
- // Such a command is called a context
- procedure SetGlobals(cmd:String8;contextName:String8);
-
- // List of global contexts
- function GetGlobalContexts(out lastContextIndex:integer):Strings8;
-
- // Override a variable for given context
- procedure OverrideGlobal(varName:String8;const value;forContext:String8);
-
- // Get overridden value of a variable (in string representation, '' if not overridden)
- function GetOverriddenValue(varName:String8;forContext:String8):String8;
+ // Write a published variable by name as the console does: SetValue, then the changed
+ // flag of its description. Raises EWarning on an unknown name or a bad value.
+ procedure SetPublicValue(const name,value:String8); overload;
+ // Same for a variable already found (FindVar): the flag is set when the address
+ // belongs to a described publication
+ procedure SetPublicValue(variable:pointer;varClass:TVarClass;const value:String8); overload;
 
 implementation
  uses SysUtils, Math, Types,
@@ -185,19 +228,6 @@ implementation
    tag:integer; // allows to use one generalized implementation for multiple functions
   end;
 
-  TGlobalOverride=record
-   case integer of
-    1:(IntValue:integer);
-    2:(FloatValue:single);
-    3:(DWordValue:cardinal);
-  end;
-
-  TGlobalContext=record
-   name,defaultCmd:String8;
-   ovrMask:cardinal;
-   ovrValues:array[0..15] of TGlobalOverride;
-  end;
-
  var
   crSection:TLock; // used to access global variables
 
@@ -205,10 +235,9 @@ implementation
   lastFreeItem:integer; // index of the last "hole" (-1 - none)
   functions:array of TPublicFunction; // the list is kept sorted!
 
-  // Contexts (sets of default assignments)
-  globalContexts:array[0..5] of TGlobalContext;
-  globalContextsCount:integer;
-  lastContextIdx:integer;
+  // Tuning descriptions, sorted by lowercase name (varInfoKeys[i] is the key of varInfos[i])
+  varInfos:array of TVarInfo;
+  varInfoKeys:array of String8;
 
  function ValidIdentifier(name:String8):boolean;
   var
@@ -472,11 +501,12 @@ implementation
    result:=(byte(st[1])+l+byte(st[l])) and 63;
   end;
 
- procedure PublishVar(variable:pointer;name:String8;vtype:TVarClass);
+ function PublishVar(variable:pointer;name:String8;vtype:TVarClass):TVarRef;
   var
    n,h:integer;
    lowname:String8;
   begin
+   result.name:=name;
    ASSERT(variable<>nil);
    ASSERT(ValidIdentifier(name),name+' is not a valid identifier');
    lowname:=name.ToLower;
@@ -612,14 +642,19 @@ implementation
   begin
    result:=nil;
    varClass:=nil;
+   if name='' then exit;
    crSection.Enter;
    try
-    for i:=0 to high(publicVars) do
+    // the hash chains hold only live publications (a freed slot keeps its old name)
+    i:=publicVarHash[NameHash(name)];
+    while i>=0 do begin
      if publicVars[i].lowname=name then begin
       result:=publicVars[i].addr;
       varClass:=publicVars[i].varClass;
       break;
      end;
+     i:=publicVars[i].next;
+    end;
    finally
     crSection.Leave;
    end;
@@ -989,201 +1024,209 @@ function fFunc(params:String8;tag:integer;context:pointer;contextClass:TVarClass
   end;
  end;
 
-function FindContext(st:String8):integer;
+{ Tuning descriptions }
+
+type
+ PVarInfo=^TVarInfo;
+
+function TVarInfo.HasRange:boolean;
+begin
+ result:=minValue<maxValue;
+end;
+
+// Index of a description by lowercase name; not found - -1-(insert position). Under crSection
+function FindInfo(const lowname:String8):integer;
+var
+ a,b,c:integer;
+begin
+ a:=0; b:=high(varInfoKeys);
+ while a<=b do begin
+  c:=(a+b) div 2;
+  if varInfoKeys[c]=lowname then exit(c);
+  if varInfoKeys[c]<lowname then a:=c+1 else b:=c-1;
+ end;
+ result:=-1-a;
+end;
+
+// Description of a name for editing, added if missing. Under crSection; the pointer
+// is valid until the lock is left
+function EditInfo(const name:String8):PVarInfo;
+var
+ lowname:String8;
+ i,n,pos:integer;
+begin
+ lowname:=name.ToLower;
+ pos:=FindInfo(lowname);
+ if pos<0 then begin
+  pos:=-1-pos;
+  n:=length(varInfos);
+  SetLength(varInfos,n+1);
+  SetLength(varInfoKeys,n+1);
+  for i:=n downto pos+1 do begin
+   varInfos[i]:=varInfos[i-1];
+   varInfoKeys[i]:=varInfoKeys[i-1];
+  end;
+  varInfos[pos]:=Default(TVarInfo);
+  varInfos[pos].name:=name;
+  varInfoKeys[pos]:=lowname;
+ end;
+ result:=@varInfos[pos];
+end;
+
+procedure SetRange(info:PVarInfo;minValue,maxValue,step:single;scale:TVarScale);
+begin
+ info^.minValue:=minValue;
+ info^.maxValue:=maxValue;
+ info^.step:=step;
+ info^.scale:=scale;
+end;
+
+procedure SetFlag(info:PVarInfo;flag:TVarInfoFlag;value:boolean);
+begin
+ if value then include(info^.flags,flag)
+  else exclude(info^.flags,flag);
+end;
+
+function TVarRef.Group(const path:String8):TVarRef;
+begin
+ crSection.Enter;
+ try EditInfo(name)^.group:=path; finally crSection.Leave; end;
+ result:=self;
+end;
+
+function TVarRef.Caption(const st:String8):TVarRef;
+begin
+ crSection.Enter;
+ try EditInfo(name)^.caption:=st; finally crSection.Leave; end;
+ result:=self;
+end;
+
+function TVarRef.Hint(const st:String8):TVarRef;
+begin
+ crSection.Enter;
+ try EditInfo(name)^.hint:=st; finally crSection.Leave; end;
+ result:=self;
+end;
+
+function TVarRef.Units(const st:String8):TVarRef;
+begin
+ crSection.Enter;
+ try EditInfo(name)^.units:=st; finally crSection.Leave; end;
+ result:=self;
+end;
+
+function TVarRef.Range(minValue,maxValue:single;step:single):TVarRef;
+begin
+ ASSERT(minValue<maxValue,'Range of '+name);
+ ASSERT(step>=0,'Range step of '+name);
+ crSection.Enter;
+ try SetRange(EditInfo(name),minValue,maxValue,step,TVarScale.Linear); finally crSection.Leave; end;
+ result:=self;
+end;
+
+function TVarRef.LogRange(minValue,maxValue:single):TVarRef;
+begin
+ ASSERT((minValue>0) and (minValue<maxValue),'LogRange of '+name);
+ crSection.Enter;
+ try SetRange(EditInfo(name),minValue,maxValue,0,TVarScale.Log); finally crSection.Leave; end;
+ result:=self;
+end;
+
+function TVarRef.CubicRange(minValue,maxValue:single):TVarRef;
+begin
+ ASSERT(minValue<maxValue,'CubicRange of '+name);
+ crSection.Enter;
+ try SetRange(EditInfo(name),minValue,maxValue,0,TVarScale.Cubic); finally crSection.Leave; end;
+ result:=self;
+end;
+
+function TVarRef.ReadOnly(value:boolean):TVarRef;
+begin
+ crSection.Enter;
+ try SetFlag(EditInfo(name),TVarInfoFlag.ReadOnly,value); finally crSection.Leave; end;
+ result:=self;
+end;
+
+function TVarRef.ApplyOnRelease(value:boolean):TVarRef;
+begin
+ crSection.Enter;
+ try SetFlag(EditInfo(name),TVarInfoFlag.ApplyOnRelease,value); finally crSection.Leave; end;
+ result:=self;
+end;
+
+function TVarRef.Changed(flag:PBoolean):TVarRef;
+begin
+ crSection.Enter;
+ try EditInfo(name)^.changed:=flag; finally crSection.Leave; end;
+ result:=self;
+end;
+
+function DescribeVar(const name:String8):TVarRef;
+begin
+ ASSERT(ValidIdentifier(name),name+' is not a valid identifier');
+ result.name:=name;
+ crSection.Enter;
+ try EditInfo(name); finally crSection.Leave; end; // listed even before any setter
+end;
+
+function GetVarInfo(const name:String8;out info:TVarInfo):boolean;
 var
  i:integer;
 begin
- result:=-1;
- for i:=0 to globalContextsCount-1 do begin
-  if (st=globalContexts[i].defaultCmd) or
-     ((st<>'') and (st=globalContexts[i].name)) or
-     (st=globalContexts[i].name+': '+globalContexts[i].defaultCmd) then begin
-   result:=i; exit;
-  end;
- end;
-end;
-
-function ValidVarName(varName:String8):integer;
-begin
- result:=-1;
- if length(varName)<3 then exit;
- if not (varName[1] in ['g','G']) then exit;
- if not (varName[2] in ['f','F','i','I','c','C']) then exit;
- case varname[2] of
-  'f','F':if varName[3] in ['0'..'7'] then result:=byte(varName[3])-$30;
-  'i','I':if varName[3] in ['0'..'3'] then result:=8+byte(varName[3])-$30;
-  'c','C':if varName[3] in ['0'..'3'] then result:=12+byte(varName[3])-$30;
- end;
-end;
-
-procedure ApplyContext(context:TGlobalContext);
-var
- i,j,p:integer;
- sa:Strings8;
- name,value:String8;
- vF:single;
- vI:integer;
- vC:cardinal;
-begin
- try
- sa:=context.defaultCmd.Split(';');
- for i:=0 to length(sa)-1 do begin
-  p:=pos('=',sa[i]);
-  if p=0 then continue;
-  name:=copy(sa[i],1,p-1).Trim;
-  value:=copy(sa[i],p+1,100).Trim;
-  j:=ValidVarName(name);
-  if j<0 then raise EWarning.Create('Invalid variable in '+sa[i]);
-  // Float?
-  if j in [0..7] then begin
-   if context.ovrMask and (1 shl j)=0 then
-    vF:=Conv.ToFloat(value)
-   else
-    vF:=context.ovrValues[j].FloatValue;
-   case j of
-    0:gF0:=vF;
-    1:gF1:=vF;
-    2:gF2:=vF;
-    3:gF3:=vF;
-    4:gF4:=vF;
-    5:gF5:=vF;
-    6:gF6:=vF;
-    7:gF7:=vF;
-   end;
-   continue;
-  end;
-  // Integer
-  if j in [8..11] then begin
-   if context.ovrMask and (1 shl j)=0 then vI:=Conv.ToInt(value)
-    else vI:=context.ovrValues[j].IntValue;
-   case j of
-    8:gI0:=vI;
-    9:gI1:=vI;
-    10:gI2:=vI;
-    11:gI3:=vI;
-   end;
-   continue;
-  end;
-  // Cardinal
-  if j in [12..15] then begin
-   if context.ovrMask and (1 shl j)=0 then vC:=StrToInt64(value)
-     else vC:=context.ovrValues[j].DWordValue;
-   case j of
-    12:gC0:=vC;
-    13:gC1:=vC;
-    14:gC2:=vC;
-    15:gC3:=vC;
-   end;
-  end;
-
- end; // for
- except
-  on e:exception do begin
-   Log.Error('Error in PB.ApplyC: '+e.message+' DecSep='+{$IFDEF FPC}DefaultFormatSettings.{$ELSE}FormatSettings.{$ENDIF}DecimalSeparator);
-  end;
- end;
-end;
-
-var
- lastAssignCmd:String8;
-
-procedure SetGlobals(cmd:String8;contextName:String8);
-var
- i:integer;
- contextIdx:integer;
-begin
- // Same context? Change nothing...
- if lastAssignCmd=cmd then exit;
-
  crSection.Enter;
  try
-  lastAssignCmd:=cmd;
-  contextIdx:=FindContext(cmd);
-  if contextIdx=-1 then begin // new context
-   for i:=high(globalContexts) downto 1 do
-    globalContexts[i]:=globalContexts[i-1];
-{   ShiftArray(globalContexts,sizeof(globalContexts),sizeof(TGlobalContext));
-   Mem.Fill(globalContexts[0],sizeof(globalContexts[0]),0); // important to clear string pointers}
-   if globalContextsCount<length(globalContexts) then inc(globalContextsCount);
-   globalContexts[0].name:=contextName;
-   globalContexts[0].defaultCmd:=cmd;
-   globalContexts[0].ovrMask:=0;
-   contextIdx:=0;
-  end;
-  ApplyContext(globalContexts[contextIdx]);
-  lastContextIdx:=contextIdx;
+  i:=FindInfo(name.ToLower);
+  result:=i>=0;
+  if result then info:=varInfos[i]
+   else info:=Default(TVarInfo);
  finally
   crSection.Leave;
  end;
 end;
 
-procedure OverrideGlobal(varName:String8;const value;forContext:String8);
+function ListDescribedVars:Strings8;
 var
- contextID,j:integer;
+ i:integer;
+begin
+ result:=nil;
+ crSection.Enter;
+ try
+  SetLength(result,length(varInfos));
+  for i:=0 to high(varInfos) do result[i]:=varInfos[i].name;
+ finally
+  crSection.Leave;
+ end;
+end;
+
+procedure SetPublicValue(const name,value:String8);
+var
  p:pointer;
+ vc:TVarClass;
 begin
+ p:=FindVar(name,vc);
+ if (p=nil) or (vc=nil) then raise EWarning.Create(name+' is not defined');
+ SetPublicValue(p,vc,value);
+end;
+
+procedure SetPublicValue(variable:pointer;varClass:TVarClass;const value:String8);
+var
+ i,j:integer;
+ flag:PBoolean;
+begin
+ ASSERT((variable<>nil) and (varClass<>nil));
+ varClass.SetValue(variable,value); // raises on a bad value: the flag stays as is
+ // changed flags of the described publications at this address
  crSection.Enter;
  try
-  j:=ValidVarName(varName);
-  if j<0 then exit;
-  contextID:=FindContext(forContext);
-  if contextID<0 then exit;
-  lastAssignCmd:='';
-  with globalContexts[contextID] do begin
-   p:=@value;
-   if j in [0..7] then begin
-    ovrMask:=ovrMask or (1 shl j);
-    ovrValues[j].floatValue:=PSingle(p)^;
-   end;
-   if j in [8..11] then begin
-    ovrMask:=ovrMask or (1 shl j);
-    ovrValues[j].IntValue:=PInteger(p)^;
-   end;
-   if j in [12..15] then begin
-    ovrMask:=ovrMask or (1 shl j);
-    ovrValues[j].DWordValue:=PCardinal(p)^;
-   end;
+  for i:=0 to high(publicVars) do begin
+   if publicVars[i].addr<>variable then continue;
+   j:=FindInfo(publicVars[i].lowname);
+   if j<0 then continue;
+   flag:=varInfos[j].changed;
+   if flag=nil then continue;
+   MemoryBarrier; // the owner reads the flag in another thread: the value must be visible first
+   flag^:=true;
   end;
- finally
-  crSection.Leave;
- end;
-end;
-
-function GetGlobalContexts(out lastContextIndex:integer):Strings8;
-var
- i:integer;
-begin
- lastContextIdx:=-1;
- crSection.Enter;
- try
-  SetLength(result,globalContextsCount);
-  for i:=0 to globalContextsCount-1 do
-   if globalContexts[i].name<>'' then
-    result[i]:=globalContexts[i].name+': '+globalContexts[i].defaultCmd
-   else
-    result[i]:=globalContexts[i].defaultCmd;
-  lastContextIndex:=lastContextIdx;
- finally
-  crSection.Leave;
- end;
-end;
-
-function GetOverriddenValue(varName:String8;forContext:String8):String8;
-var
- context,i:integer;
-begin
- result:='';
- crSection.Enter;
- try
-  varName:=varName.ToUpper;
-  context:=FindContext(forContext);
-  if context<0 then exit;
-  i:=ValidVarName(varName);
-  if i<0 then exit;
-  if globalContexts[context].ovrMask and (1 shl i)=0 then exit;
-  if i in [0..7] then result:=FloatToStrF(globalContexts[context].ovrValues[i].FloatValue,ffGeneral,5,0);
-  if i in [8..11] then result:=Conv.ToStr(globalContexts[context].ovrValues[i].IntValue);
-  if i in [12..15] then result:='$'+IntToHex(globalContexts[context].ovrValues[i].DWordValue,8);
  finally
   crSection.Leave;
  end;

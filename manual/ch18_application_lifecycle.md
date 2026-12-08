@@ -298,8 +298,7 @@ threads. It returns only when the application is finished.
 1. `SetupHighDPI` — apply the UI scale;
 2. create the loader scene, if requested;
 3. `InitSound`, `InitCursors`, `LoadFonts`, `SelectFonts`, `InitStyles`;
-4. create the message scene, the notification layer, and the console/tweaker scenes if
-   requested;
+4. create the message scene, the notification layer, and the console scene if requested;
 5. `CreateScenes` — the project builds its scenes;
 6. `LoadScenes` — `TGameScene.LoadAllScenes` runs each scene's `Load` in turn;
 7. signal `GAMEAPP\Initialized`;

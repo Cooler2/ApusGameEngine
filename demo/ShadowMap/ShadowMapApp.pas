@@ -52,6 +52,22 @@ implementation
 
  var
   sceneMain:TMainScene;
+  // Light parameters: published for the console and the debug tuner
+  lightX:single=1;
+  lightY:single=0.5;
+  lightZ:single=1;
+  lightPower:single=0.7;
+  ambientColor:cardinal=$505050;
+
+ procedure PublishLight;
+  begin
+   PublishVar(@lightX,'LightDirX',TVarTypeSingle).Group('Light').Caption('Direction X').Range(-2,2,0.05);
+   PublishVar(@lightY,'LightDirY',TVarTypeSingle).Group('Light').Caption('Direction Y').Range(-2,2,0.05);
+   PublishVar(@lightZ,'LightDirZ',TVarTypeSingle).Group('Light').Caption('Direction Z').Range(0.1,2,0.05)
+     .Hint('Height of the light: lower values give longer shadows');
+   PublishVar(@lightPower,'LightPower',TVarTypeSingle).Group('Light').Caption('Direct light').Range(0,2,0.05);
+   PublishVar(@ambientColor,'AmbientColor',TVarTypeARGB).Group('Light').Caption('Ambient light');
+  end;
 
 { TSimpleDemoApp }
 
@@ -65,7 +81,6 @@ constructor TMainApp.Create;
 procedure TMainApp.SetupApplication;
  begin
   inherited;
-  startupScenes.tweaker:=true;
   //renderSetup.vSync:=false;
   appSetup.title:='Shadow Map Demo'; // app window title
   requestBackend.graphicsAPI:=gaOpenGL2; // use OpenGL 2.0+ with shaders
@@ -77,6 +92,7 @@ procedure TMainApp.SetupApplication;
 procedure TMainApp.CreateScenes;
  begin
   inherited;
+  PublishLight;
   // initialize our main scene
   sceneMain:=TMainScene.Create;
   sceneMain.SetStatus(TSceneStatus.ssActive);
@@ -151,10 +167,8 @@ procedure TMainScene.DrawScene(mainPass: boolean);
 
   if mainPass then begin
    // Setup light and material
-   SetGlobals('GC0=$505050;GF0=0.7','Ambient Light');
-
-   shader.AmbientLight(GC0);
-   shader.DirectLight(lightDir, gF0,$FFFFFF);
+   shader.AmbientLight(ambientColor);
+   shader.DirectLight(lightDir,lightPower,$FFFFFF);
    shader.Material($FF408090,0);
   end;
 
@@ -178,9 +192,8 @@ procedure TMainScene.Render;
  begin
   // setup
   time:=CoreTime.Ticks/1000;
-  // This allows to adjust the light direction at runtime via the Tweaker
-  SetGlobals('GF0=1;GF1=0.5;GF2=1','LightDir');
-  lightDir:=Vec3(gF0, gF1, gF2);
+  // the light can be changed at runtime from the console: LightDirX=0.5, LightPower=1
+  lightDir:=Vec3(lightX,lightY,lightZ);
 
   gfx.SetCullMode(TCullMode.DrawCCW); // front faces into the shadowmap, as in the main pass (TCullMode.DrawAll works too)
   // 1-st pass: build shadowmap
@@ -230,7 +243,7 @@ procedure TMainScene.Render;
   gfx.SetCullMode(TCullMode.DrawAll);
 
   //glFlush;
-  txt.Write(0,Dp(10),Dp(20),$FFD0D0D0,'[Ctrl]+[~] - tweaker. Mouse - rotate/zoom.');
+  txt.Write(0,Dp(10),Dp(20),$FFD0D0D0,'[Win]+[~] - console (LightDirX/Y/Z, LightPower, AmbientColor). Mouse - rotate/zoom.');
   inherited;
  end;
 

@@ -85,10 +85,10 @@ Full table with descriptions: `Base/README.md`; per-module build/test status: `B
 Foundation modules (Core, Types, Conv, Strings, Log, Threads, Files) have no dependencies on the
 higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintroduce them.
 
-### Engine (`Apus.Engine.*.pas`) - 55 modules
+### Engine (`Apus.Engine.*.pas`) - 54 modules
 
 **Core**: GameApp, Game, API, Types
-**Scenes**: Scene, SceneEffects, UIScene, ConsoleScene, TweakScene, MessageScene, Notifications
+**Scenes**: Scene, SceneEffects, UIScene, ConsoleScene, MessageScene, Notifications
 **UI**: UITypes, UIWidgets, UIMenu, Actions, UITable, UI, UILayout, UIRender, UIScript, UIShapes, Style, DefaultStyle, CustomStyle, TextFXStyle
 **Graphics**: Graphics, OpenGL, ResManGL, ShadersGL, GpuLayout, Draw, TextDraw, TextEffects, DebugDraw, DebugOverlays
 **Resources**: Resources, ImageTools, ImgLoadQueue, NinePatch
@@ -119,7 +119,7 @@ higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintr
 
 **Existing tests:**
 - `Base/tests/Test*.dpr` - one per Base module area (Core, Conv, Strings, Types, Containers, HashMaps,
-  Files, Config, EventMan, Threads, WorkPool, Tweenings, Geom2D, Geom3D, Spatial, Colors, GfxFilters, GfxFormats, GlyphCache,
+  Files, Config, Publics, EventMan, Threads, WorkPool, Tweenings, Geom2D, Geom3D, Spatial, Colors, GfxFilters, GfxFormats, GlyphCache,
   Compress, TCP, HttpServer, WebSocket); `Bench*.dpr` - benchmarks
 - `tests/` - engine tests: `TestStyle`, `TestUIHint`, `TestUIResize`, `TestUIScript`, `TestUIInspector`, `TestWindowLock`, `TestVirtualMouse`, `TestNinePatch`, `TestSurface`, `TestGpuLayout`, `TestMesh3D`, `TestMeshOps`, `TestTransform`,
   `TestMeshShapes`, `TestObjMesh`, `TestAemLoader`, `TestHttpGameClient`, `TestUdpTransport`, `TestTextEffects`, `TestTextFXStyle`, `TestTextMetrics`, `TestBlendModes`, `TestFill`, `TestFillShapes`, `TestStyleFill`, `TestPixelGrid`, `TestBlitScaled`, `TestCulling`, `TestSceneEffectBuffers`, `TestWindowSceneShow`, `TestImageReload`, `TestTextureUnits`, `TestTextureNPOT`, `TestShaderCustomization`

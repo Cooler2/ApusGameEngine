@@ -75,7 +75,6 @@ interface
   TStartupScenes=record
    message:boolean; // built-in dialogs; disable when the application provides its own
    console:boolean; // console scene [Win]+[~]
-   tweaker:boolean; // tweaker scene [Ctrl]+[~]
    loader:boolean;  // default loader scene with spinner
    procedure Init;
   end;
@@ -195,7 +194,7 @@ implementation
    SysUtils,Types,Apus.AnimatedValues,{Apus.Engine.UDict,}
    Apus.FastGFX,Apus.EventMan,Apus.Publics,
    Apus.Engine.UI,Apus.Engine.UIScene,Apus.Engine.Game,Apus.Engine.Tools,
-   Apus.Engine.ConsoleScene,Apus.Engine.TweakScene,Apus.Engine.MessageScene,Apus.Engine.Notifications,Apus.Engine.RobotAPI,
+   Apus.Engine.ConsoleScene,Apus.Engine.MessageScene,Apus.Engine.Notifications,Apus.Engine.RobotAPI,
    Apus.Engine.Types,
    {Apus.Engine.CustomStyle,Apus.Engine.BitmapStyle,}
    Apus.Engine.Sound
@@ -449,7 +448,6 @@ procedure TStartupScenes.Init;
  begin
   message:=true;
   console:=true;
-  tweaker:=false;
   loader:=true;
  end;
 
@@ -1016,7 +1014,6 @@ procedure TGameApplication.ControlLoop;
   InitNotifications;
   if startupScenes.console then AddConsoleScene;
   {$IFDEF DEBUG}InitInspector;{$ENDIF} // UI inspector: Ctrl+Shift+I
-  if startupScenes.tweaker then CreateTweakerScene(txt.GetFont('Default',6),txt.GetFont('Default',7));
   // Create scenes
   try
    CreateScenes;

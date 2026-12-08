@@ -173,7 +173,6 @@ begin
   requestBackend.graphicsAPI:=gaOpenGL2;
   windowSetup.size:=MakeSize(1440,860);
   windowSetup.resizable:=true;
-  startupScenes.tweaker:=false;
 end;
 
 procedure TMainApp.CreateScenes;

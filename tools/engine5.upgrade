@@ -342,7 +342,7 @@ game.RenderSize -> game.CanvasSize [Apus.Engine.API]
 // Order matters: longer names first.
 useDefaultLoaderScene -> ?startupScenes.loader, set in SetupApplication
 useConsoleScene -> ?startupScenes.console, set in SetupApplication
-useTweakerScene -> ?startupScenes.tweaker, set in SetupApplication
+useTweakerScene -> ?removed with the Tweaker scene (2026-12-09): delete the line
 useSystemCursor -> ?windowSetup.systemCursor, set in SetupApplication
 useDepthTexture -> ?if GameApp global: renderSetup.depthTexture, set in SetupApplication
 noVSync -> ?renderSetup.vSync (inverted), set in SetupApplication

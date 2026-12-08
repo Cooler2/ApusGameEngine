@@ -54,6 +54,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-38 | UI Inspector (F12-like) | in-progress | ~70% | Inspect live elements and fields, pick by click and highlight geometry, edit style declarations and tokens, browse by scene and copy edits. Left: trace where resolved style values come from. Optional: forced states and shared style editing |
 | R-39 | Gradient Fills for UI Shapes | in progress | ~90% | Drawing and styles done (2026-11-01): `TFill` (solid/linear/edge, up to 4 stops or a ramp), SDF shape shader on a tight mesh for `RoundRect` (fill + border, per-corner radii), `FillRect`/`FillRRect`/`Polygon` with a fill (vertex colors when exact); styles: `fill`/`border-color`/`fill-shade` take `linear(...)`/`edge(...)`, per-corner `radius`, `TFill.Mix` in transitions with a cross-fade fallback. Stock boxes already support a mesh-based `box-shadow`. Left: the SDF shadow profile (`Work/R-05_drawers_rework.md` 2.7), a style demo and later an ellipse shape |
 | R-40 | Local GL Program Binary Cache | idea | 0% | Optional disk cache for generated GL programs. Measure repeat-launch gains and verify GLSL fallback. |
+| R-42 | Runtime Tuner for Published Variables | in-progress | ~25% | Racing RQ-53, design in `Work/R-42_runtime_tuning.md`. Stage 1 done (2026-12-09): tuning descriptions (linear/log/cubic ranges, flags, changed flag) and `SetPublicValue` in `Apus.Publics`, used by the console; Tweaker removed, `demo/ShadowMap` publishes described light variables; `TestPublics` in CI. Left: `TUISlider`, `DebugScene` with the tuner window, Racing acceptance |
 
 ## GL Version Policy (locked 2026-07-03)
 
@@ -642,3 +643,20 @@ Two tiers, not a version ladder:
   - [ ] On a representative demo or game scene, compare shader build time and frame times on a cold launch and a repeat launch. Record cache hits and verify identical output.
   - [ ] Exercise the GLSL path with the capability disabled, with an invalid entry, and after changing a shader source.
 - Related work: R-09 for performance measurement and Racing RQ-51 for preparing the required variants before first use on a cold launch.
+
+### [R-42] Runtime Tuner for Published Variables
+- Status: in-progress (~25%) | Priority: P2 | Area: Tooling / UI | Origin: Racing RQ-53
+- Value: tune game and render parameters live (e.g. shadow cascade width and PCF radii during a race) with editors chosen by type, instead of typing console commands; the console and the tuner edit the same value.
+- Shape: tuning descriptions (group, caption, hint, units, a linear/logarithmic/cubic range, read-only, apply-on-release, changed flag) live in `Apus.Publics` as a table by name, set at `PublishVar` through chained setters or later by `DescribeVar`; a description opts the variable into the tuner. `SetPublicValue` writes by name (`SetValue` + the owner's changed flag) and is shared by the console and the tuner, so a change that needs re-initialization works from both. `DebugScene` replaces the console scene and hosts independent tool windows (console Win+~, tuner Ctrl+~), one visible at a time, each with its own geometry. Active groups are set by the app (`SetTunerGroups`); rows are refreshed by polling.
+- Keyboard: no new API. UI already consumes key events; a game that polls `IsKeyDown` checks `FocusedElement` itself.
+- Removed: `Apus.Engine.TweakScene`, `startupScenes.tweaker`, the `gF0..gC3` globals and `SetGlobals` contexts in `Apus.Publics` (`demo/ShadowMap` moves to its own described variables).
+- Out of scope (first version): writes from another thread, persistence, graphs and texture views (future tool windows), a separate engine window for post-effect tuning (the tuner core does not depend on its host).
+- Acceptance Criteria:
+  - [x] Interface reviewed (`Work/R-42_runtime_tuning.md`).
+  - [x] Stage 1: descriptions and `SetPublicValue` in `Apus.Publics`, the console writes through it, Tweaker removed, `demo/ShadowMap` on described variables; `Base/tests/TestPublics` (x86/x64, CI).
+  - [ ] `TUISlider`: value widget with min/max/step and a linear, logarithmic or cubic scale, events on drag and on release (R-14).
+  - [ ] `demo/ShadowMap` tuned by the tuner; console and tuner changes are visible to each other; the changed flag is set by both, a shared flag gives one re-initialization.
+  - [ ] Check box, enum, slider and exact input; a bad number or an unknown enum value keeps the old value and shows the reason; app updates do not overwrite unconfirmed input.
+  - [ ] Search by name and caption; a group change or unpublishing releases the row focus.
+  - [ ] Racing: shadow parameters during a race and a replay (RQ-53).
+- Related work: R-16 (console), R-38 (UI Inspector: type-to-editor mapping), R-14 (slider, color button), R-25 (ImGUI wrapper, independent).

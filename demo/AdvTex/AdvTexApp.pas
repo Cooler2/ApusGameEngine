@@ -101,7 +101,6 @@ procedure TMainApp.SetupApplication;
   // instead of following the client area (which is DPI-dependent)
   SetupFixedCanvas(CANVAS_W,CANVAS_H);
   startupScenes.loader:=false;
-  startupScenes.tweaker:=false;
  end;
 
 procedure TMainApp.CreateScenes;

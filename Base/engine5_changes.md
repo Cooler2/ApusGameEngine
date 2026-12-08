@@ -4,6 +4,22 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## Publics: tuning descriptions, Tweaker globals removed (2026-12-09)
+
+- New: a tuning description of a published variable (`TVarInfo`: group, caption, hint,
+  units, a linear/logarithmic/cubic range, read-only and apply-on-release flags, the owner's
+  changed flag). `PublishVar` is now a function returning `TVarRef` with chained setters
+  (`PublishVar(...).Group('Render').Range(0,10,0.5)`); existing calls compile unchanged.
+  `DescribeVar(name)` describes a variable before or after publishing; the description is
+  kept by name and survives `UnpublishVar`. `GetVarInfo`, `ListDescribedVars`.
+- New: `SetPublicValue(name,value)` and `SetPublicValue(variable,varClass,value)` - write
+  as the console does and set the changed flag of the description.
+- **Removed:** the Tweaker globals `gF0..gF7`, `gI0..gI3`, `gC0..gC3` and their contexts
+  `SetGlobals`, `GetGlobalContexts`, `OverrideGlobal`, `GetOverriddenValue`. Publish your
+  own variables instead (`PublishVar(@lightPower,'LightPower',TVarTypeSingle).Range(0,2)`).
+- Fixed: `FindVar` could miss a variable republished after `UnpublishVar` (the lookup
+  stopped at the freed slot with the same name); it now uses the name hash.
+
 ## Socket: UDP datagram I/O (2026-12-06)
 
 - New: `recvfrom`/`sendto` (the BSD-style layer), `TSocket.SendTo`/`ReceiveFrom` (address as

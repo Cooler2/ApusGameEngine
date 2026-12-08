@@ -6,6 +6,15 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Tweaker scene removed (2026-12-09)
+
+- **Removed:** `Apus.Engine.TweakScene` (`CreateTweakerScene`, Ctrl+~) and
+  `startupScenes.tweaker`: delete the assignment. It edited only the `gF0..gC3` globals of
+  `Apus.Publics`, which are removed too (see [Base changes](Base/engine5_changes.md)).
+  The debug tuner of R-42 replaces it for any published variable.
+- The console assignment (`name=value`) writes through `SetPublicValue`: a described
+  variable gets its changed flag set.
+
 ## UdpTransport on Apus.Socket (2026-12-06)
 
 - `Apus.Engine.UdpTransport` no longer uses the deprecated `Apus.Network` (`UDPSocket2`) nor

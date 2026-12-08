@@ -62,7 +62,6 @@ constructor TMainApp.Create;
 procedure TMainApp.SetupApplication;
  begin
   inherited;
-  startupScenes.tweaker:=true;
   appSetup.title:='Simple 3D Demo'; // app window title
   requestBackend.graphicsAPI:=gaOpenGL2; // use OpenGL 2.0+ with shaders
   //requestBackend.platform:=spSDL;
@@ -203,7 +202,7 @@ procedure TMainScene.Render;
   gfx.target.SetDepthMode(TDepthTest.Disabled); // Disable depth buffer
   gfx.SetCullMode(TCullMode.DrawAll);
 
-  txt.Write(0,Dp(10),Dp(20),$FFD0D0D0,'[Ctrl]+[~] - tweaker. Mouse - rotate/zoom.');
+  txt.Write(0,Dp(10),Dp(20),$FFD0D0D0,'Mouse - rotate/zoom.');
   {$IFDEF WEBP}
   txt.Write(0,Dp(10),Dp(40),$FFD0D0D0,'Texture: res/cubetex.webp (WebP)');
   {$ELSE}

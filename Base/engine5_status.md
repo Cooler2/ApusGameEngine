@@ -132,7 +132,7 @@ tests or the engine.
 | `Apus.LongMath` | Win/Linux/macOS | - |  |
 | `Apus.MemoryLeakUtils` | Win/Linux/macOS | - |  |
 | `Apus.Profiling` | Win | - | Not built on Linux/macOS: the implementation uses the `Windows` unit. |
-| `Apus.Publics` | Win/Linux/macOS | - |  |
+| `Apus.Publics` | Win/Linux/macOS | TestPublics | Named variables, expressions, tuning descriptions for the debug tuner (R-42) |
 | `Apus.RSA` | Win/Linux/macOS | - |  |
 | `Apus.RegExpr` | Win/Linux/macOS | - |  |
 | `Apus.Regions` | Win/Linux/macOS | - |  |

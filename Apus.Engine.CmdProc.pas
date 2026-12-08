@@ -288,7 +288,7 @@ implementation
    end;
    if leftClass=nil then
     raise EWarning.Create('Invalid type for '+cmd);
-   leftClass.SetValue(leftVar,sa[1]);
+   SetPublicValue(leftVar,leftClass,sa[1]); // also sets the changed flag of a described variable
   end;
 
  // Operator '?'

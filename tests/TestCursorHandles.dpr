@@ -50,7 +50,6 @@ begin
   windowSetup.systemCursor:=true;
   startupScenes.loader:=false;
   startupScenes.console:=false;
-  startupScenes.tweaker:=false;
   startupScenes.message:=false;
   SetupFixedCanvas(320,240);
 end;
