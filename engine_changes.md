@@ -6,6 +6,17 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Debug scene: console and tuner (2026-12-09)
+
+- **Renamed:** `Apus.Engine.ConsoleScene` → `Apus.Engine.DebugScene`, `TConsoleScene` →
+  `TDebugScene`, `consoleScene` → `debugScene`, `AddConsoleScene` → `AddDebugScene`,
+  `startupScenes.console` → `startupScenes.debug` (`tools/engine5.upgrade` rewrites them).
+  The scene name is `DEBUG` (was `CONSOLE`).
+- The scene hosts two tool windows, one visible at a time: the console (Win+~, as before)
+  and the tuner of described published variables (Ctrl+~, `Apus.Engine.Tuner`). The key of
+  the visible tool hides the scene (focuses it first if the focus is elsewhere), the key of
+  the other one switches. `SetTunerGroups` chooses the groups the tuner shows.
+
 ## Tweaker scene removed (2026-12-09)
 
 - **Removed:** `Apus.Engine.TweakScene` (`CreateTweakerScene`, Ctrl+~) and

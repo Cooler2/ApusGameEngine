@@ -135,7 +135,7 @@ procedure TMainApp.SetupApplication;
   requestBackend.graphicsAPI:=gaOpenGL2; // use OpenGL 2.0+ with shaders
   //requestBackend.platform:=spSDL;
   //windowSetup.fullscreen:=true;
-  startupScenes.console:=true;
+  startupScenes.debug:=true;
  end;
 
 // Most app initialization is here. Default spinner is running

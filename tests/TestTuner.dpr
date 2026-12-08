@@ -1,0 +1,344 @@
+// TTunerWindow: rows for the described published variables - the shown set (groups, search,
+// collapsed groups, unpublishing), editors by type, writes through the editors (changed flag,
+// ApplyOnRelease, a bad number), polling that keeps the focused input, reset and
+// ChangedAsCommands. Without a GL window: the editors' handlers are called directly.
+{$APPTYPE CONSOLE}
+program TestTuner;
+uses
+  {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
+  SysUtils,
+  Apus.Core,
+  Apus.Strings,
+  Apus.Publics,
+  Apus.Engine.API,
+  Apus.Engine.Window,
+  Apus.Engine.Scene,
+  Apus.Engine.UITypes,
+  Apus.Engine.UIWidgets,
+  Apus.Engine.Tuner;
+
+{$I ..\Base\tests\Test.inc}
+
+type
+  TVarTypeMode=class(TVarTypeEnum)
+    class procedure SetValue(variable:pointer;v:String8); override;
+    class function GetValue(variable:pointer):String8; override;
+    class function ListValues:String8; override;
+  end;
+
+const
+  MODE_NAMES:array[0..2] of String8=('low','mid','high');
+
+var
+  scene:TGameScene;
+  wnd:TWindow;
+  root:TUIElement;
+  tuner:TTunerWindow;
+  tInt:integer=5;
+  tSingle:single=0.5;
+  tBool:boolean=false;
+  tMode:integer=0;
+  tColor:cardinal=$FF000000;
+  tText:String8='abc';
+  tStat:single=1.5;
+  tHidden:integer=1; // published, not described
+  singleChanged:boolean;
+
+class procedure TVarTypeMode.SetValue(variable:pointer;v:String8);
+ var
+  i:integer;
+ begin
+  for i:=0 to high(MODE_NAMES) do
+   if SameText(MODE_NAMES[i],v) then begin
+    PInteger(variable)^:=i;
+    exit;
+   end;
+  raise EWarning.Create(v+' is not a mode');
+ end;
+
+class function TVarTypeMode.GetValue(variable:pointer):String8;
+ begin
+  result:=MODE_NAMES[PInteger(variable)^];
+ end;
+
+class function TVarTypeMode.ListValues:String8;
+ begin
+  result:='low,mid,high';
+ end;
+
+function Near(a,b:single):boolean;
+ begin
+  result:=abs(a-b)<0.0001;
+ end;
+
+function Child(parent:TUIElement;const name:String8):TUIElement;
+ var
+  i:integer;
+ begin
+  for i:=0 to high(parent.children) do
+   if parent.children[i].name=name then exit(parent.children[i]);
+  result:=nil;
+ end;
+
+function SearchBox:TUIEditBox;
+ begin
+  result:=Child(tuner,'TunerWnd\Search') as TUIEditBox;
+ end;
+
+// Group header button of the list by its caption
+function Header(const caption:String8):TUIButton;
+ var
+  list:TUIElement;
+  i:integer;
+ begin
+  list:=Child(tuner,'TunerWnd\List');
+  for i:=0 to high(list.children) do
+   if (list.children[i] is TUIButton) and (list.children[i].caption=caption) then
+    exit(TUIButton(list.children[i]));
+  result:=nil;
+ end;
+
+procedure Publish;
+ begin
+  PublishVar(@tInt,'TunerInt',TVarTypeInteger).Group('Test/Int').Caption('Integer').Range(0,10);
+  PublishVar(@tSingle,'TunerSingle',TVarTypeSingle).Group('Test').Range(0,1).Units('m').Changed(@singleChanged);
+  PublishVar(@tBool,'TunerBool',TVarTypeBool).Group('Test');
+  PublishVar(@tMode,'TunerMode',TVarTypeMode).Group('Test');
+  PublishVar(@tColor,'TunerColor',TVarTypeARGB).Group('Other');
+  PublishVar(@tText,'TunerText',TVarTypeString8).Group('Other');
+  PublishVar(@tStat,'TunerStat',TVarTypeSingle).Group('Other').ReadOnly;
+  PublishVar(@tHidden,'TunerHidden',TVarTypeInteger);
+  DescribeVar('TunerUnpublished').Group('Test').Range(0,1);
+ end;
+
+procedure Refresh;
+ begin
+  tuner.Refresh;
+  DestroyQueuedElements(wnd);
+ end;
+
+procedure TestRows;
+ var
+  r:TTunerRow;
+ begin
+  StartTest('Rows and editors');
+  Refresh;
+  r:=tuner.RowOf('TunerInt');
+  Check((r<>nil) and (r.editor=TTunerEditor.Number),'integer with a range: Number');
+  Check((r<>nil) and (r.slider<>nil) and (r.slider.step=1) and (r.edit<>nil),'slider with step 1 and an edit box');
+  Check((r<>nil) and (r.edit.text='5') and (r.slider.value=5),'shows the value');
+  r:=tuner.RowOf('TunerSingle');
+  Check((r<>nil) and (r.title.caption='TunerSingle, m'),'no caption: the name, with units');
+  r:=tuner.RowOf('TunerBool');
+  Check((r<>nil) and (r.editor=TTunerEditor.Bool) and (r.check<>nil),'bool: check box');
+  r:=tuner.RowOf('TunerMode');
+  Check((r<>nil) and (r.editor=TTunerEditor.Enum) and (length(r.combo.items)=3) and (r.combo.curItem=0),'enum: combo box');
+  r:=tuner.RowOf('TunerColor');
+  Check((r<>nil) and (r.editor=TTunerEditor.Color) and (r.colorBtn.color=$FF000000),'ARGB: color button');
+  r:=tuner.RowOf('TunerText');
+  Check((r<>nil) and (r.editor=TTunerEditor.Text) and (r.edit.text='abc'),'string: edit box');
+  r:=tuner.RowOf('TunerStat');
+  Check((r<>nil) and (r.editor=TTunerEditor.ReadOnly) and (r.valueLabel.caption='1.5') and (r.resetBtn=nil),
+    'read-only: label, no reset');
+  Check(tuner.RowOf('TunerHidden')=nil,'not described: no row');
+  Check(tuner.RowOf('TunerUnpublished')=nil,'described, not published: no row');
+  EndTest;
+ end;
+
+procedure TestFilters;
+ begin
+  StartTest('Groups, search, collapse');
+  tuner.SetGroups('Test');
+  Refresh;
+  Check((tuner.RowOf('TunerInt')<>nil) and (tuner.RowOf('TunerSingle')<>nil),'a group covers its subgroups');
+  Check(tuner.RowOf('TunerText')=nil,'other groups hidden');
+  tuner.SetGroups('test/int');
+  Refresh;
+  Check((tuner.RowOf('TunerInt')<>nil) and (tuner.RowOf('TunerSingle')=nil),'subgroup only, case ignored');
+  tuner.SetGroups('Other;Test/Int');
+  Refresh;
+  Check((tuner.RowOf('TunerInt')<>nil) and (tuner.RowOf('TunerText')<>nil) and (tuner.RowOf('TunerBool')=nil),
+    'several groups');
+  tuner.SetGroups('');
+  SearchBox.text:='integ';
+  Refresh;
+  Check((tuner.RowOf('TunerInt')<>nil) and (tuner.RowOf('TunerSingle')=nil),'search by caption');
+  SearchBox.text:='TUNERTEXT';
+  Refresh;
+  Check((tuner.RowOf('TunerText')<>nil) and (tuner.RowOf('TunerInt')=nil),'search by name');
+  SearchBox.text:='';
+  Refresh;
+  Check(Header('- Test')<>nil,'group header');
+  Header('- Test').Click;
+  Refresh;
+  Check((tuner.RowOf('TunerSingle')=nil) and (tuner.RowOf('TunerInt')<>nil),'collapsed: its rows hidden, a subgroup is separate');
+  Check(Header('+ Test')<>nil,'the header stays');
+  Header('+ Test').Click;
+  Refresh;
+  Check(tuner.RowOf('TunerSingle')<>nil,'expanded again');
+  EndTest;
+ end;
+
+procedure TestWrites;
+ var
+  r:TTunerRow;
+ begin
+  StartTest('Writes');
+  Refresh;
+  r:=tuner.RowOf('TunerSingle');
+  singleChanged:=false;
+  r.slider.value:=0.8;
+  r.slider.onChanging(r.slider);
+  Check(Near(tSingle,0.8) and singleChanged,'slider writes while dragging, sets the changed flag');
+  Check(r.edit.text='0.8','and shows the value in the edit box');
+
+  DescribeVar('TunerInt').ApplyOnRelease;
+  Refresh;
+  r:=tuner.RowOf('TunerInt');
+  r.slider.value:=8;
+  r.slider.onChanging(r.slider);
+  Check(tInt=5,'ApplyOnRelease: no write while dragging');
+  r.slider.onChange(r.slider);
+  Check(tInt=8,'written on release');
+
+  r.edit.text:='abc';
+  r.edit.onEnter;
+  Check((tInt=8) and (tuner.StatusText<>''),'a bad number keeps the value and shows why: '+tuner.StatusText);
+  r.edit.text:=' 3 ';
+  r.edit.onEnter;
+  Check((tInt=3) and (tuner.StatusText=''),'a number is written, the status cleared');
+
+  r:=tuner.RowOf('TunerSingle');
+  r.edit.text:='0,25';
+  r.edit.onEnter;
+  Check(Near(tSingle,0.25),'a comma works as the decimal separator');
+
+  r:=tuner.RowOf('TunerBool');
+  r.check.Click;
+  Check(tBool,'check box');
+
+  r:=tuner.RowOf('TunerMode');
+  r.combo.curItem:=2;
+  Refresh;
+  Check(tMode=2,'combo box choice is written by the next poll');
+
+  r:=tuner.RowOf('TunerColor');
+  r.colorBtn.onChange(r.colorBtn,$FF000000,$FF112233);
+  Check(tColor=$FF112233,'color button');
+
+  r:=tuner.RowOf('TunerText');
+  r.edit.text:='hello world';
+  r.edit.onEnter;
+  Check(tText='hello world','text');
+  EndTest;
+ end;
+
+procedure TestPolling;
+ var
+  r:TTunerRow;
+ begin
+  StartTest('Polling');
+  Refresh;
+  tInt:=4; tBool:=false; tMode:=1; tColor:=$FF808080; tStat:=2.5;
+  Refresh;
+  Check(tuner.RowOf('TunerInt').edit.text='4','edit box follows the variable');
+  Check(tuner.RowOf('TunerInt').slider.value=4,'slider too');
+  Check(not tuner.RowOf('TunerBool').check.checked,'check box');
+  Check(tuner.RowOf('TunerMode').combo.curItem=1,'combo box');
+  Check(tuner.RowOf('TunerColor').colorBtn.color=$FF808080,'color button');
+  Check(tuner.RowOf('TunerStat').valueLabel.caption='2.5','read-only label');
+  Check(tMode=1,'polling does not write the combo value back');
+
+  r:=tuner.RowOf('TunerSingle');
+  SetFocusTo(r.edit);
+  Check(FocusedElement=r.edit,'edit box focused');
+  r.edit.text:='0.9';
+  tSingle:=0.3;
+  Refresh;
+  Check(r.edit.text='0.9','the focused edit box is not overwritten');
+  Check(Near(r.slider.value,0.3),'the slider follows');
+  SetFocusTo(nil);
+  Refresh;
+  Check(r.edit.text='0.3','after the focus leaves');
+  EndTest;
+ end;
+
+procedure TestResetAndCopy;
+ var
+  cmds:String8;
+ begin
+  StartTest('Reset and ChangedAsCommands');
+  Refresh;
+  cmds:=tuner.ChangedAsCommands;
+  Check(pos('TunerText=hello world',cmds)>0,'edited text listed: '+cmds);
+  Check(pos('TunerInt=4',cmds)>0,'current value, not the edited one');
+  Check(pos('TunerStat',cmds)=0,'not edited: not listed');
+  Check(tuner.RowOf('TunerText').resetBtn.flags.visible,'reset button shown for an edited value');
+  tuner.RowOf('TunerText').resetBtn.Click;
+  Check(tText='abc','reset restores the value before the first edit');
+  Refresh;
+  Check(not tuner.RowOf('TunerText').resetBtn.flags.visible,'reset button hidden');
+  Check(pos('TunerText',tuner.ChangedAsCommands)=0,'and not listed');
+  tBool:=false; // the value before the edit
+  Check(pos('TunerBool',tuner.ChangedAsCommands)=0,'changed back by the program: not listed');
+  tuner.ResetRow('TunerInt');
+  Check(tInt=5,'ResetRow');
+  EndTest;
+ end;
+
+procedure TestUnpublish;
+ var
+  r:TTunerRow;
+ begin
+  StartTest('Unpublish');
+  Refresh;
+  r:=tuner.RowOf('TunerText');
+  SetFocusTo(r.edit);
+  UnpublishVar(@tText);
+  Refresh;
+  Check(tuner.RowOf('TunerText')=nil,'unpublished: row removed');
+  Check(FocusedElement=nil,'its focus released');
+  PublishVar(@tText,'TunerText',TVarTypeString8);
+  Refresh;
+  Check(tuner.RowOf('TunerText')<>nil,'published again: the description is kept');
+  DescribeVar('TunerText').Group('Moved');
+  Refresh;
+  Check(Header('- Moved')<>nil,'a description change rebuilds the rows');
+  EndTest;
+ end;
+
+begin
+  {$IFDEF FPC}{$WARN 4046 OFF}{$ELSE}{$WARN CONSTRUCTING_ABSTRACT OFF}{$ENDIF} // constructing a class with abstract methods: they are never called here
+  wnd:=TWindow.Create('TunerTestWnd');
+  scene:=TGameScene.Create(false);
+  {$IFDEF FPC}{$WARN 4046 ON}{$ELSE}{$WARN CONSTRUCTING_ABSTRACT ON}{$ENDIF}
+  scene.name:='TunerScene';
+  window:=wnd; // the current window: TUIWindow takes its DPI
+  scene.ownerWindow:=pointer(wnd);
+  root:=TUIElement.Create(800,600,nil,'root');
+  root.ownerScene:=scene;
+  tuner:=TTunerWindow.Create(400,300,root,'TunerWnd');
+  Publish;
+  Sleep(60); // TUIButton.DoClick ignores clicks in the first 50 ms (CoreTime.Ticks>lastPressed+50)
+
+  TestRows;
+  TestFilters;
+  TestWrites;
+  TestPolling;
+  TestResetAndCopy;
+  TestUnpublish;
+
+  root.Free;
+  wnd.Free;
+  writeln;
+  if testsFailed=0 then
+    writeln('All tests passed ('+IntToStr(testsTotal)+')')
+  else begin
+    writeln('FAILED: '+IntToStr(testsFailed)+' of '+IntToStr(testsTotal));
+    ExitCode:=1;
+  end;
+  if IsDebuggerPresent then begin
+    writeln('Press [ENTER] to exit');
+    readln;
+  end;
+end.

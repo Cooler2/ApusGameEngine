@@ -628,7 +628,7 @@ procedure TUILabApp.SetupApplication;
   inherited;
   appSetup.title:='Apus Game Engine: UI Lab';
   requestBackend.graphicsAPI:=gaOpenGL2;
-  startupScenes.console:=true;
+  startupScenes.debug:=true;
  end;
 
 procedure TUILabApp.SetupGameSettings(var settings:TGameSettings);

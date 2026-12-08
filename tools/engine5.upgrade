@@ -341,7 +341,7 @@ game.RenderSize -> game.CanvasSize [Apus.Engine.API]
 // Assignments move into an override of TGameApplication.SetupApplication (call inherited first).
 // Order matters: longer names first.
 useDefaultLoaderScene -> ?startupScenes.loader, set in SetupApplication
-useConsoleScene -> ?startupScenes.console, set in SetupApplication
+useConsoleScene -> ?startupScenes.debug, set in SetupApplication
 useTweakerScene -> ?removed with the Tweaker scene (2026-12-09): delete the line
 useSystemCursor -> ?windowSetup.systemCursor, set in SetupApplication
 useDepthTexture -> ?if GameApp global: renderSetup.depthTexture, set in SetupApplication
@@ -465,3 +465,10 @@ FindControl -> FindElement [Apus.Engine.UI]
 
 // === UI: event methods (Apus.Engine.UIWidgets) ===
 // TUIMenuItem.handler is onClickMethod of TUIButton: by hand, "handler" is too common a name
+
+// === Debug scene: the console scene with the tuner (2026-12-09) ===
+Apus.Engine.ConsoleScene -> Apus.Engine.DebugScene
+startupScenes.console -> startupScenes.debug [Apus.Engine.GameApp]
+TConsoleScene -> TDebugScene [Apus.Engine.DebugScene]
+AddConsoleScene -> AddDebugScene [Apus.Engine.DebugScene]
+consoleScene -> debugScene [Apus.Engine.DebugScene]

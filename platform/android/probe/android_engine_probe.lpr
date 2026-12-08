@@ -22,7 +22,7 @@ procedure TAndroidTouchDemoApp.SetupApplication;
 begin
   inherited;
   appSetup.configFile:=''; // packaged demo uses defaults for the first runtime gate
-  startupScenes.console:=false;
+  startupScenes.debug:=false;
   windowSetup.systemCursor:=false;
 end;
 

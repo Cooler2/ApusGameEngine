@@ -49,7 +49,7 @@ begin
   windowSetup.size:=MakeSize(320,240);
   windowSetup.systemCursor:=true;
   startupScenes.loader:=false;
-  startupScenes.console:=false;
+  startupScenes.debug:=false;
   startupScenes.message:=false;
   SetupFixedCanvas(320,240);
 end;

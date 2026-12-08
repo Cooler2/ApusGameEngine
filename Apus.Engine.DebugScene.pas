@@ -1,34 +1,49 @@
-﻿// Standard scene for console window and command interpreter
+﻿// Debug scene: tool windows over the game - the console (command interpreter, log view)
+// and the tuner of published variables (Apus.Engine.Tuner). One tool is visible at a time,
+// each keeps its own geometry. Win+[~] - console, Ctrl+[~] - tuner: the key of the visible
+// tool hides the scene, the key of the other one switches to it.
 //
 // Copyright (C) 2004 Ivan Polyacov, Apus Software (ivan@apus-software.com)
 // This file is licensed under the terms of BSD-3 license (see license.txt)
 // This file is a part of the Apus Game Engine (https://github.com/Cooler2/ApusGameEngine)
-unit Apus.Engine.ConsoleScene;
+unit Apus.Engine.DebugScene;
 interface
- uses Apus.Engine.API, Apus.Engine.UI, Apus.Engine.UIScene;
+ uses Apus.Core, Apus.Engine.API, Apus.Engine.UI, Apus.Engine.UIScene, Apus.Engine.Tuner;
 type
- TConsoleScene=class(TUIScene)
+ {$SCOPEDENUMS ON}
+ TDebugTool=(None,Console,Tuner);
+ {$SCOPEDENUMS OFF}
+
+ TDebugScene=class(TUIScene)
+  tuner:TTunerWindow;
   constructor Create;
-  procedure ScrollToEnd;
+  procedure ShowTool(tool:TDebugTool); // show one tool window, hide the other; None - hide the scene
+  function VisibleTool:TDebugTool;     // None - the scene is hidden
+  procedure ScrollToEnd; // console: to the newest line
   procedure ApplyStatus(status:TSceneStatus); override;
   function Process:boolean; override;
  private
   editbox:TUIEditBox;
   scroll:TUIScrollBar;
   img:TUIImage;
-  wnd:TUIWindow;
+  wnd:TUIWindow; // console
   severityBox:TUIComboBox;
-  defWidth,defHeight:integer; // default window size, for the reset-on-show safety net
-  procedure ResetWindowIfOffscreen;
+  tool:TDebugTool; // the tool shown when the scene is active
+  defWidth,defHeight:integer; // default console window size, for the reset-on-show safety net
+  procedure ResetWindowIfOffscreen(w:TUIWindow;defW,defH:single);
+  procedure ToolShown;
  end;
 
 var
- consoleScene:TConsoleScene;
+ debugScene:TDebugScene;
 
- procedure AddConsoleScene;
+ procedure AddDebugScene;
+ // Groups shown by the tuner: ';'-separated paths, a path covers its subgroups; '' - all.
+ // Cheap: may be called every frame (e.g. by game mode)
+ procedure SetTunerGroups(const groups:String8);
 
 implementation
- uses SysUtils, Classes, Apus.Core, Apus.Strings, Apus.EventMan, Apus.Lib, Apus.Log,
+ uses SysUtils, Classes, Apus.Strings, Apus.EventMan, Apus.Lib, Apus.Log,
   Apus.Engine.Clipboard,
   Apus.Engine.Types,
   Apus.Engine.UIWidgets, Apus.Engine.UITypes,
@@ -100,8 +115,8 @@ implementation
   begin
    visibleSeverity:=sev;
    conCaptureLevel:=sev;
-   if (consoleScene<>nil) and (consoleScene.severityBox<>nil) then
-    consoleScene.severityBox.SetCurItemByTag(ord(sev));
+   if (debugScene<>nil) and (debugScene.severityBox<>nil) then
+    debugScene.severityBox.SetCurItemByTag(ord(sev));
   end;
 
  procedure ChangeVisibleSeverity(delta:integer);
@@ -306,35 +321,42 @@ implementation
 
  procedure SeveritySelectHandler(event:TEventStr;tag:TTag);
   begin
-   if (consoleScene=nil) or (consoleScene.severityBox=nil) then exit;
-   SetVisibleSeverity(TSeverity(consoleScene.severityBox.curTag));
-   consoleScene.ScrollToEnd;
+   if (debugScene=nil) or (debugScene.severityBox=nil) then exit;
+   SetVisibleSeverity(TSeverity(debugScene.severityBox.curTag));
+   debugScene.ScrollToEnd;
   end;
 
  procedure KbdHandler(event:TEventStr;tag:TTag);
  var
   c:TUIElement;
+  key:TDebugTool;
+  w:TUIWindow;
 begin
- // Win+[~] - show/hide console window
- if (TKey(tag and 255)=TKey.Tilde) and (window.shiftState and sscWin>0) then begin
-  if consoleScene.activated then begin
-   if consoleScene.UI.hasFocus then
-    consoleScene.SetStatus(TSceneStatus.ssFrozen)
+ // Win+[~] - console, Ctrl+[~] - tuner
+ key:=TDebugTool.None;
+ if TKey(tag and 255)=TKey.Tilde then
+  if window.shiftState and sscWin>0 then key:=TDebugTool.Console
+  else if window.shiftState and sscBaseMask=sscCtrl then key:=TDebugTool.Tuner;
+ if key<>TDebugTool.None then begin
+  if debugScene.VisibleTool=key then begin
+   if key=TDebugTool.Console then w:=debugScene.wnd else w:=debugScene.tuner;
+   if (FocusedElement<>nil) and ((FocusedElement=w) or FocusedElement.HasParent(w)) then
+    debugScene.ShowTool(TDebugTool.None)
    else
-    consoleScene.UI.SetFocus;
-   end else begin
-    consoleScene.SetStatus(TSceneStatus.ssActive);
-    game.SuppressKbdEvent; // avoid [`] in the edit box
-   end;
+    w.SetFocus;
+  end else
+   debugScene.ShowTool(key);
+  game.SuppressKbdEvent; // avoid [`] in an edit box
+  exit;
  end;
+ if debugScene.VisibleTool<>TDebugTool.Console then exit; // the rest is for the console
 
- // When console is active and nothing is focused, focus the edit box.
- if (consoleScene.Activated) and
-    (focusedElement=nil) then
-     SetFocusTo(consoleScene.editbox);
+ // When the console is active and nothing is focused, focus the edit box.
+ if focusedElement=nil then
+  SetFocusTo(debugScene.editbox);
 
  // Console view hotkeys: Ctrl+Alt+1..3, so function keys stay available to demos.
- if (consoleScene.activated) and ((window.shiftState and sscBaseMask)=(sscCtrl+sscAlt)) then begin
+ if (debugScene.activated) and ((window.shiftState and sscBaseMask)=(sscCtrl+sscAlt)) then begin
   case TKey(tag and $FF) of
    TKey.D1:begin
     showTimestamps:=not showTimestamps;
@@ -343,13 +365,13 @@ begin
    end;
    TKey.D2:begin
     ChangeVisibleSeverity(-1);
-    consoleScene.ScrollToEnd;
+    debugScene.ScrollToEnd;
     game.SuppressKbdEvent;
     exit;
    end;
    TKey.D3:begin
     ChangeVisibleSeverity(1);
-    consoleScene.ScrollToEnd;
+    debugScene.ScrollToEnd;
     game.SuppressKbdEvent;
     exit;
    end;
@@ -358,17 +380,17 @@ begin
 
  // Ctrl+C with an empty input line - copy the visible console lines to the clipboard
  // (a non-empty input keeps the edit box's own copy behavior).
- if (consoleScene.activated) and
+ if (debugScene.activated) and
     (TKey(tag and $FF)=TKey.C) and
     (window.shiftState and sscCtrl>0) and
-    (consoleScene.editbox.text='') then
+    (debugScene.editbox.text='') then
   ConsoleCopyToClipboard;
 
  // Select from command history
- if (consoleScene.activated) and
+ if (debugScene.activated) and
     (window.shiftState and sscBaseMask=0) and
-    (focusedElement=consoleScene.editbox) then
-  with consoleScene do begin
+    (focusedElement=debugScene.editbox) then
+  with debugScene do begin
    // [UP] / {DOWN] - select previous commands
     if (TKey(tag and $FF)=TKey.Up) or (TKey(tag and $FF)=TKey.Down) then begin
      if TKey(tag and $FF)=TKey.Up then
@@ -383,7 +405,7 @@ begin
   end;
 
  // Move/resize current element with arrow keys
- if consoleScene.activated and
+ if debugScene.activated and
     (curObj<>nil) and
     (curObjClass.ClassNameIs('TVarTypeUIControl')) and
     (TKey(tag and $FF) in [TKey.Left,TKey.Right,TKey.Up,TKey.Down]) then begin
@@ -405,14 +427,14 @@ begin
  end;
 end;
 
-procedure AddConsoleScene;
+procedure AddDebugScene;
  var
   i:integer;
  begin
   conLock.Init('Console',900); // log sink: entered under any lock, only Log (1000) inside
   i:=wcTitleHeight;
   wcTitleHeight:=20;
-  consoleScene:=TConsoleScene.Create;
+  debugScene:=TDebugScene.Create;
   wcTitleHeight:=i;
   SetEventHandler('KBD\KeyDown',KbdHandler);
   cmdList:=TStringList.Create;
@@ -465,12 +487,12 @@ begin
  finally
   conLock.Leave;
  end;
- consoleScene.scroll.max:=vcnt*lineHeight+lineHeight*0.6;
- consolescene.scroll.pagesize:=r.height;
+ debugScene.scroll.max:=vcnt*lineHeight+lineHeight*0.6;
+ debugScene.scroll.pagesize:=r.height;
  ll:=round(lineHeight*0.75);
 
  if total<>lastShownTotal then begin
-  if vcnt*lineHeight>r.height-ll then consoleScene.ScrollToEnd
+  if vcnt*lineHeight>r.height-ll then debugScene.ScrollToEnd
    else item.scroll.Y:=0;
   lastShownTotal:=total;
  end;
@@ -482,7 +504,7 @@ begin
     scroll.Y:=vcnt*lineHeight-(r.height-ll);
    if scroll.Y<0 then scroll.Y:=0;
   end;
-  consolescene.scroll.value:=scroll.Y;
+  debugScene.scroll.value:=scroll.Y;
  end;
  ypos:=vcnt*lineHeight-round(item.scroll.Y)+round(lineHeight*1.3);
  font:=txt.GetFont('Default',round(CON_TEXT_SIZE*item.globalScale),fsIgnoreScale); // scale glyphs with the line height (DPI-aware)
@@ -510,8 +532,8 @@ begin
  draw.Line(r.left,r.bottom-1,r.right+17,r.Bottom-1,$40FFFFFF);
 end;
 
-{ TConsoleScene }
-constructor TConsoleScene.Create;
+{ TDebugScene }
+constructor TDebugScene.Create;
 var
  wndRef:TWindow;
  btn:TUIToggleButton;
@@ -519,7 +541,7 @@ var
  h:integer;
  dpi:integer;
 begin
- inherited Create('CONSOLE',false); // pure foreground scene
+ inherited Create('DEBUG',false); // pure foreground scene
  wndRef:=window;
  if wndRef=nil then wndRef:=mainWindow;
  if wndRef<>nil then dpi:=round(wndRef.canvasDPI) // the console lives in canvas units
@@ -585,15 +607,50 @@ begin
 
  SetEventHandler('UI\Console\Input\Enter',ConsoleOnEnter);
  SetEventHandler('UI\ConsoleSeverity\ONSELECT',SeveritySelectHandler);
+
+ // Tuner: right side, the same height
+ tuner:=TTunerWindow.Create(360,h,UI,'TunerWnd');
+ tuner.SetPos(ui.clientWidth-10,10,pivotTopRight);
+ tuner.flags.visible:=false;
+ tool:=TDebugTool.Console;
 end;
 
-function TConsoleScene.Process:boolean;
+procedure TDebugScene.ShowTool(tool:TDebugTool);
 begin
- ignoreKeyboardEvents:=(FocusedElement<>editBox);
+ if tool=TDebugTool.None then begin
+  SetStatus(TSceneStatus.ssFrozen);
+  exit;
+ end;
+ self.tool:=tool;
+ wnd.flags.visible:=tool=TDebugTool.Console;
+ tuner.flags.visible:=tool=TDebugTool.Tuner;
+ if activated then ToolShown // switched to the other tool
+  else SetStatus(TSceneStatus.ssActive);
+end;
+
+function TDebugScene.VisibleTool:TDebugTool;
+begin
+ if activated then result:=tool else result:=TDebugTool.None;
+end;
+
+procedure SetTunerGroups(const groups:String8);
+begin
+ if debugScene<>nil then debugScene.tuner.SetGroups(groups);
+end;
+
+function TDebugScene.Process:boolean;
+var
+ f:TUIElement;
+begin
+ // keys reach the scene only while its tool holds the focus
+ f:=FocusedElement;
+ if tool=TDebugTool.Console then ignoreKeyboardEvents:=(f<>editBox)
+  else ignoreKeyboardEvents:=(f=nil) or not ((f=tuner) or f.HasParent(tuner));
+ if activated and (tool=TDebugTool.Tuner) then tuner.Refresh;
  result:=inherited;
 end;
 
-procedure TConsoleScene.ScrollToEnd;
+procedure TDebugScene.ScrollToEnd;
 var
  lineHeight,cnt:integer;
 begin
@@ -605,28 +662,42 @@ end;
 
 // Safety net: TUIWindow move/resize can leave the window off-screen or at an unusable size
 // (a widget-level bug). On show, restore the default geometry if the current one is bad.
-procedure TConsoleScene.ResetWindowIfOffscreen;
+procedure TDebugScene.ResetWindowIfOffscreen(w:TUIWindow;defW,defH:single);
 var
  cw,ch:single;
 begin
- if wnd=nil then exit;
+ if w=nil then exit;
  cw:=ui.clientWidth;
  ch:=ui.clientHeight;
- if (wnd.position.x<0) or (wnd.position.y<0) or
-    (wnd.position.x>cw-40) or (wnd.position.y>ch-40) or
-    (wnd.size.x<wnd.minW) or (wnd.size.y<wnd.minH) or
-    (wnd.size.x>cw) or (wnd.size.y>ch) then begin
-  wnd.Resize(defWidth,defHeight);
-  wnd.SetPos(10,10,pivotTopLeft);
+ if (w.position.x<0) or (w.position.y<0) or
+    (w.position.x>cw-40) or (w.position.y>ch-40) or
+    (w.size.x<w.minW) or (w.size.y<w.minH) or
+    (w.size.x>cw) or (w.size.y>ch) then begin
+  w.Resize(defW,defH);
+  if w=tuner then w.SetPos(cw-10,10,pivotTopRight)
+   else w.SetPos(10,10,pivotTopLeft);
  end;
 end;
 
-procedure TConsoleScene.ApplyStatus(status: TSceneStatus);
+procedure TDebugScene.ApplyStatus(status: TSceneStatus);
 begin
  inherited;
- if status=TSceneStatus.ssActive then ResetWindowIfOffscreen; // before ScrollToEnd (uses window size)
- ScrollToEnd;
- if status=TSceneStatus.ssActive then SetFocusTo(editbox); // focus only when activating
+ if status=TSceneStatus.ssActive then ToolShown
+  else ScrollToEnd;
+end;
+
+// The visible tool: back on screen if its geometry went bad, focused
+procedure TDebugScene.ToolShown;
+begin
+ if tool=TDebugTool.Tuner then begin
+  ResetWindowIfOffscreen(tuner,360,defHeight);
+  tuner.Refresh;
+  SetFocusTo(tuner);
+ end else begin
+  ResetWindowIfOffscreen(wnd,defWidth,defHeight); // before ScrollToEnd (uses window size)
+  ScrollToEnd;
+  SetFocusTo(editbox);
+ end;
 end;
 
 end.

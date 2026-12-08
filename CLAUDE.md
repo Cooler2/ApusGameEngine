@@ -85,10 +85,10 @@ Full table with descriptions: `Base/README.md`; per-module build/test status: `B
 Foundation modules (Core, Types, Conv, Strings, Log, Threads, Files) have no dependencies on the
 higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintroduce them.
 
-### Engine (`Apus.Engine.*.pas`) - 54 modules
+### Engine (`Apus.Engine.*.pas`) - 55 modules
 
 **Core**: GameApp, Game, API, Types
-**Scenes**: Scene, SceneEffects, UIScene, ConsoleScene, MessageScene, Notifications
+**Scenes**: Scene, SceneEffects, UIScene, DebugScene, MessageScene, Notifications
 **UI**: UITypes, UIWidgets, UIMenu, Actions, UITable, UI, UILayout, UIRender, UIScript, UIShapes, Style, DefaultStyle, CustomStyle, TextFXStyle
 **Graphics**: Graphics, OpenGL, ResManGL, ShadersGL, GpuLayout, Draw, TextDraw, TextEffects, DebugDraw, DebugOverlays
 **Resources**: Resources, ImageTools, ImgLoadQueue, NinePatch
@@ -96,7 +96,7 @@ higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintr
 **3D**: Mesh, GpuMesh, MeshShapes, OBJLoader, Model and AEMLoader (experimental static AEM 0.x). The old Model3D, IQMloader and legacy AEM implementation live in `legacy/`.
 **Audio**: Sound, SoundSDL (SoundBass/SoundImx are in `legacy/`)
 **Networking**: HttpGameClient, HttpGameServer, UdpTransport
-**Tools**: Tools, CmdProc, RobotAPI
+**Tools**: Tools, CmdProc, RobotAPI, Tuner
 
 ### Key Patterns
 
@@ -121,7 +121,7 @@ higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintr
 - `Base/tests/Test*.dpr` - one per Base module area (Core, Conv, Strings, Types, Containers, HashMaps,
   Files, Config, Publics, EventMan, Threads, WorkPool, Tweenings, Geom2D, Geom3D, Spatial, Colors, GfxFilters, GfxFormats, GlyphCache,
   Compress, TCP, HttpServer, WebSocket); `Bench*.dpr` - benchmarks
-- `tests/` - engine tests: `TestStyle`, `TestUIHint`, `TestUIResize`, `TestUIScript`, `TestUIInspector`, `TestUISlider`, `TestWindowLock`, `TestVirtualMouse`, `TestNinePatch`, `TestSurface`, `TestGpuLayout`, `TestMesh3D`, `TestMeshOps`, `TestTransform`,
+- `tests/` - engine tests: `TestStyle`, `TestUIHint`, `TestUIResize`, `TestUIScript`, `TestUIInspector`, `TestUISlider`, `TestTuner`, `TestWindowLock`, `TestVirtualMouse`, `TestNinePatch`, `TestSurface`, `TestGpuLayout`, `TestMesh3D`, `TestMeshOps`, `TestTransform`,
   `TestMeshShapes`, `TestObjMesh`, `TestAemLoader`, `TestHttpGameClient`, `TestUdpTransport`, `TestTextEffects`, `TestTextFXStyle`, `TestTextMetrics`, `TestBlendModes`, `TestFill`, `TestFillShapes`, `TestStyleFill`, `TestPixelGrid`, `TestBlitScaled`, `TestCulling`, `TestSceneEffectBuffers`, `TestWindowSceneShow`, `TestImageReload`, `TestTextureUnits`, `TestTextureNPOT`, `TestShaderCustomization`
   (needs a GL window), `TestCursorHandles` (needs an SDL window); `OpenGL`, `PlatformTest` - compile-only smoke; run by `tests/linux_smoke.sh`,
   `tests/windows_smoke.ps1`, `tests/macos_smoke.sh`. `tests/robot_mouse_smoke.sh` - local end-to-end

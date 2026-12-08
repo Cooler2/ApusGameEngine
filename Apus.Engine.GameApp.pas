@@ -74,7 +74,7 @@ interface
   // Built-in scenes created at startup
   TStartupScenes=record
    message:boolean; // built-in dialogs; disable when the application provides its own
-   console:boolean; // console scene [Win]+[~]
+   debug:boolean; // debug scene: console [Win]+[~], tuner [Ctrl]+[~]
    loader:boolean;  // default loader scene with spinner
    procedure Init;
   end;
@@ -194,7 +194,7 @@ implementation
    SysUtils,Types,Apus.AnimatedValues,{Apus.Engine.UDict,}
    Apus.FastGFX,Apus.EventMan,Apus.Publics,
    Apus.Engine.UI,Apus.Engine.UIScene,Apus.Engine.Game,Apus.Engine.Tools,
-   Apus.Engine.ConsoleScene,Apus.Engine.MessageScene,Apus.Engine.Notifications,Apus.Engine.RobotAPI,
+   Apus.Engine.DebugScene,Apus.Engine.MessageScene,Apus.Engine.Notifications,Apus.Engine.RobotAPI,
    Apus.Engine.Types,
    {Apus.Engine.CustomStyle,Apus.Engine.BitmapStyle,}
    Apus.Engine.Sound
@@ -447,7 +447,7 @@ procedure TRenderSetup.Init;
 procedure TStartupScenes.Init;
  begin
   message:=true;
-  console:=true;
+  debug:=true;
   loader:=true;
  end;
 
@@ -1012,7 +1012,7 @@ procedure TGameApplication.ControlLoop;
   InitStyles;
   if startupScenes.message then InitMessageScene;
   InitNotifications;
-  if startupScenes.console then AddConsoleScene;
+  if startupScenes.debug then AddDebugScene;
   {$IFDEF DEBUG}InitInspector;{$ENDIF} // UI inspector: Ctrl+Shift+I
   // Create scenes
   try

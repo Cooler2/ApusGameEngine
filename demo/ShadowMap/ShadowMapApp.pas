@@ -57,7 +57,7 @@ implementation
   lightY:single=0.5;
   lightZ:single=1;
   lightPower:single=0.7;
-  ambientColor:cardinal=$505050;
+  ambientColor:cardinal=$FF505050; // the alpha is ignored by the light
 
  procedure PublishLight;
   begin
