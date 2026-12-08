@@ -1159,6 +1159,39 @@ implementation
    end;
   end;
 
+ // Track across the middle (track-width - share of the height), its part from the origin
+ // (min, or 0 inside the range) to the knob in fill-color, the knob (knob-width units, radius -
+ // share of the knob width) in color: states via ':hover', ':pressed' (dragging), ':disabled'
+ procedure DrawUISlider(element:TUISlider;x1,y1,x2,y2:integer);
+  var
+   w,h,kw,x0,len,kx,ox,tw,ty,radius:single;
+   col,trackColor,fillColor:cardinal;
+  begin
+   element.knobWidth:=element.GetStyleNumber('knob-width',8);
+   kw:=element.knobWidth*element.globalScale;
+   w:=x2+1-x1; h:=y2+1-y1;
+   x0:=x1+kw/2;
+   len:=Max(w-kw,1);
+   kx:=x0+element.ValueToPos(element.value)*len;
+   if (element.min<0) and (element.max>0) then ox:=x0+element.ValueToPos(0)*len
+    else ox:=x0;
+   // track
+   tw:=Max(element.GetStyleNumber('track-width',0.25)*h,1);
+   ty:=y1+(h-tw)/2;
+   trackColor:=element.GetBlendedStyleColor('track-color',$FF606060);
+   fillColor:=element.GetBlendedStyleColor('fill-color',$FF4080C0);
+   draw.FillRect(x0,ty,x0+len,ty+tw,trackColor);
+   if kx>ox then draw.FillRect(ox,ty,kx,ty+tw,fillColor)
+    else if kx<ox then draw.FillRect(kx,ty,ox,ty+tw,fillColor);
+   // knob
+   col:=element.GetBlendedStyleColor('color',$FFA8B0BC);
+   radius:=element.GetStyleNumber('radius',0)*kw;
+   if radius<=0 then
+    draw.FillRect(kx-kw/2,y1,kx+kw/2,y2+1,col)
+   else
+    draw.RoundRect(kx-kw/2,y1,kx+kw/2,y2+1,radius,0,col,col);
+  end;
+
  procedure DrawUIEditBox(control:TUIEditBox;x1,y1,x2,y2:integer);
   var
    wst,rest:String32;
@@ -2065,6 +2098,9 @@ implementation
    if element.ClassType=TUIScrollBar then
     DrawUIScrollbar(element as TUIScrollBar,x1,y1,x2,y2)
    else
+   if element is TUISlider then
+    DrawUISlider(element as TUISlider,x1,y1,x2,y2)
+   else
    // EditBox
    if element is TUIEditBox then
     DrawUIEditBox(element as TUIEditBox,x1,y1,x2,y2)
@@ -2188,6 +2224,9 @@ initialization
    'caret-color:&focus; caret-width:1.5');
  TUIScrollBar.SetDefault('styleInfo','color:&control-border; track-color:&surface-alt; active-color:&focus; '+
    ':hover { color:&text-muted; }');
+ TUISlider.SetDefault('styleInfo','color:&control-border; track-color:&surface-alt; fill-color:&accent; '+
+   'knob-width:8; radius:0.3; :hover { color:&text-muted; } :pressed { color:&focus; } '+
+   ':disabled { color:&surface-alt; fill-color:&text-muted; }');
  TUIPopupMenu.SetDefault('styleInfo','fill:&surface-alt; border-color:&border-dark; border-width:1; radius:3; '+
    'color:&text; box-shadow:&shadow 2 3 4');
  TUIMenuItem.SetDefault('styleInfo','radius:2; hover-time:0; '+

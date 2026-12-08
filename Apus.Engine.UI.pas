@@ -58,6 +58,7 @@ type
   TUIImage        = Apus.Engine.UIWidgets.TUIImage;
   TUIEditBox      = Apus.Engine.UIWidgets.TUIEditBox;
   TUIScrollBar    = Apus.Engine.UIWidgets.TUIScrollBar;
+  TUISlider       = Apus.Engine.UIWidgets.TUISlider;
   TUIHint         = Apus.Engine.UIWidgets.TUIHint;
   TUIWindow       = Apus.Engine.UIWidgets.TUIWindow;
   TUIComboBox     = Apus.Engine.UIWidgets.TUIComboBox;

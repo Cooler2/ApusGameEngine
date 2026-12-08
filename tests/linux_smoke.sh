@@ -94,6 +94,7 @@ run_test tests/TestUIHint.dpr
 run_test tests/TestUIResize.dpr
 run_test tests/TestUIScript.dpr
 run_test tests/TestUIInspector.dpr
+run_test tests/TestUISlider.dpr
 run_test tests/TestWindowLock.dpr
 run_test tests/TestVirtualMouse.dpr
 run_test tests/TestNinePatch.dpr

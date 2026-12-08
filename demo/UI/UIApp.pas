@@ -20,7 +20,7 @@ interface
 
 implementation
  uses Apus.EventMan, Apus.Colors,
-   SysUtils, Apus.Core, Apus.Conv, Apus.Geom2D, Apus.Engine.UI, Apus.Engine.UIMenu, Apus.Engine.Actions,
+   SysUtils, Apus.Core, Apus.Conv, Apus.Publics, Apus.Geom2D, Apus.Engine.UI, Apus.Engine.UIMenu, Apus.Engine.Actions,
    Apus.Engine.UIColorPicker, Apus.Engine.TextFXStyle, Apus.Engine.DefaultStyle;
 
  type
@@ -33,6 +33,7 @@ implementation
    procedure ColorCancelled(sender:TUIColorButton;oldColor,newColor:cardinal);
    procedure SaveColors;
    procedure ToggleColorAlpha;
+   procedure SliderChanging(sender:TUISlider);
    // the actions of the menu bar page (see TestMenuBar)
    procedure CreateActions;
    procedure UpdateActions; override;
@@ -64,6 +65,7 @@ implementation
   colorResult,saveResult:TUILabel;
   colorA,colorB:TUIColorButton;
   colorCommits,colorSaves:integer;
+  sliderResult:TUILabel;
 
 constructor THexColorEditor.Create(parent:TUIElement;const name:String8);
  begin
@@ -111,6 +113,11 @@ procedure TMainScene.ColorChanged(sender:TUIColorButton;oldColor,newColor:cardin
  end;
 procedure TMainScene.ColorCancelled(sender:TUIColorButton;oldColor,newColor:cardinal);
  begin colorResult.caption:='Cancel ARGB $'+Conv.ToHex(oldColor,8); end;
+procedure TMainScene.SliderChanging(sender:TUISlider);
+ begin
+  sliderResult.caption:=sender.name+' = '+FloatToStrF(sender.value,ffGeneral,6,0);
+ end;
+
 procedure TMainScene.SaveColors;
  begin
   inc(colorSaves);
@@ -525,6 +532,12 @@ procedure TestWidgets;
   TUIScrollBar.CreateH(-1,18,cont,'Scroll1');
   TUIScrollBar.CreateH(-1,18,cont,'Scroll2').SetRange(-10,10,0);
   TUIScrollBar.CreateH(-1,18,cont,'Scroll3').SetRange(100,300,50);
+  TUISplitter.CreateH(2,cont,$80000000).SetPaddings(5,0,5,0);
+  // Sliders: linear with a step, log, cubic (Shift - fine drag)
+  TUISlider.Create(-1,16,cont,'Linear').Setup(0,10,0.5).onChanging:=sceneMain.SliderChanging;
+  TUISlider.Create(-1,16,cont,'Log').Setup(0.01,100,0,TVarScale.Log).onChanging:=sceneMain.SliderChanging;
+  TUISlider.Create(-1,16,cont,'Cubic').Setup(-8,8,0,TVarScale.Cubic).onChanging:=sceneMain.SliderChanging;
+  sliderResult:=TUILabel.Create(-1,20,cont,'SliderValue').Setup('drag a slider');
   TUISplitter.CreateH(2,cont,$80000000).SetPaddings(5,0,5,0);
   // ListBox
   TUIListBox.SetDefault('styleInfo','border-color:#444; border-width:1');

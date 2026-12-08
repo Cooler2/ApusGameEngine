@@ -8,7 +8,7 @@
 
 unit Apus.Engine.UIWidgets;
 interface
- uses Apus.Core, Apus.Lib, Apus.Engine.API, Apus.Engine.Types, Apus.Engine.UITypes,
+ uses Apus.Core, Apus.Lib, Apus.Publics, Apus.Engine.API, Apus.Engine.Types, Apus.Engine.UITypes,
   Apus.Engine.UIShapes, Apus.Engine.Window, Apus.Engine.Actions;
 
  {$WRITEABLECONST ON}
@@ -403,6 +403,52 @@ interface
    delta:integer; // cursor offset from slider start (when hooked)
    moving:boolean;
    scroller:TObject;
+  end;
+
+  TUISlider=class;
+  TUISliderEvent=procedure(sender:TUISlider) of object;
+
+  // Value slider: drag the knob along a horizontal track to pick a value in min..max.
+  // scale maps the track: Linear, Log (0<min<max, else works as Linear) or Cubic (any signs,
+  // finer near zero).
+  // step>0 - the result is a multiple of step counted from min (for Log/Cubic too, e.g. step 1
+  // for integer variables); step=0 - Linear is continuous, Log/Cubic round to 3 significant digits.
+  // value set by code is not clamped: a value outside the range pins the knob to the end and
+  // stays as it is until the user moves the slider.
+  // Mouse: press on the knob or on the track (the knob jumps there) and drag;
+  // Shift while dragging - 10x finer. Keys (focused): Left/Right - one step (step, else 1% of
+  // the track), Home/End - min/max. The mouse wheel is left to the parent (a scrolled list).
+  TUISlider=class(TUIElement)
+   min,max:single;
+   step:single;
+   scale:TVarScale;
+   knobWidth:single; // in element units, the drawer sets it from its style; the track ends are knobWidth/2 inside
+   onChanging:TUISliderEvent; // each new value during the interaction (drag, key)
+   onChange:TUISliderEvent;   // the interaction ended (release, key) with a value other than at its start
+   constructor Create(width,height:single;parent:TUIElement;name:String8='');
+   function Setup(minValue,maxValue:single;stepValue:single=0;
+     scaleValue:TVarScale=TVarScale.Linear):TUISlider;
+   function ValueToPos(v:single):single; // 0..1 along the track, clamped
+   function PosToValue(pos:single):single; // with step/rounding applied, within min..max
+   function IsDragging:boolean;
+   procedure onMouseMove; override;
+   procedure onMouseButtons(button:byte;state:boolean); override;
+   function onKey(keycode:byte;pressed:boolean;shiftstate:byte):boolean; override;
+   procedure onLostFocus; override;
+   function GetStates:TElementStates; override; // + pressed while dragging
+  private
+   fValue:single;
+   startValue:single; // at the start of the interaction
+   dragPos:single;    // knob position 0..1 while dragging (not stepped)
+   grabOffset:single; // cursor - knob center at the press, screen pixels
+   lastMouseX:integer;
+   procedure SetValue(v:single);
+   procedure UserSet(v:single;final:boolean); // onChanging and, if final, onChange
+   procedure EndDrag;
+   procedure TrackSpan(out x0,len:single); // the knob center range on screen
+   function UsesLog:boolean;
+  public
+   property value:single read fValue write SetValue; // no events
   end;
 
   // Scrollable list of text items with single selection.
@@ -2037,6 +2083,215 @@ procedure TUIScrollBar.onTimer;
 procedure TUIScrollBar.UseButtons(lessBtn,moreBtn:String8);
   begin
 
+  end;
+
+ { TUISlider }
+
+ function CubeRoot(x:single):single;
+  begin
+   if x=0 then exit(0);
+   result:=exp(ln(abs(x))/3);
+   if x<0 then result:=-result;
+  end;
+
+ // x rounded to 3 significant digits
+ function RoundSignificant(x:single):single;
+  var
+   e:integer;
+   l,m:double;
+  begin
+   if x=0 then exit(0);
+   l:=ln(abs(x))/ln(10.0);
+   e:=trunc(l);
+   if e>l then dec(e); // floor
+   m:=exp((2-e)*ln(10.0));
+   result:=round(x*m)/m;
+  end;
+
+ constructor TUISlider.Create(width,height:single;parent:TUIElement;name:String8);
+  begin
+   inherited Create(width,height,parent,name);
+   flags.canHaveFocus:=GetClassAttribute('defaultCanHaveFocus',true);
+   min:=0; max:=1;
+   knobWidth:=8;
+  end;
+
+ function TUISlider.Setup(minValue,maxValue:single;stepValue:single;scaleValue:TVarScale):TUISlider;
+  begin
+   min:=minValue; max:=maxValue;
+   step:=stepValue; scale:=scaleValue;
+   result:=self;
+  end;
+
+ function TUISlider.UsesLog:boolean;
+  begin
+   result:=(scale=TVarScale.Log) and (min>0) and (max>min);
+  end;
+
+ function TUISlider.ValueToPos(v:single):single;
+  var
+   a,b:single;
+  begin
+   if max<=min then exit(0);
+   if UsesLog then begin
+    if v<=min then exit(0);
+    result:=ln(v/min)/ln(max/min);
+   end else
+   if scale=TVarScale.Cubic then begin
+    a:=CubeRoot(min); b:=CubeRoot(max);
+    result:=(CubeRoot(v)-a)/(b-a);
+   end else
+    result:=(v-min)/(max-min);
+   result:=Clamp(result,0,1);
+  end;
+
+ function TUISlider.PosToValue(pos:single):single;
+  var
+   c:single;
+  begin
+   if max<=min then exit(min);
+   pos:=Clamp(pos,0,1);
+   if pos=0 then exit(min);
+   if (pos=1) and (step<=0) then exit(max);
+   if UsesLog then
+    result:=min*exp(ln(max/min)*pos)
+   else
+   if scale=TVarScale.Cubic then begin
+    c:=Lerp(CubeRoot(min),CubeRoot(max),pos);
+    result:=c*c*c;
+   end else
+    result:=min+(max-min)*pos;
+   if step>0 then
+    result:=min+round((result-min)/step)*step
+   else
+   if scale<>TVarScale.Linear then
+    result:=RoundSignificant(result);
+   result:=Clamp(result,min,max);
+  end;
+
+ function TUISlider.IsDragging:boolean;
+  begin
+   result:=hooked=self;
+  end;
+
+ function TUISlider.GetStates:TElementStates;
+  begin
+   result:=inherited;
+   if IsDragging then include(result,TElementState.Pressed);
+  end;
+
+ procedure TUISlider.SetValue(v:single);
+  begin
+   fValue:=v;
+  end;
+
+ procedure TUISlider.UserSet(v:single;final:boolean);
+  begin
+   fValue:=v;
+   TUIElement.sender:=self;
+   if Assigned(onChanging) then onChanging(self);
+   if final and (fValue<>startValue) and Assigned(onChange) then onChange(self);
+  end;
+
+ procedure TUISlider.TrackSpan(out x0,len:single);
+  var
+   k:single;
+  begin
+   if size.x>0 then k:=globalRect.Width/size.x else k:=1;
+   x0:=globalRect.Left+knobWidth*k/2;
+   len:=globalRect.Width-knobWidth*k;
+   if len<1 then len:=1;
+  end;
+
+ procedure TUISlider.onMouseButtons(button:byte;state:boolean);
+  var
+   x0,len,knobX:single;
+  begin
+   inherited;
+   if button<>1 then exit;
+   if state then begin
+    if not IsEnabled or (hooked<>nil) or (max<=min) then exit;
+    globalRect:=GetPosOnScreen;
+    if not globalRect.Contains(Point(curMouseX,curMouseY)) then exit;
+    TrackSpan(x0,len);
+    startValue:=fValue;
+    dragPos:=ValueToPos(fValue);
+    knobX:=x0+dragPos*len;
+    if abs(curMouseX-knobX)<=Apus.Core.Max(globalRect.Width-len,4)/2 then // over the knob: keep the grab point
+     grabOffset:=curMouseX-knobX
+    else begin // on the track: the knob jumps under the cursor
+     grabOffset:=0;
+     dragPos:=Clamp((curMouseX-x0)/len,0,1);
+     UserSet(PosToValue(dragPos),false);
+    end;
+    lastMouseX:=curMouseX;
+    hooked:=self;
+   end else
+    if hooked=self then EndDrag;
+  end;
+
+ procedure TUISlider.onMouseMove;
+  var
+   x0,len:single;
+   v:single;
+   wnd:TWindow;
+  begin
+   inherited;
+   if hooked<>self then exit;
+   TrackSpan(x0,len);
+   wnd:=GetWindow;
+   if (wnd<>nil) and (wnd.shiftState and sscShift<>0) then begin // fine mode: relative
+    dragPos:=Clamp(dragPos+0.1*(curMouseX-lastMouseX)/len,0,1);
+    grabOffset:=curMouseX-(x0+dragPos*len); // no jump when Shift is released
+   end else
+    dragPos:=Clamp((curMouseX-grabOffset-x0)/len,0,1);
+   lastMouseX:=curMouseX;
+   v:=PosToValue(dragPos);
+   if v<>fValue then UserSet(v,false);
+  end;
+
+ procedure TUISlider.EndDrag;
+  begin
+   hooked:=nil;
+   TUIElement.sender:=self;
+   if (fValue<>startValue) and Assigned(onChange) then onChange(self);
+  end;
+
+ procedure TUISlider.onLostFocus;
+  begin
+   if hooked=self then EndDrag;
+   inherited;
+  end;
+
+ function TUISlider.onKey(keycode:byte;pressed:boolean;shiftstate:byte):boolean;
+  var
+   key:TKey;
+   v:single;
+   dir:integer;
+  begin
+   result:=inherited onKey(keycode,pressed,shiftstate);
+   if not result or not pressed or not IsEnabled or (max<=min) or IsDragging then exit;
+   key:=TKey.From(keycode);
+   dir:=0;
+   case key of
+    TKey.Left:dir:=-1;
+    TKey.Right:dir:=1;
+    TKey.Home:v:=min;
+    TKey.EndKey:v:=max;
+    else exit;
+   end;
+   if dir<>0 then begin
+    if (scale=TVarScale.Linear) and (step>0) then
+     v:=Clamp(fValue+dir*step,min,max)
+    else begin
+     v:=PosToValue(ValueToPos(fValue)+dir*0.01);
+     if (v=fValue) and (step>0) then v:=Clamp(fValue+dir*step,min,max); // 1% rounds back to the same value
+    end;
+   end;
+   result:=false;
+   if v=fValue then exit;
+   startValue:=fValue;
+   UserSet(v,true);
   end;
 
 
