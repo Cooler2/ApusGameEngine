@@ -839,7 +839,7 @@ function StripGLSLComments(const src:String8):String8;
   i,n:integer;
  begin
   result:=src;
-  UniqueString(result);
+  SetLength(result,length(result)); // make unique: Delphi has no UniqueString for UTF8String
   n:=length(result);
   i:=1;
   while i<=n do begin
@@ -980,7 +980,7 @@ procedure TShaderCustomization.Parse(const name:String8);
   fInputs:=[];
   fHooks:=[];
   fCode:=fSource;
-  UniqueString(fCode);
+  SetLength(fCode,length(fCode)); // make unique: Delphi has no UniqueString for UTF8String
   text:=StripGLSLComments(fSource);
   n:=length(text);
   // Directives, line by line
@@ -1028,7 +1028,7 @@ function TShaderCustomization.StageCode(stage:TShaderHooks):String8;
  begin
   result:=fCode;
   if fHooks-stage=[] then exit;
-  UniqueString(result);
+  SetLength(result,length(result)); // make unique: Delphi has no UniqueString for UTF8String
   for hook in fHooks-stage do
    for k:=fBodies[hook].first+1 to fBodies[hook].last-1 do
     if not (result[k] in [#10,#13]) then result[k]:=' ';
