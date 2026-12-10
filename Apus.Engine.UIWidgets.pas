@@ -1300,18 +1300,26 @@ function TUILabel.Right(text:String8):TUILabel;
     if area=wcHeader then begin
      position.Add(Vec2(dx,dy));
     end;
-    // Resize
-    if area and wcRightFrame>0 then Resize(size.x+dx,-1);
-    if area and wcBottomFrame>0 then Resize(-1,size.y+dy);
+    // Resize: the opposite side stays, whatever the pivot
+    if area and wcRightFrame>0 then begin
+     oldSize:=size.x;
+     Resize(size.x+dx,-1);
+     position.x:=position.x+(size.x-oldSize)*pivot.x;
+    end;
+    if area and wcBottomFrame>0 then begin
+     oldSize:=size.y;
+     Resize(-1,size.y+dy);
+     position.y:=position.y+(size.y-oldSize)*pivot.y;
+    end;
     if area and wcLeftFrame>0 then begin
      oldSize:=size.x;
      Resize(size.x-dx,-1);
-     position.x:=position.x+oldSize-size.x;
+     position.x:=position.x-(size.x-oldSize)*(1-pivot.x);
     end;
     if area and wcTopFrame>0 then begin
      oldSize:=size.y;
      Resize(-1,size.y-dy);
-     position.y:=position.y+oldSize-size.y;
+     position.y:=position.y-(size.y-oldSize)*(1-pivot.y);
     end;
     inherited;
     exit;

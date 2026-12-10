@@ -304,12 +304,9 @@ procedure TSDLPlatform.GetRealScreenSize(out width,height:integer);
   height:=0;
  end;
 
-function TSDLPlatform.GetShiftKeysState: cardinal;
- var
-  keys:TSDL_KeyMod;
+function ModShiftState(keys:TSDL_KeyMod):cardinal;
  begin
   result:=0;
-  keys:=SDL_GetModState;
   if keys and KMOD_SHIFT>0 then result:=result or sscShift;
   if keys and KMOD_CTRL>0 then result:=result or sscCtrl;
   if keys and KMOD_ALT>0 then result:=result or sscAlt;
@@ -319,6 +316,11 @@ function TSDLPlatform.GetShiftKeysState: cardinal;
   if keys and KMOD_RCTRL>0 then result:=result or sscRCtrl;
   if keys and KMOD_RALT>0 then result:=result or sscRAlt;
   if keys and KMOD_RGUI>0 then result:=result or sscRWin;
+ end;
+
+function TSDLPlatform.GetShiftKeysState: cardinal;
+ begin
+  result:=ModShiftState(SDL_GetModState);
  end;
 
 function TSDLPlatform.GetSystemCursor(cursorId: integer): TCursorHandle;
@@ -782,12 +784,15 @@ procedure TSDLGLWindow.HandleEvent(const event:TSDL_Event);
    end;
 
    // the physical keyboard is ignored while the virtual input is active
+   // the handlers see the shift keys of the event, not of the frame start
    SDL_KEYDOWN:if not virtualInput.IsActive then begin
+    shiftState:=ModShiftState(event.key.keysym.mod_);
     Signal('KBD\KEYDOWN',ord(KeyFromSDL(event.key.keysym.sym,event.key.keysym.scancode))+
       integer(event.key.keysym.scancode) shl 16);
    end;
 
    SDL_KEYUP:if not virtualInput.IsActive then begin
+    shiftState:=ModShiftState(event.key.keysym.mod_);
     Signal('KBD\KEYUP',ord(KeyFromSDL(event.key.keysym.sym,event.key.keysym.scancode))+
       integer(event.key.keysym.scancode) shl 16);
    end;

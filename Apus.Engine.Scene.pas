@@ -173,15 +173,17 @@ TGameScene=class(TNamedObject)
   // Called by the window each frame for an active scene, and by a menu before it shows
   // a panel: UpdateActions, then onUpdate of each action. Nothing if there are no actions
   procedure RefreshActions;
-  // Drain the key buffer and dispatch each event. Called by the engine before Process.
-  procedure PumpInput(shift:byte);
+  // Drain the key buffer and dispatch each event with the shift keys of its time.
+  // Called by the engine before Process.
+  procedure PumpInput;
 
   // Check if there are any buffered text-input chars (polling channel, see ReadKey)
   function KeyPressed:boolean; virtual;
   // Read buffered text char: 0xAAAABBCC or 0 if none.
   // AAAA - unicode char, BB - scancode, CC - ansi char
   function ReadKey:cardinal; virtual;
-  // Put a key (press/release) into the key buffer (packing: keyCode|scancode<<8|pressed<<24)
+  // Put a key (press/release) into the key buffer (packing: keyCode|scancode<<8|pressed<<24),
+  // with the current shiftState of the owner window
   procedure WriteKey(key:cardinal); virtual;
   // Put an entered character into the text buffer (for polling via ReadKey)
   procedure WriteChar(ch:cardinal); virtual;
@@ -430,6 +432,9 @@ class procedure TGameScene.LoadAllScenes;
    item:TDataItem;
   begin
    item.data:=integer(key);
+   // the shift keys of the event: by the time the buffer is drained they may be released
+   if ownerWindow<>nil then item.value:=TWindow(ownerWindow).shiftState
+    else item.value:=0;
    keyBuffer.Add(item);
   end;
 
@@ -559,7 +564,7 @@ class procedure TGameScene.LoadAllScenes;
     if Assigned(actions[i].onUpdate) then actions[i].onUpdate;
   end;
 
- procedure TGameScene.PumpInput(shift:byte);
+ procedure TGameScene.PumpInput;
   var
    item:TDataItem;
    k:cardinal;
@@ -568,7 +573,7 @@ class procedure TGameScene.LoadAllScenes;
     k:=cardinal(item.data);
     // keys buffered before an input lock: drop the presses, keep the releases
     if ((k shr 24) and 1<>0) and not AcceptsInput then continue;
-    DispatchKey(TKey(k and $FF),(k shr 8) and $FFFF,shift,(k shr 24) and 1<>0);
+    DispatchKey(TKey(k and $FF),(k shr 8) and $FFFF,round(item.value),(k shr 24) and 1<>0);
    end;
   end;
 

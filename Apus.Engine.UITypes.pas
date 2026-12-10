@@ -652,7 +652,9 @@ function DescribeElement(c:TUIElement):String8;
    try
     control.SetFocus;
    finally
-    wnd.focus.element:=control;
+    // a window passes the focus to its child: keep it there
+    if (wnd.focus.element=nil) or not TUIElement(wnd.focus.element).HasParent(control) then
+     wnd.focus.element:=control;
     wnd.UnlockState;
    end;
   end;
@@ -2343,7 +2345,7 @@ procedure TUIElement.MarkDeleted;
     if old<>nil then begin
      c:=old;
      while (c.parent<>nil) and not c.IsWindow do c:=c.parent;
-     c.focusedChild:=old;
+     if c<>old then c.focusedChild:=old; // a focused window is not its own child
     end;
     wnd.focus.element:=nil; // allows recursive calls
 
@@ -2353,7 +2355,7 @@ procedure TUIElement.MarkDeleted;
     if c.IsWindow then begin
      wnd.focus.activeWnd:=c;
      if self=c then begin // focusing the window itself
-      if focusedChild<>nil then begin
+      if (focusedChild<>nil) and (focusedChild<>self) then begin
        focusedChild.SetFocus; exit
       end else // focus the first focusable child
        {$IFNDEF IOS}  // don't auto set focus for mobile devices

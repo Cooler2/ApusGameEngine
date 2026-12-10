@@ -348,7 +348,8 @@ private
   procedure ApplyVirtualInputOp(const op:TVirtualInputOp);
   procedure CancelMouseGesture; // drop the capture, release the buttons without a click
   procedure ReleaseKeys; // every held key gets KBD\KEYUP
-  function KeysShiftState:byte; // shiftState from the held keys
+  // shiftState from the held keys; changedScan - a key that is about to go down/up
+  function KeysShiftState(changedScan:integer=0;changedDown:boolean=false):byte;
   procedure DeliverMouseButton(btn:byte;pressed:boolean); // update mouseButtons + dispatch
   // Pointer at a canvas position; off the canvas it is outside: the off-canvas sentinel,
   // or clamped to the canvas edge while a button is held (a drag never sticks)
@@ -1634,14 +1635,17 @@ procedure TWindow.ReleaseKeys;
   i:integer;
  begin
   for i:=1 to high(keyState) do
-   if keyState[i] and 1<>0 then
+   if keyState[i] and 1<>0 then begin
+    shiftState:=KeysShiftState(i,false);
     Signal('KBD\KEYUP',ord(keyCodes[i])+i shl 16);
+   end;
  end;
 
-function TWindow.KeysShiftState:byte;
+function TWindow.KeysShiftState(changedScan:integer;changedDown:boolean):byte;
  function Down(code:integer):boolean;
   begin
-   result:=keyState[code] and 1<>0;
+   if code=changedScan then result:=changedDown
+    else result:=keyState[code] and 1<>0;
   end;
  begin
   result:=0;
@@ -1823,7 +1827,9 @@ procedure TWindow.ApplyVirtualInputOp(const op:TVirtualInputOp);
      DeliverMouseWheel(op.delta);
    vioKey:
     if virtualInput.IsActive then begin
-     // the events a platform sends (the platforms send none while the virtual input is on)
+     // the events a platform sends (the platforms send none while the virtual input is on);
+     // the handlers see the shift keys with this key already down/up, as from a platform
+     shiftState:=KeysShiftState(op.scanCode,op.pressed);
      if op.pressed then Signal('KBD\KEYDOWN',ord(op.key)+op.scanCode shl 16)
       else Signal('KBD\KEYUP',ord(op.key)+op.scanCode shl 16);
      UpdateShiftState;
@@ -2154,7 +2160,7 @@ begin
   // so iterating active scenes naturally respects single-scene keyboard routing.
   for i:=low(scenes) to high(scenes) do
    if scenes[i].IsActive then
-    scenes[i].PumpInput(shiftState);
+    scenes[i].PumpInput;
 
   result:=ProcessScenes(frameDeltaUs);
   {$IFDEF DEBUG}

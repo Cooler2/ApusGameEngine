@@ -6,6 +6,17 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Shift keys at the time of a key event (2026-12-10)
+
+- `window.shiftState` follows the key events: the Windows and SDL platforms and the virtual
+  input set it right before each `KBD\*` signal to the shift keys at the time of the event
+  (it was sampled once per frame, before the events of the frame were handled, so a quick
+  Ctrl+key could come without Ctrl or with a released one). Between key events it is still
+  sampled at the frame start.
+- **Changed:** `TGameScene.PumpInput` has no parameter: each buffered key goes to
+  `DispatchKey` with the shift keys of its event (stored by `WriteKey`), not with one value
+  for the whole frame.
+
 ## Debug scene: console and tuner (2026-12-09)
 
 - **Renamed:** `Apus.Engine.ConsoleScene` → `Apus.Engine.DebugScene`, `TConsoleScene` →

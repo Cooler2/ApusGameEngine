@@ -565,6 +565,35 @@ procedure TestWindowCorners;
   EndTest;
  end;
 
+// A window with the top-right pivot (the debug tuner): the side opposite the dragged one stays
+procedure TestWindowPivot;
+ var
+  area:TUIElement;
+  frame:TUIWindow;
+  r,r0:TRect;
+  y:integer;
+ begin
+  StartTest('Window frame: resize with the top-right pivot');
+  area:=NewArea;
+  frame:=TUIWindow.Create(160,100,true,area,'PivotFrame');
+  frame.SetPos(300,40,pivotTopRight);
+  r0:=frame.GetPosOnScreen;
+  y:=r0.Top+50;
+  Drag(r0.Right-2,y,r0.Right+38,y);
+  r:=frame.GetPosOnScreen;
+  Check((r.Left=r0.Left) and (r.Right=r0.Right+40),'the right edge moves, the left one stays');
+  r0:=r;
+  Drag(r0.Left+1,y,r0.Left-29,y);
+  r:=frame.GetPosOnScreen;
+  Check((r.Right=r0.Right) and (r.Left=r0.Left-30),'the left edge moves, the right one stays');
+  r0:=r;
+  Drag(r0.Left+60,r0.Bottom-2,r0.Left+60,r0.Bottom+18);
+  r:=frame.GetPosOnScreen;
+  Check((r.Top=r0.Top) and (r.Bottom=r0.Bottom+20),'the bottom edge moves, the top one stays');
+  FreeArea(area);
+  EndTest;
+ end;
+
 procedure Setup;
  begin
   {$IFDEF FPC}{$WARN 4046 OFF}{$ELSE}{$WARN CONSTRUCTING_ABSTRACT OFF}{$ENDIF} // constructing a class with abstract methods: they are never called here
@@ -594,6 +623,7 @@ begin
   TestFileDialog;
   TestFileDialogPlaces;
   TestWindowCorners;
+  TestWindowPivot;
   writeln;
   writeln(Format('Tests: %d, failed: %d',[testsTotal,testsFailed]));
   if testsFailed>0 then ExitCode:=1;

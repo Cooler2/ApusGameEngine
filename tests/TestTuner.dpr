@@ -307,6 +307,26 @@ procedure TestUnpublish;
   EndTest;
  end;
 
+// The debug scene focuses the tuner window on each show: the window passes the focus to a child
+procedure TestWindowFocus;
+ var
+  f:TUIElement;
+ begin
+  StartTest('Window focus');
+  SetFocusTo(tuner);
+  f:=FocusedElement;
+  Check((f<>nil) and (f<>tuner) and f.HasParent(tuner),'a child of the window gets the focus');
+  SetFocusTo(nil);
+  SetFocusTo(tuner);
+  Check(FocusedElement=f,'focused again: the same child');
+  wnd.focus.element:=tuner; // the window itself focused (as SetFocusTo left it before)
+  SetFocusTo(tuner); // the window is not its own focusedChild: no endless recursion
+  f:=FocusedElement;
+  Check((f<>nil) and (f<>tuner) and f.HasParent(tuner),'and from the window itself');
+  SetFocusTo(nil);
+  EndTest;
+ end;
+
 begin
   {$IFDEF FPC}{$WARN 4046 OFF}{$ELSE}{$WARN CONSTRUCTING_ABSTRACT OFF}{$ENDIF} // constructing a class with abstract methods: they are never called here
   wnd:=TWindow.Create('TunerTestWnd');
@@ -327,6 +347,7 @@ begin
   TestPolling;
   TestResetAndCopy;
   TestUnpublish;
+  TestWindowFocus;
 
   root.Free;
   wnd.Free;

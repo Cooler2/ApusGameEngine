@@ -665,12 +665,14 @@ end;
 procedure TDebugScene.ResetWindowIfOffscreen(w:TUIWindow;defW,defH:single);
 var
  cw,ch:single;
+ r:TRect2;
 begin
  if w=nil then exit;
  cw:=ui.clientWidth;
  ch:=ui.clientHeight;
- if (w.position.x<0) or (w.position.y<0) or
-    (w.position.x>cw-40) or (w.position.y>ch-40) or
+ r:=w.GetRectInParentSpace; // the tuner has the top-right pivot: not position
+ if (r.x1<0) or (r.y1<0) or
+    (r.x1>cw-40) or (r.y1>ch-40) or
     (w.size.x<w.minW) or (w.size.y<w.minH) or
     (w.size.x>cw) or (w.size.y>ch) then begin
   w.Resize(defW,defH);

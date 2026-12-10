@@ -240,6 +240,33 @@ function PhysicalKeyboard:boolean;
   result:=(Apus.Engine.API.window=nil) or not Apus.Engine.API.window.virtualInput.IsActive;
  end;
 
+// Shift keys: async - the keyboard now, otherwise at the time of the message being handled
+function ShiftKeysState(async:boolean):cardinal;
+ function Down(vk:integer):boolean;
+  begin
+   if async then result:=GetAsyncKeyState(vk)<0
+    else result:=GetKeyState(vk)<0;
+  end;
+ begin
+  result:=0;
+  if Down(VK_LSHIFT) or Down(VK_RSHIFT) then result:=result or sscShift;
+  if Down(VK_LCONTROL) or Down(VK_RCONTROL) then result:=result or sscCtrl;
+  if Down(VK_LMENU) or Down(VK_RMENU) then result:=result or sscAlt;
+  if Down(VK_LWIN) or Down(VK_RWIN) then result:=result or sscWin;
+
+  if Down(VK_RSHIFT) then result:=result or sscRShift;
+  if Down(VK_RCONTROL) then result:=result or sscRCtrl;
+  if Down(VK_RMENU) then result:=result or sscRAlt;
+  if Down(VK_RWIN) then result:=result or sscRWin;
+ end;
+
+// A key message: the handlers see the shift keys as they were at its time, not at the frame start
+procedure KeyMessageShiftState;
+ begin
+  if Apus.Engine.API.window<>nil then
+   Apus.Engine.API.window.shiftState:=ShiftKeysState(false);
+ end;
+
 // Windows scan code (set 1, $80 - an extended key) -> USB HID usage id (Scan.XXX), 0 if unknown
 function HIDScanCode(code:integer):integer;
  begin
@@ -444,18 +471,21 @@ begin
     scanCode:=(lParam shr 16) and $FF;
     if Bits.HasAll(cardinal(lParam shr 24),1) then scanCode:=scanCode or $80;
     scanCode:=HIDScanCode(scanCode);
+    KeyMessageShiftState;
     Signal('KBD\CHAR',AsciiCodeFromUnicode(charCode)+scanCode shl 16);
     Signal('KBD\UNICHAR',charCode+scanCode shl 16);
   end;
 
   WM_KEYDOWN,WM_SYSKEYDOWN:if PhysicalKeyboard then begin
     KeyMessageCodes(wParam,lParam,keyCode,scanCode);
+    KeyMessageShiftState;
     Signal('KBD\KEYDOWN',keyCode+scanCode shl 16);
   end;
 
   WM_KEYUP,WM_SYSKEYUP:begin
     if PhysicalKeyboard then begin
      KeyMessageCodes(wParam,lParam,keyCode,scanCode);
+     KeyMessageShiftState;
      Signal('KBD\KEYUP',keyCode+scanCode shl 16);
     end;
     if message=WM_SYSKEYUP then exit(0);
@@ -815,16 +845,7 @@ procedure TWindowsPlatform.GetRealScreenSize(out width,height:integer);
 
 function TWindowsPlatform.GetShiftKeysState: cardinal;
  begin
-  result:=0;
-  if (GetAsyncKeyState(VK_LSHIFT)<0) or (GetAsyncKeyState(VK_RSHIFT)<0) then result:=result or sscShift;
-  if (GetAsyncKeyState(VK_LCONTROL)<0) or (GetAsyncKeyState(VK_RCONTROL)<0) then result:=result or sscCtrl;
-  if (GetAsyncKeyState(VK_LMENU)<0) or (GetAsyncKeyState(VK_RMENU)<0) then result:=result or sscAlt;
-  if (GetAsyncKeyState(VK_LWIN)<0) or (GetAsyncKeyState(VK_RWIN)<0) then result:=result or sscWin;
-
-  if GetAsyncKeyState(VK_RSHIFT)<0 then result:=result or sscRShift;
-  if GetAsyncKeyState(VK_RCONTROL)<0 then result:=result or sscRCtrl;
-  if GetAsyncKeyState(VK_RMENU)<0 then result:=result or sscRAlt;
-  if GetAsyncKeyState(VK_RWIN)<0 then result:=result or sscRWin;
+  result:=ShiftKeysState(true);
  end;
 
 function TWindowsPlatform.GetSystemCursor(cursorId: integer): TCursorHandle;
