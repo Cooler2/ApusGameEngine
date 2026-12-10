@@ -16,7 +16,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 |----|---------|--------|-----------|-----------|
 | R-01 | Core GL Pipeline Modernization | done | 100% | — |
 | R-02 | Multi-Window / Multi-Monitor / DPI | in-progress | ~75% | Window locking, cross-thread entry and hot DPI change (UI scale + text follow without lag) landed; UI style caches safe for window render threads (2026-11-01). Mutable GL programs are isolated per render context (2026-11-30). Left: multi-monitor placement/fullscreen and live DPI acceptance; F-9 (scene/UI lifetime after window close), F-11 (SDL second `AddWindow` hang), F-14 (intermittent lock timeout), F-15 (cross-window texture lifetime), F-27 (DPI monitor move shrinks a fixed window); overlay refresh bug |
-| R-03 | Native AEM Pipeline + Blender Export | in-progress | ~50% | Static AEM 0.1 and stock PBR verified in ModelMaterials and on the Racing grandstand across all three LODs (Win64/OpenGL). Stock materials prepare on the CPU and upload on the graphics thread. Left: mobile GLES, Delphi, skeletal export and runtime, compact encoding |
+| R-03 | Native AEM Pipeline + Blender Export | in-progress | ~50% | Static AEM 0.1 verified in ModelMaterials and on the Racing grandstand across all three LODs (Win64/OpenGL), rendered with the stock PBR shader (R-41). Stock materials prepare on the CPU and upload on the graphics thread. Left: mobile GLES, Delphi, skeletal export and runtime, compact encoding |
 | R-04 | Robot Interaction Layer | done | 100% | — |
 | R-05 | CSS-Like UI Style System | in-progress | ~70% | Token/theme foundation, selective key inheritance and skin/content keys landed; partial real-screen validation (port B-16). Drawer rework agreed 2026-11-01 (`Work/R-05_drawers_rework.md`, PaintRaw E-38/E-39); stage 1 done 2026-11-02: element states with a fixed priority and transitions (`:checked` apart from `:pressed`), blended values, a style box for any drawer (`ResolveStyleBox`/`DrawStyleBox`/`DrawElementBox`), parts (`header { }`), default tokens, `PixelWidth`. Next: underlay/overlay drawing phases, variants, text by style, style sheets in files. Left also: distinct `selected` state, resolver profiling/caching if needed, broader real-project acceptance, automated visual regression |
 | R-06 | 3D Material: Normal Mapping | done | 100% | Shipped: ComputeTangents/Normals, stock-shader TBN, demo port, CI smoke; visual handedness sign-off passed |
@@ -54,7 +54,8 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-38 | UI Inspector (F12-like) | in-progress | ~70% | Inspect live elements and fields, pick by click and highlight geometry, edit style declarations and tokens, browse by scene and copy edits. Left: trace where resolved style values come from. Optional: forced states and shared style editing |
 | R-39 | Gradient Fills for UI Shapes | in progress | ~90% | Drawing and styles done (2026-11-01): `TFill` (solid/linear/edge, up to 4 stops or a ramp), SDF shape shader on a tight mesh for `RoundRect` (fill + border, per-corner radii), `FillRect`/`FillRRect`/`Polygon` with a fill (vertex colors when exact); styles: `fill`/`border-color`/`fill-shade` take `linear(...)`/`edge(...)`, per-corner `radius`, `TFill.Mix` in transitions with a cross-fade fallback. Stock boxes already support a mesh-based `box-shadow`. Left: the SDF shadow profile (`Work/R-05_drawers_rework.md` 2.7), a style demo and later an ellipse shape |
 | R-40 | Local GL Program Binary Cache | idea | 0% | Optional disk cache for generated GL programs. Measure repeat-launch gains and verify GLSL fallback. |
-| R-42 | Runtime Tuner for Published Variables | in-progress | ~25% | Racing RQ-53, design in `Work/R-42_runtime_tuning.md`. Stage 1 done (2026-12-09): tuning descriptions (linear/log/cubic ranges, flags, changed flag) and `SetPublicValue` in `Apus.Publics`, used by the console; Tweaker removed, `demo/ShadowMap` publishes described light variables; `TestPublics` in CI; the slider it needs (`TUISlider`, R-14) shipped. Left: `DebugScene` with the tuner window, Racing acceptance |
+| R-41 | Stock 3D Shading: PBR + Shader Customization | in-progress | ~55% | Stock PBR (GGX, linear color, layout-keyed variants, normal maps, cutout shadows) works on desktop GL and desktop GLES. Implemented the hooks from customization stages 1, 3 and 5 (2026-12-05): `TShaderCustomization` with `Surface`, `Coverage` (shadow follows the cut-outs), `ObjectVertex`/`WorldVertex` (shadow moves with the mesh), `UsePBR(custom)`. Left: Racing acceptance of ground and wheel materials (RQ-49), `std/*` library, mobile GLES and Delphi, variant preparation (RQ-51), point lights, instancing |
+| R-42 | Runtime Tuner for Published Variables | in-progress | ~25% | Racing RQ-53, design in `Work/R-42_runtime_tuning.md`. Stage 1 done (2026-12-09): tuning descriptions (linear/log/cubic ranges, flags, changed flag) and `SetPublicValue` in `Apus.Publics`, used by the console; Tweaker removed, `demo/ShadowMap` publishes described light variables; `TestPublics` in CI; `TUISlider` shipped (R-14). `DebugScene` now hosts the console and tuner windows. Left: ShadowMap and Racing acceptance |
 
 ## GL Version Policy (locked 2026-07-03)
 
@@ -158,13 +159,13 @@ Two tiers, not a version ladder:
   - [x] Stage 1: Blender exports static AEM directly. The engine loads all three grandstand levels and renders the baked atlases in a standalone OpenGL scene.
   - [x] Stage 1: Racing loads and renders the grandstand with material slots, baked maps and all three LODs. Verified on Win64/OpenGL in Racing `4cf0ac1` with EngineRev `d44fa201` (2026-11-29), including the LOD transitions on Homeland.
   - [x] Stage 1: The [static AEM guide](manual/aem_static_assets.md) covers Blender preparation, AEM export, and game-side loading, placement and rendering.
-  - [x] Stage 1: [Stock materials](manual/model_materials.md) render procedural meshes and static AEM 0.1 assets with sRGB color maps, GGX and cutout shadows. ModelMaterials was exercised on desktop GL and desktop GLES with the baseline feature set.
+  - [x] Stage 1: [Stock materials](manual/model_materials.md) render procedural meshes and static AEM 0.1 assets with sRGB color maps, GGX and cutout shadows (the shader itself is R-41). ModelMaterials was exercised on desktop GL and desktop GLES with the baseline feature set.
   - [x] Stage 1: Prepare stock material textures through the VFS in scene `Load` (`TModelStockMaterials.Create(asset)` and `Prepare`), then call `Upload` in `InitGfx`. Games can supply their own textures per binding via `SetTextures`. Engine support for staged preparation is in `694c21a2` (Racing RQ-50). See [Stock materials](manual/model_materials.md).
   - [ ] Stage 1: Run ModelMaterials on a mobile GLES target and check the Delphi build.
   - [ ] Stage 2: Blender export and the runtime support at least one production-like skeletal asset. CharAnimation runs through AEM, and the manual covers rig setup, clip export and playback.
   - [ ] Ultra-compact encoding mode documented and loadable.
 - Notes: OBJ remains the baseline loader and AEM is the native model format. The `TModelAsset` and `TModelInstance` design comes from R-19 and provides the model layer for the 3D preview work. `demo/legacy/CharAnimation` returns on the AEM animation runtime in Stage 2. Plan: `Work/R-03_aem_pipeline_notes.md`.
-- The shared GL/GLES framebuffer path supports sampleable depth textures for the shadow pass and restores the caller's draw and read framebuffer bindings.
+- The stock PBR shader and the shadow pass were built during this work and moved to R-41 (2026-12-05): they are a render feature, not part of the AEM format.
 
 ### [R-04] Robot Interaction Layer
 - Status: **done**
@@ -191,7 +192,7 @@ Two tiers, not a version ladder:
 - Value: Per-pixel normal mapping in the stock mesh shader for static `TMesh`/`TGpuMesh` geometry.
 - Implemented (committed on `engine5`, T1–T3): `MeshOps.ComputeNormals`/`ComputeTangents` co-located in `Apus.Engine.Mesh` (as a `MeshOps` class with static methods, not a bare proc — minor deviation from the locked design, but co-located in the unit as decided); normal-map branch in stock mesh shader (`LIGHT_NORMALMAP` flag, TBN reconstruction with Gram-Schmidt + `vTangent.w` handedness, `normalMap`/`normalStrength` uniforms, bound to unit 3); `shader.NormalMap(tex;strength)` / `NormalMapOff` state; `demo/NormalMap` ported onto `TMesh`+`MeshShapes.Box`+stock shader with computed/analytic toggle (key C); handedness fix (`35a79c5`/`33c698e`).
 - Scope: see Implemented above.
-- Out of scope: full PBR; `TMaterial` type (→ R-17/R-03); skinned-model tangents; procedural texture baking.
+- Out of scope: full PBR (→ R-41); `TMaterial` type (→ R-17/R-41); skinned-model tangents; procedural texture baking.
 - Acceptance Criteria:
   - [x] `ComputeTangents(mesh)` in `Apus.Engine.Mesh` (`MeshOps.ComputeTangents`).
   - [x] Headless test: degenerate UV does not NaN; handedness sign correctness — `tests/TestMeshOps.dpr`, 9 checks, passes FPC x86+x64; no bugs found.
@@ -233,7 +234,7 @@ Two tiers, not a version ladder:
   - [ ] One texture for fills and text: a white texel in the glyph-cache texture, so `FillRect`/shapes and text do not alternate textures (R-39 bench: ~6.5 us per fill+caption pair goes to the texture switch alone, more than the cost of the fill).
   - [ ] `debugGL` is always `true` (`Apus.Engine.OpenGL.pas:99`): `glGetError` after GL calls in every build; R-39 bench: x1.8 on consecutive `FillRect`, x7.6 on consecutive `RoundRect`. Turn it off in release builds.
   - [ ] Redraw on changes (PaintRaw E-11): `window.KeepRendering(ms)` - an atomic max of a render deadline, a consumable next-frame request (`0`), a guaranteed final frame, one decision method for the main and the extra windows; style transitions call it themselves, endless animations extend it from the drawer; children outside the clip are not drawn; then `TUIScene.Process` returns `false` when idle. Design: `Work/R-05_drawers_rework.md` 2.6.
-  - [ ] Simple stock shader fixes, found in R-03 (`Work/R-03_stock_materials.md`, section 14). The PBR shader is covered by R-03.
+  - [ ] Simple stock shader fixes, found in R-03 (`Work/R-03_stock_materials.md`, section 14). The PBR shader is covered by R-41.
     - Lighting is applied only when both ambient and direct light are set (`HasAll(LIGHT_AMBIENT_ON+LIGHT_DIRECT_ON)` in `BuildFragmentShader`).
     - `PointLight` sets `LIGHT_POINT_ON`. The shader still needs to apply the point light.
     - `Material(color,shininess)` applies only the RGB tint. Shininess and material alpha are unused.
@@ -645,6 +646,22 @@ Two tiers, not a version ladder:
   - [ ] Exercise the GLSL path with the capability disabled, with an invalid entry, and after changing a shader source.
 - Related work: R-09 for performance measurement and Racing RQ-51 for preparing the required variants before first use on a cold launch.
 
+### [R-41] Stock 3D Shading: PBR + Shader Customization
+- Status: in-progress (~55%) | Priority: P1 | Area: Render
+- Value: A stock 3D shading path that games build on instead of writing lighting from scratch. Lighting, shadows, coverage, linear color and GL/GLES portability stay in the engine; a game changes only the surface calculation, and its materials pick up new lighting features without edits.
+- Split from R-03 (2026-12-05): the PBR shader appeared there as the renderer for AEM materials, but it is a render feature with its own consumers (procedural meshes, Racing ground and wheels).
+- Done: `UsePBR` with `Material(TModelMaterial, colorMap, normalMap)`; GGX with an analytic environment term, linear lighting and sRGB output; program variants keyed by the mesh layout and the GLSL-changing features (color map, vertex color, normal map, cutout, double-sided, direct light, shadow, depth pass); cutout coverage shared by the color and depth passes; sampleable depth textures for the shadow pass on GL and GLES, with the caller's framebuffer bindings restored. Checked in ModelMaterials (desktop GL and desktop GLES) and on the Racing grandstand.
+- Scope: customization of the stock shaders by named GLSL hook functions, as proposed in `Work/stock_shader_surface_hooks.md`: `TShaderCustomization` objects, `UsePBR(custom)`, a `Surface` function over shared input/output structures, a `Coverage` function used by both passes, object- and world-space vertex functions, a small `std/*` GLSL library, diagnostics with `#line`. Later the same mechanism for the Simple family (proposed name Composite) to replace `UseCustomized`.
+- Out of scope: custom lighting models and post-processing (stay with `UseCustom`); the GL program binary cache (R-40); the material asset type (R-17).
+- Acceptance Criteria:
+  - [ ] ModelMaterials on a mobile GLES target; Delphi build.
+  - [ ] Racing ground on the stock PBR with a `Surface` customization: no own light parameters, receives the sun and shadow maps like the asphalt (RQ-49).
+  - [ ] Racing wheel with a `Coverage` customization: roughness/metallic from a mask, per-wheel roughness by uniform, spoke cutouts matching in color and shadow (RQ-49).
+  - [x] `tests/TestShaderCustomization`: an empty `Surface` matches the stock output (max difference 1 per channel); uniform values reach every variant; missing inputs, unset uniforms and compile errors are reported with the customization name and line. Passes on desktop GL and desktop GLES (stage 1, `a51f757c`).
+  - [ ] Variants can be prepared before the first draw with the same key as drawing (RQ-51, together with R-40).
+  - [ ] Point lights in the PBR family.
+- Related work: R-03 (AEM materials are the first consumer), R-06 (normal mapping in the Simple shader), R-09 (Simple shader fixes), R-17 (material architecture), R-40 (program cache). Original proposal: `Work/stock_shader_customization_proposal.md`.
+
 ### [R-42] Runtime Tuner for Published Variables
 - Status: in-progress (~25%) | Priority: P2 | Area: Tooling / UI | Origin: Racing RQ-53
 - Value: tune game and render parameters live (e.g. shadow cascade width and PCF radii during a race) with editors chosen by type, instead of typing console commands; the console and the tuner edit the same value.
@@ -656,6 +673,7 @@ Two tiers, not a version ladder:
   - [x] Interface reviewed (`Work/R-42_runtime_tuning.md`).
   - [x] Stage 1: descriptions and `SetPublicValue` in `Apus.Publics`, the console writes through it, Tweaker removed, `demo/ShadowMap` on described variables; `Base/tests/TestPublics` (x86/x64, CI).
   - [x] Dependency: `TUISlider` with a linear, logarithmic or cubic scale and events on drag and on release — shipped in R-14.
+  - [x] Stage 2: `DebugScene` hosts the tuner window and console. `TestTuner` covers the editors, polling, filters and window focus.
   - [ ] `demo/ShadowMap` tuned by the tuner; console and tuner changes are visible to each other; the changed flag is set by both, a shared flag gives one re-initialization.
   - [ ] Check box, enum, slider and exact input; a bad number or an unknown enum value keeps the old value and shows the reason; app updates do not overwrite unconfirmed input.
   - [ ] Search by name and caption; a group change or unpublishing releases the row focus.
