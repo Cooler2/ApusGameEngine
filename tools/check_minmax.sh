@@ -3,6 +3,12 @@
 # in its uses clauses gets ambiguous overloads for an unqualified Min/Max call.
 # The condition is local to one file (Pascal does not re-export units), so a textual
 # check is exact enough. Run from anywhere inside the repository; exit code 1 = found.
+#
+# Projects built on the engine can also run this check in their build, CI or pre-commit.
+# Run it from the project tree, e.g. bash engine/tools/check_minmax.sh. It scans the
+# project's Pascal files listed by git ls-files. New files are included after git add.
+# Needs bash and perl (both come with Git for Windows). Paths under legacy/, Game/,
+# tmp/ and Deprecated/ are skipped.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
