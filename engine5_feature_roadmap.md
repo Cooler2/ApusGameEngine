@@ -1,5 +1,5 @@
 # Engine5 Feature Roadmap
-Last updated: 2026-12-02
+Last updated: 2026-12-11
 
 Language policy: this roadmap is maintained in English.
 
@@ -29,7 +29,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-13 | Robot API Input Simulation | in-progress | ~90% | Virtual mouse and keyboard (holds, modifiers, text, ordered queue, physical-input isolation) checked by tests and Racing. `-ROBOT=VIRTUAL` starts without taking focus on native Windows (RQ-13). Left: `ui.focus`; SDL activation behavior is platform-dependent. Element-level shortcuts are optional |
 | R-14 | UI Widget Expansion | in-progress | ~20% | Table and file dialog shipped and accepted by PaintRaw. Edge resize and splitter landed (PaintRaw E-10), including resizable navigation and favorites/recent Places in the file dialog. Color picker shipped and checked in Racing (RQ-40). Value slider `TUISlider` shipped (2026-12-09, linear/log/cubic scale; first consumer: the R-42 tuner). Left: window frame via style boxes, table callbacks, panel stack and sidebar/dock host, Color Combo and other widget types |
 | R-15 | Demo Suite Restructuring | in-progress | ~35% | Done: TextDemo, InputDemo, Draw2D (absorbed NinePatch), automatic FPC builds of all active demos in CI. Left: directory restructure, HelloEngine (local folder has data only), merged input/gamepad, platform and advanced-graphics demos, GUI SoundDemo, EngineTest distribution, Delphi acceptance |
-| R-16 | Console Modernization | in-progress | ~90% | Left: scroll rework (sticky-bottom, `ScrollToEnd` unit fix); runtime acceptance on native Windows and SDL (Enter/Escape already handled in `TUIEditBox.onKey`, title-bar DPI fixed) |
+| R-16 | Console Modernization | in-progress | ~90% | Wheel scrolling and following the newest line landed with R-42. Left: runtime acceptance on native Windows and SDL (Enter/Escape already handled in `TUIEditBox.onKey`, title-bar DPI fixed) |
 | R-17 | 3D Game Architecture Probe | design | ~5% | Seam-ordered probe plan exists (`Work/R-17_probe_plan_seam_ordered.md`): realistic multiplicity, several cameras/passes/materials, inline baseline, written abstraction verdicts. Racing findings are input, not acceptance |
 | R-18 | Debug Draw Primitives (3D Gizmos) | in-progress | ~95% | `Apus.Engine.DebugDraw` with solid + line sets, `materialColor` tint, MeshLab showcase and NormalMap port committed and author-verified; demos build on Linux CI. Left: Delphi compile check. Follow-ups: unit-global GPU-mesh cache/session lifetime, multi-window and context recreation |
 | R-19 | Mesh Representation Unification & Rework | done | 100% | — |
@@ -55,7 +55,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-39 | Gradient Fills for UI Shapes | in progress | ~90% | Drawing and styles done (2026-11-01): `TFill` (solid/linear/edge, up to 4 stops or a ramp), SDF shape shader on a tight mesh for `RoundRect` (fill + border, per-corner radii), `FillRect`/`FillRRect`/`Polygon` with a fill (vertex colors when exact); styles: `fill`/`border-color`/`fill-shade` take `linear(...)`/`edge(...)`, per-corner `radius`, `TFill.Mix` in transitions with a cross-fade fallback. Stock boxes already support a mesh-based `box-shadow`. Left: the SDF shadow profile (`Work/R-05_drawers_rework.md` 2.7), a style demo and later an ellipse shape |
 | R-40 | Local GL Program Binary Cache | idea | 0% | Optional disk cache for generated GL programs. Measure repeat-launch gains and verify GLSL fallback. |
 | R-41 | Stock 3D Shading: PBR + Shader Customization | in-progress | ~55% | Stock PBR (GGX, linear color, layout-keyed variants, normal maps, cutout shadows) works on desktop GL and desktop GLES. Implemented the hooks from customization stages 1, 3 and 5 (2026-12-05): `TShaderCustomization` with `Surface`, `Coverage` (shadow follows the cut-outs), `ObjectVertex`/`WorldVertex` (shadow moves with the mesh), `UsePBR(custom)`. Left: Racing acceptance of ground and wheel materials (RQ-49), `std/*` library, mobile GLES and Delphi, variant preparation (RQ-51), point lights, instancing |
-| R-42 | Runtime Tuner for Published Variables | in-progress | ~25% | Racing RQ-53, design in `Work/R-42_runtime_tuning.md`. Stage 1 done (2026-12-09): tuning descriptions (linear/log/cubic ranges, flags, changed flag) and `SetPublicValue` in `Apus.Publics`, used by the console; Tweaker removed, `demo/ShadowMap` publishes described light variables; `TestPublics` in CI; `TUISlider` shipped (R-14). `DebugScene` now hosts the console and tuner windows. Left: ShadowMap and Racing acceptance |
+| R-42 | Runtime Tuner for Published Variables | in-progress | implementation complete | Client acceptance, starting with Racing (RQ-53). Console and tuner UI verified in ShadowMap. |
 
 ## GL Version Policy (locked 2026-07-03)
 
@@ -324,8 +324,8 @@ Two tiers, not a version ladder:
 - Value: Replace the monolithic `Console.pas` (mixed buffer/render/command logic) with a layered, maintainable in-game console.
 - Scope: dissolve `Console.pas` into separate concerns — log mirror feeds `ConsoleScene`'s buffer, `CmdProc` handles commands with an `OnOutput` sink, DEBUG/ERROR messages bridge to the log. UX improvements: two-tier log filter, timestamp toggle, `clear`/`loglevel` commands, Ctrl+C clipboard copy, DPI-scaled font, per-source color palette.
 - Done: Console.pas dissolved; ConsoleScene owns log buffer; two-tier filter, timestamp toggle, `clear`/`loglevel`, Ctrl+C clipboard, DPI-scaled font, per-source colors. Merged to master.
+- Scroll rework: R-42 restored wheel scrolling. The console follows new lines when at the bottom and computes the end position from the rendered viewport height (`e0ea2e1f`).
 - Remaining:
-  - [ ] Scroll rework: sticky-bottom + `ScrollToEnd` unit fix
   - [ ] SDL: editbox Enter key
   - [ ] Build-GUI-mode: window title-bar DPI; editbox Enter
 - Plan: `Work/R-16_console_modernization.md`
@@ -663,7 +663,7 @@ Two tiers, not a version ladder:
 - Related work: R-03 (AEM materials are the first consumer), R-06 (normal mapping in the Simple shader), R-09 (Simple shader fixes), R-17 (material architecture), R-40 (program cache). Original proposal: `Work/stock_shader_customization_proposal.md`.
 
 ### [R-42] Runtime Tuner for Published Variables
-- Status: in-progress (~25%) | Priority: P2 | Area: Tooling / UI | Origin: Racing RQ-53
+- Status: implementation complete, client acceptance pending | Priority: P2 | Area: Tooling / UI | Origin: Racing RQ-53
 - Value: tune game and render parameters live (e.g. shadow cascade width and PCF radii during a race) with editors chosen by type, instead of typing console commands; the console and the tuner edit the same value.
 - Shape: tuning descriptions (group, caption, hint, units, a linear/logarithmic/cubic range, read-only, apply-on-release, changed flag) live in `Apus.Publics` as a table by name, set at `PublishVar` through chained setters or later by `DescribeVar`; a description opts the variable into the tuner. `SetPublicValue` writes by name (`SetValue` + the owner's changed flag) and is shared by the console and the tuner, so a change that needs re-initialization works from both. `DebugScene` replaces the console scene and hosts independent tool windows (console Win+~, tuner Ctrl+~), one visible at a time, each with its own geometry. Active groups are set by the app (`SetTunerGroups`); rows are refreshed by polling.
 - Keyboard: no new API. UI already consumes key events; a game that polls `IsKeyDown` checks `FocusedElement` itself.
@@ -674,8 +674,9 @@ Two tiers, not a version ladder:
   - [x] Stage 1: descriptions and `SetPublicValue` in `Apus.Publics`, the console writes through it, Tweaker removed, `demo/ShadowMap` on described variables; `Base/tests/TestPublics` (x86/x64, CI).
   - [x] Dependency: `TUISlider` with a linear, logarithmic or cubic scale and events on drag and on release — shipped in R-14.
   - [x] Stage 2: `DebugScene` hosts the tuner window and console. `TestTuner` covers the editors, polling, filters and window focus.
-  - [ ] `demo/ShadowMap` tuned by the tuner; console and tuner changes are visible to each other; the changed flag is set by both, a shared flag gives one re-initialization.
-  - [ ] Check box, enum, slider and exact input; a bad number or an unknown enum value keeps the old value and shows the reason; app updates do not overwrite unconfirmed input.
-  - [ ] Search by name and caption; a group change or unpublishing releases the row focus.
-  - [ ] Racing: shadow parameters during a race and a replay (RQ-53).
+  - [x] Console and tuner UI polish (`e0ea2e1f`), reviewed in `demo/ShadowMap`. Wheel scrolling, thumb drag, tuner resize and light/dark styling were checked locally.
+  - [ ] Client acceptance, starting with Racing shadow parameters during a race and a replay (RQ-53).
+    - Console and tuner changes are visible to each other. Both set the changed flag, and one shared flag gives one re-initialization.
+    - Check box, enum, slider and exact input work with live parameters. Invalid numbers or enum values keep the old value and show the reason. App updates preserve unconfirmed input.
+    - Search matches names and captions. A group change or unpublishing releases the row focus.
 - Related work: R-16 (console), R-38 (UI Inspector: type-to-editor mapping), R-14 (slider, color button), R-25 (ImGUI wrapper, independent).
