@@ -29,6 +29,7 @@ type
   wnd:TUIWindow; // console
   severityBox:TUIComboBox;
   tool:TDebugTool; // the tool shown when the scene is active
+  scrollToNewest:boolean;
   defWidth,defHeight:integer; // default console window size, for the reset-on-show safety net
   procedure ResetWindowIfOffscreen(w:TUIWindow;defW,defH:single);
   procedure ToolShown;
@@ -46,13 +47,15 @@ implementation
  uses SysUtils, Classes, Apus.Strings, Apus.EventMan, Apus.Lib, Apus.Log,
   Apus.Engine.Clipboard,
   Apus.Engine.Types,
-  Apus.Engine.UIWidgets, Apus.Engine.UITypes,
+  Apus.Engine.UIWidgets, Apus.Engine.UITypes, Apus.Engine.UIShapes,
   Apus.Engine.CmdProc;
 
  const
   CON_BUFFER_SIZE=2048; // max console lines kept in memory
   CON_LINE_HEIGHT=19;   // base rendered line height (px) before UI scale
   CON_TEXT_SIZE=8.5;    // base console font size before UI scale
+  CON_SCROLL_W=12;
+  TUNER_INITIAL_H=360;
   CON_OVERLAY_H=22;     // filter button height (px) at top of the text area
   // Line colors: color = f(kind, level). Two families by source:
   //  - log/diagnostics: neutral->warm severity ramp (minor grey ... hot red);
@@ -69,6 +72,10 @@ implementation
   CON_COLOR_CMDERR:cardinal=$FFFFA53C; // command failed / eval error - orange
 
  type
+  TConsoleOutput=class(TUIImage)
+   procedure SetupScrollers; override;
+  end;
+
   TConsoleLine=record
    text:String8;
    level:TSeverity;     // for diagnostics; command I/O uses kind for coloring
@@ -85,9 +92,7 @@ implementation
   conBuf:array[0..CON_BUFFER_SIZE-1] of TConsoleLine;
   conCount:integer;     // lines currently stored (<=CON_BUFFER_SIZE)
   conHead:integer;      // index where the next line will be written
-  conTotal:int64;       // monotonic count of all lines ever added (auto-scroll trigger)
   conCaptureLevel:TSeverity=TSeverity.Normal; // min severity captured from the log
-  lastShownTotal:int64; // last conTotal observed by DrawContent
   showTimestamps:boolean=false; // Ctrl+Alt+1: prepend per-line capture time (toggled via overlay)
   visibleSeverity:TSeverity=TSeverity.Normal; // display threshold for diagnostic lines
 
@@ -145,14 +150,12 @@ implementation
     conBuf[conHead].stamp:=CoreTime.Now;
     conHead:=(conHead+1) mod CON_BUFFER_SIZE;
     if conCount<CON_BUFFER_SIZE then inc(conCount);
-    inc(conTotal);
    finally
     conLock.Leave;
    end;
   end;
 
- // Flush the console ring buffer (the `clear` command). conTotal stays monotonic
- // so the next added line still triggers auto-scroll.
+ // Flush the console ring buffer (the `clear` command).
  procedure ConsoleClear;
   begin
    conLock.Enter;
@@ -249,24 +252,6 @@ implementation
     else begin // Diag
      result:=line.level>=visibleSeverity;
     end;
-   end;
-  end;
-
- // Count lines currently visible under the active severity (thread-safe).
- function ConsoleVisibleCount:integer;
-  var
-   i,idx:integer;
-  begin
-   conLock.Enter;
-   try
-    result:=0;
-    for i:=0 to conCount-1 do begin
-     idx:=conHead-1-i;
-     while idx<0 do inc(idx,CON_BUFFER_SIZE);
-     if ConsoleLineVisible(conBuf[idx]) then inc(result);
-    end;
-   finally
-    conLock.Leave;
    end;
   end;
 
@@ -460,76 +445,74 @@ begin
  cmdPos:=cmdList.Count;
  CmdOutput(e.text,TConsoleKind.Echo); // echo input: logs it and shows it in the console
  ExecCmd(e.text);
+ debugScene.ScrollToEnd;
  e.text:='';
  e.cursorpos:=0;
 end;
 
-procedure DrawContent(item:TUIImage);
+procedure TConsoleOutput.SetupScrollers;
+begin
+ // The procedurally drawn log has no child rows. DrawContent sets the range.
+end;
+
+procedure DrawContent(item:TUIElement);
 var
  r:TRect;
- i,cnt,vcnt,ypos,lineHeight,ll,idx:integer;
- total:int64;
+ i,cnt,head,vcnt,ypos,lineHeight,idx:integer;
  col,font:cardinal;
+ bar:TUIScrollBar;
+ followEnd:boolean;
 begin
  r:=item.globalRect;
- gfx.clip.Rect(r);
  lineHeight:=ConLineHeight(item.globalScale);
  conLock.Enter;
  try
   cnt:=conCount;
-  total:=conTotal;
-  vcnt:=0; // only visible lines occupy rows / drive the scroll range
-  for i:=0 to cnt-1 do begin
-   idx:=conHead-1-i;
-   while idx<0 do inc(idx,CON_BUFFER_SIZE);
+  head:=conHead;
+  vcnt:=0;
+  for i:=1 to cnt do begin
+   idx:=(head-i+CON_BUFFER_SIZE) mod CON_BUFFER_SIZE;
    if ConsoleLineVisible(conBuf[idx]) then inc(vcnt);
   end;
  finally
   conLock.Leave;
  end;
- debugScene.scroll.max:=vcnt*lineHeight+lineHeight*0.6;
- debugScene.scroll.pagesize:=r.height;
- ll:=round(lineHeight*0.75);
 
- if total<>lastShownTotal then begin
-  if vcnt*lineHeight>r.height-ll then debugScene.ScrollToEnd
-   else item.scroll.Y:=0;
-  lastShownTotal:=total;
- end;
- with item do begin
-  if vcnt*lineHeight<=r.height-ll then
-   scroll.Y:=0
-  else begin
-   if vcnt*lineHeight-scroll.Y<r.height-ll then
-    scroll.Y:=vcnt*lineHeight-(r.height-ll);
-   if scroll.Y<0 then scroll.Y:=0;
-  end;
-  debugScene.scroll.value:=scroll.Y;
- end;
- ypos:=vcnt*lineHeight-round(item.scroll.Y)+round(lineHeight*1.3);
- font:=txt.GetFont('Default',round(CON_TEXT_SIZE*item.globalScale),fsIgnoreScale); // scale glyphs with the line height (DPI-aware)
+ bar:=debugScene.scroll;
+ followEnd:=debugScene.scrollToNewest or
+   ((bar.value>=bar.max-bar.pageSize) and not bar.isAnimating);
+ bar.SetRange(0,vcnt*lineHeight,r.height);
+ bar.step:=3*lineHeight;
+ if followEnd and ((bar.value<bar.max-bar.pageSize) or bar.isAnimating) then
+  bar.value:=bar.max-bar.pageSize;
+ debugScene.scrollToNewest:=false;
+
+ gfx.clip.Rect(r);
+ // The scrollbar owns the offset, including the animation started by the wheel.
+ ypos:=vcnt*lineHeight-round(bar.value)-lineHeight div 4;
+ font:=txt.GetFont('Default',round(CON_TEXT_SIZE*item.globalScale),fsIgnoreScale);
  txt.BeginBlock;
  conLock.Enter;
  try
-  // Iterate newest-to-oldest; newest visible line sits at the bottom of the view.
-  for i:=0 to cnt-1 do begin
-   idx:=conHead-1-i;
-   while idx<0 do inc(idx,CON_BUFFER_SIZE);
-   if not ConsoleLineVisible(conBuf[idx]) then continue; // hidden: no row
+  for i:=1 to cnt do begin
+   idx:=(head-i+CON_BUFFER_SIZE) mod CON_BUFFER_SIZE;
+   if not ConsoleLineVisible(conBuf[idx]) then continue;
+   if ypos<-lineHeight then break;
+   if ypos<r.height+lineHeight then begin
+    col:=ConsoleColor(conBuf[idx]);
+    if showTimestamps then
+     txt.Write(font,r.left+2,r.top+yPos,col,StampStr(conBuf[idx].stamp)+conBuf[idx].text,taLeft,toWithShadow)
+    else
+     txt.Write(font,r.left+2,r.top+yPos,col,conBuf[idx].text,taLeft,toWithShadow);
+   end;
    dec(ypos,lineHeight);
-   if (ypos<-lineHeight) or (ypos>=r.height+8) then continue;   // offscreen: skip draw
-   col:=ConsoleColor(conBuf[idx]);
-   if showTimestamps then
-    txt.Write(font,r.left+2,r.top+yPos,col,StampStr(conBuf[idx].stamp)+conBuf[idx].text,taLeft,toWithShadow)
-   else
-    txt.Write(font,r.left+2,r.top+yPos,col,conBuf[idx].text,taLeft,toWithShadow);
   end;
  finally
   conLock.Leave;
  end;
  txt.EndBlock;
  gfx.clip.Restore;
- draw.Line(r.left,r.bottom-1,r.right+17,r.Bottom-1,$40FFFFFF);
+ draw.Line(r.left,r.bottom-1,r.right+round(CON_SCROLL_W*item.globalScale)-1,r.bottom-1,$40FFFFFF);
 end;
 
 { TDebugScene }
@@ -584,10 +567,12 @@ begin
  severityBox.SetPos(42,0,pivotTopLeft);
  severityBox.maxlines:=6;
 
- img:=TUIImage.Create(462,h-18,wnd,'ConsoleMain');
+ img:=TConsoleOutput.Create(480-CON_SCROLL_W,h-18,wnd,'ConsoleMain');
  img.SetPos(0,0,pivotTopLeft);
  img.SetAnchors(0,0,1,1);
- img.src:='proc:'+Conv.ToStr(@DrawContent);
+ img.shape:=shapeFull; // receive the wheel over the log viewport
+ img.flags.canHaveFocus:=false;
+ img.drawer:=DrawContent;
 
  editbox:=TUIEditBox.Create(460,18,wnd,'Console\Input');
  editbox.style.SetAttr('color','$FFE0FFD0');
@@ -597,19 +582,19 @@ begin
  TUIButton.Create(20,18,wnd,'Console\Enter').Setup('>').SetPos(480,h,pivotBottomRight).SetAnchors(1,1,1,1);
  Link('UI\Console\Enter\OnClick','UI\Console\Input\Enter');
 
- scroll:=TUIScrollBar.CreateV(18,h-19,wnd,'Console\Scroll');
+ scroll:=TUIScrollBar.CreateV(CON_SCROLL_W,h-18,wnd,'Console\Scroll');
  scroll.SetPos(480,0,pivotTopRight);
- scroll.style.SetAttr('color','$90808090');
- scroll.step:=32;
+ scroll.styleInfo:='@edge-scrollbar; color:$FFA4B4C4; active-color:$FF9FCBFF; '+
+   ':hover { color:$FFE8F7FF; track-color:$C0303A46; }';
+ scroll.autoHide:=true;
  scroll.SetAnchors(1,0,1,1);
  scroll.Link(img);
- img.scrollerV:=scroll.GetScroller;
 
  SetEventHandler('UI\Console\Input\Enter',ConsoleOnEnter);
  SetEventHandler('UI\ConsoleSeverity\ONSELECT',SeveritySelectHandler);
 
- // Tuner: right side, the same height
- tuner:=TTunerWindow.Create(360,h,UI,'TunerWnd');
+ // Tuner: compact by default, on the right side.
+ tuner:=TTunerWindow.Create(360,Min(TUNER_INITIAL_H,h),UI,'TunerWnd');
  tuner.SetPos(ui.clientWidth-10,10,pivotTopRight);
  tuner.flags.visible:=false;
  tool:=TDebugTool.Console;
@@ -651,13 +636,8 @@ begin
 end;
 
 procedure TDebugScene.ScrollToEnd;
-var
- lineHeight,cnt:integer;
 begin
- lineHeight:=ConLineHeight(img.globalScale);
- cnt:=ConsoleVisibleCount; // end position depends on visible lines
- img.scroll.Y:=cnt*lineHeight-round(img.size.y-12);
- if img.scroll.Y<0 then img.scroll.Y:=0;
+ scrollToNewest:=true;
 end;
 
 // Safety net: TUIWindow move/resize can leave the window off-screen or at an unusable size
@@ -692,7 +672,7 @@ end;
 procedure TDebugScene.ToolShown;
 begin
  if tool=TDebugTool.Tuner then begin
-  ResetWindowIfOffscreen(tuner,360,defHeight);
+  ResetWindowIfOffscreen(tuner,360,Min(TUNER_INITIAL_H,defHeight));
   tuner.Refresh;
   SetFocusTo(tuner);
  end else begin

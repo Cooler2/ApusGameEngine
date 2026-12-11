@@ -78,6 +78,8 @@ interface
    list:TUIScrollable;
    bar:TUIScrollBar;
    status:TUILabel;
+   statusMessage:String8;
+   matchingCount:integer;
    rows:array of TTunerRow;
    rowKey:String8;      // what the rows are built for
    groupsText:String8;
@@ -98,11 +100,13 @@ implementation
  const
   ROW_H=22;
   HEADER_H=20;
-  TOP_H=26;    // search line
-  STATUS_H=18;
-  SCROLL_W=10;
+  TOP_H=36;    // search line
+  STATUS_H=24;
+  SCROLL_W=12;
+  INSET=8;
   RESET_W=20;
   NUMBER_EDIT_W=62;
+  FLAT_BUTTON='radius:3; border-light:0; border-dark:0; fill-shade:none; text-shadow:none; ';
 
  type
   TEnumClass=class of TVarTypeEnum;
@@ -438,37 +442,45 @@ implementation
   var
    w,h:single;
   begin
-   inherited Create(width,height,true,parent,name,'Tuner');
-   moveable:=true;
+   inherited Create(width,height,true,parent,name,'Runtime Tuner');
    minW:=220; minH:=120;
+   styleInfo:='fill:&tuner-surface; color:&text; border-width:1; border-color:&control-border; '+
+     'header-fill:&overlay; header-line-color:&control-border; box-shadow:&shadow 0 3 8';
    w:=clientWidth; h:=clientHeight;
 
-   searchBox:=TUIEditBox.Create(w-70,20,self,name+'\Search');
-   searchBox.SetPos(2,3,pivotTopLeft);
+   searchBox:=TUIEditBox.Create(w-62-3*INSET,24,self,name+'\Search');
+   searchBox.SetPos(INSET,6,pivotTopLeft);
    searchBox.SetAnchors(0,0,1,0);
-   searchBox.defaultText:=UTF8.Decode('search');
+   searchBox.defaultText:=UTF8.Decode('Search variables');
    searchBox.hint:='Filter rows by caption and name';
 
-   copyBtn:=TUIButton.Create(62,20,self,name+'\Copy');
+   copyBtn:=TUIButton.Create(62,24,self,name+'\Copy');
    copyBtn.Setup('Copy');
-   copyBtn.SetPos(w-2,3,pivotTopRight);
+   copyBtn.styleInfo:=FLAT_BUTTON+'fill:&control; border-width:1; border-color:&control-border; '+
+     ':hover { border-color:&focus; } :pressed { fill:&overlay; }';
+   copyBtn.SetPos(w-INSET,6,pivotTopRight);
    copyBtn.SetAnchors(1,0,1,0);
    copyBtn.hint:='Copy the values changed by the tuner as console commands';
    copyBtn.onClickMethod:=CopyChanged;
 
-   list:=TUIScrollable.Create(w-SCROLL_W,h-TOP_H-STATUS_H,self,name+'\List');
-   list.SetPos(0,TOP_H,pivotTopLeft);
+   list:=TUIScrollable.Create(w-2*INSET-SCROLL_W,h-TOP_H-STATUS_H,self,name+'\List');
+   list.SetPos(INSET,TOP_H,pivotTopLeft);
    list.SetAnchors(0,0,1,1);
 
    bar:=TUIScrollBar.CreateV(SCROLL_W,h-TOP_H-STATUS_H,self,name+'\Scroll');
-   bar.SetPos(w,TOP_H,pivotTopRight);
+   bar.SetPos(w-INSET,TOP_H,pivotTopRight);
    bar.SetAnchors(1,0,1,1);
+   bar.styleInfo:='@edge-scrollbar';
+   bar.autoHide:=true;
    bar.Link(list);
 
-   status:=TUILabel.Create(w-4,STATUS_H,self,name+'\Status');
-   status.SetPos(2,h,pivotBottomLeft);
+   status:=TUILabel.Create(w,STATUS_H,self,name+'\Status');
+   status.SetPos(0,h,pivotBottomLeft);
    status.SetAnchors(0,1,1,1);
-   status.style.SetAttr('color','$FFE04030');
+   status.padding.Left:=INSET;
+   status.padding.Right:=INSET;
+   status.styleInfo:='fill:&overlay; font-size:8';
+   ShowStatus('');
   end;
 
  procedure TTunerWindow.SetGroups(const groups:String8);
@@ -552,6 +564,8 @@ implementation
        header.group:=lastGroup;
        if entries[i].hidden then header.Setup('+ '+lastGroup)
         else header.Setup('- '+lastGroup);
+       header.styleInfo:=FLAT_BUTTON+'fill:&surface-alt; color:&text; text-align:left; text-offset-x:6; '+
+         ':hover { fill:&overlay; } :pressed { fill:&control; }';
        header.hint:='Collapse or expand the group';
        header.SetPos(0,y,pivotTopLeft);
        header.SetAnchors(0,0,1,0);
@@ -568,6 +582,8 @@ implementation
      rows[high(rows)]:=row;
     end;
     list.SetupScrollers;
+    matchingCount:=n;
+    ShowStatus(statusMessage);
    end;
 
    for i:=0 to high(rows) do rows[i].Sync;
@@ -663,12 +679,20 @@ implementation
 
  procedure TTunerWindow.ShowStatus(const msg:String8);
   begin
-   status.caption:=msg;
+   statusMessage:=msg;
+   if msg='' then begin
+    status.style.SetAttr('color','&text-muted');
+    if matchingCount=1 then status.caption:='1 variable'
+     else status.caption:=Conv.ToStr(matchingCount)+' variables';
+   end else begin
+    status.style.SetAttr('color','&text');
+    status.caption:=msg;
+   end;
   end;
 
  function TTunerWindow.StatusText:String8;
   begin
-   result:=status.caption;
+   result:=statusMessage;
   end;
 
 end.

@@ -990,37 +990,48 @@ implementation
  // chrome painted by the artist, so only the box path draws it.
  procedure DrawUIWindow(element:TUIWindow;x1,y1,x2,y2:integer;context:TContext);
   var
-   c:cardinal;
-   ty:integer;
-   col:cardinal;
+   c,col:cardinal;
+   inset,ty,titleBottom:integer;
+   flatHeader:boolean;
    ts:TTextStyle;
   begin
    if context.skinned then exit;
+   flatHeader:=element.GetStyleValue('header-fill')<>'';
    col:=element.GetStyleColor('fill',$FFB0B0C0);
    ts:=ResolveTextStyle(element,context,$FFFFFFD0,taCenter);
-   if ts.shadowColor=0 then ts.shadowColor:=$B0000000; // classic title shadow
+   if not flatHeader and (ts.shadowColor=0) then ts.shadowColor:=$B0000000; // classic title shadow
    with element do begin
     // body: the common box path already drew 'fill' when the style defines it;
     // draw the default body only for a style without 'fill' (avoids double blending)
     if element.GetStyleValue('fill')='' then draw.FillRect(x1,y1,x2,y2,col);
     if boundToWindow then exit; // the app draws the caption row of an OS window frame
-    if element.IsActiveWindow then c:=$FF8080E0 // current window
-     else c:=$FFB0B0B0;
-    c:=Color.Mix(col,c,128);
-    if resizeable then begin
-      draw.FillRect(x1,y1,x2,y1+header-1,c);
-      draw.FillRect(x1,y1+header,x1+wcFrameBorder-1,y2,c);
-      draw.FillRect(x2-wcFrameBorder+1,y1+header,x2,y2,c);
-      draw.FillRect(x1+wcFrameBorder,y2-wcFrameBorder+1,x2-wcFrameBorder,y2,c);
-      draw.ShadedRect(x1+wcFrameBorder-1,y1+header-1,x2-wcFrameBorder+1,y2-wcFrameBorder+1,1,$80000000,$80FFFFFF);
+    titleBottom:=y1+header;
+    if flatHeader then begin
+     // The common box draws the background and border. Keep the header inside it.
+     inset:=round(element.GetStyleNumber('border-width')*element.globalScale);
+     titleBottom:=element.GetClientPosOnScreen.Top;
+     draw.FillRect(x1+inset,y1+inset,x2-inset,titleBottom-1,
+       element.GetStyleFill('header-fill',TFill.None));
+     draw.FillRect(x1+inset,titleBottom-Max(1,round(element.globalScale)),x2-inset,titleBottom-1,
+       element.GetStyleColor('header-line-color',0));
     end else begin
-      draw.FillRect(x1,y1,x2,y1+header-1,c);
-      draw.ShadedRect(x1+3,y1+header-1,x2-3,y1+header,1,$80000000,$80FFFFFF);
+     if element.IsActiveWindow then c:=$FF8080E0 // current window
+      else c:=$FFB0B0B0;
+     c:=Color.Mix(col,c,128);
+     draw.FillRect(x1,y1,x2,titleBottom-1,c);
+     if resizeable then begin
+       draw.FillRect(x1,titleBottom,x1+wcFrameBorder-1,y2,c);
+       draw.FillRect(x2-wcFrameBorder+1,titleBottom,x2,y2,c);
+       draw.FillRect(x1+wcFrameBorder,y2-wcFrameBorder+1,x2-wcFrameBorder,y2,c);
+       draw.ShadedRect(x1+wcFrameBorder-1,titleBottom-1,x2-wcFrameBorder+1,y2-wcFrameBorder+1,1,$80000000,$80FFFFFF);
+     end else
+       draw.ShadedRect(x1+3,titleBottom-1,x2-3,titleBottom,1,$80000000,$80FFFFFF);
+     draw.ShadedRect(x1,y1,x2,y2,2,$C0FFFFFF,$C0000000);
     end;
-    draw.ShadedRect(x1,y1,x2,y2,2,$C0FFFFFF,$C0000000);
 
-    gfx.clip.Rect(Rect(x1+2,y1+2,x2-2,y1+header-2));
-    ty:=y1+round(header*0.7);
+    gfx.clip.Rect(Rect(x1+2,y1+2,x2-2,titleBottom-2));
+    if flatHeader then ty:=round((y1+titleBottom-1)*0.5+txt.Height(ts.font)*0.45)
+     else ty:=y1+round(header*0.7);
     WriteStyled(ts,AlignAnchor(ts,x1,x2),ty,caption);
     gfx.clip.Restore;
    end;
@@ -2091,7 +2102,7 @@ implementation
     DrawUIHint(element as TUIHint,x1,y1,x2,y2)
    else
    // Window
-   if element.ClassType=TUIWindow then
+   if element is TUIWindow then
     DrawUIWindow(element as TUIWindow,x1,y1,x2,y2,context)
    else
    // Scrollbar
@@ -2222,6 +2233,9 @@ initialization
  TUIEditBox.SetDefault('styleInfo',INPUT_BOX_STYLE+
    'placeholder-color:&text-muted; selection-fill:&accent; selection-color:&accent-text; '+
    'caret-color:&focus; caret-width:1.5');
+ Styles['edge-scrollbar']:='variant:flat; color:&text-muted; track-color:0; '+
+   'active-color:&focus; slider-width:0.4; slider-align:end; radius:0.5; '+
+   ':hover { slider-width:0.9; color:&text; track-color:&overlay; }';
  TUIScrollBar.SetDefault('styleInfo','color:&control-border; track-color:&surface-alt; active-color:&focus; '+
    ':hover { color:&text-muted; }');
  TUISlider.SetDefault('styleInfo','color:&control-border; track-color:&surface-alt; fill-color:&accent; '+

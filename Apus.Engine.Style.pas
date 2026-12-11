@@ -41,6 +41,9 @@
 //   background-size      auto (native size in logical units, centered) | stretch (fills the box)
 //   background-position  center (default) | top-left (native-size images only)
 //   background-offset-x/y  image shift in logical units (state-able: ':pressed { ...-y:1 }')
+//  Window:
+//   header-fill          enables a flat title bar on a rectangular window
+//   header-line-color    divider under the flat title bar
 //  Content:
 //   font [inh]           font name;  font-size [inh]
 //   color [inh]          content (text/glyph) color — NEVER a box color
@@ -1691,7 +1694,7 @@ function ResolveBlockFill(block:TStyleBlock; const key:String8; const defVal:TFi
 procedure RegisterBuiltinThemes;
  begin
   DefineTheme('light',[
-   'surface=$FFECEEF2', 'surface-alt=$FFE2E5EA', 'overlay=$FFD9DDE5',
+   'tuner-surface=$DDECEEF2', 'surface=$FFECEEF2', 'surface-alt=$FFE2E5EA', 'overlay=$FFD9DDE5',
    'text=$FF202020', 'text-muted=$FF606574', 'text-on-accent=$FFFFFFFF',
    'border=$FF000000', 'border-light=$FFE8E8E8', 'border-dark=$FF606060',
    'control=$FFDEE1E8', 'control-border=$FF585D69', 'input=$FFF5F6F9', 'button-text-shadow=$90FFFFFF',
@@ -1701,7 +1704,7 @@ procedure RegisterBuiltinThemes;
    'warning=$FFD0A030', 'warning-text=$FF202020',
    'focus=$FF2856A9', 'shadow=$50000000']);
   DefineTheme('dark',[
-   'surface=$FF303038', 'surface-alt=$FF383840', 'overlay=$FF404048',
+   'tuner-surface=$DD303038', 'surface=$FF303038', 'surface-alt=$FF383840', 'overlay=$FF404048',
    'text=$FFE0E0E0', 'text-muted=$FF909090', 'text-on-accent=$FFFFFFFF',
    'border=$FF101010', 'border-light=$FF606068', 'border-dark=$FF101014',
    'control=$FF505060', 'control-border=$FF787986', 'input=$FF24242C',
@@ -1718,6 +1721,7 @@ initialization
  Styles:=TStyleCatalog.Create;
  SetDefaultToken('control-border','&border-light');
  SetDefaultToken('input','&surface-alt');
+ SetDefaultToken('tuner-surface','&surface');
  SetDefaultToken('button-text-shadow','&shadow');
  RegisterBuiltinThemes;
  ApplyTheme('light');
