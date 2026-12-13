@@ -351,6 +351,7 @@ type
   texture:TTexture; // borrowed depth render target
   lightViewProjection:TMat4d; // orthographic light view * projection, world to clip space
   depthBias:single; // offset in normalized texture depth
+  filterRadius:single; // PCF offsets in texels, zero uses one bilinear comparison
  end;
 
  TShader = Apus.Engine.Resources.TShader;

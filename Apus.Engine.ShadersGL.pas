@@ -43,7 +43,7 @@ type
   uNormalMat:integer; // normal matrix = inverse-transpose of model 3x3, for transforming normals (named "NormalMatrix")
   uShadowMapMat:integer; // light space matrix for shadow mapping
   uTexShadowMap:integer; // shadow texture sampler
-  uShadowInnerMatrix,uTexShadowInner:integer;
+  uShadowInnerMatrix,uTexShadowInner,uShadowFilterRadius:integer;
   uTex:array[0..15] of integer; // texture samplers (named "tex0".."texN")
   uLightDir,uLightColor,uAmbientColor:integer;
   uMaterialColor:integer; // material tint (named "materialColor", mesh shaders only)
@@ -74,7 +74,8 @@ type
   procedure SetUniform(uniLoc:integer;const value:TVec3); overload;
   function UniformLocation(const name:String8):integer; override;
   procedure SetUniformVec4Array(location:integer;values:PSingle;count:integer); override;
-  procedure UpdateMatrices(revision:integer;const shadowMapMatrix,shadowInnerMatrix:TMat4);
+  procedure UpdateMatrices(revision:integer;const shadowMapMatrix,shadowInnerMatrix:TMat4;
+    const shadowFilterRadius:TVec2);
  end;
 
  // Shader subsystem singleton for the engine.
@@ -198,6 +199,7 @@ type
    shadowMapMatrix:TMat4; // world to shadow texture space
    shadowMap:TTexture; // single map or outer cascade
    shadowInnerMatrix:TMat4;
+   shadowFilterRadius:TVec2;
    shadowInner:TTexture;
 
    // Pending uniforms (for customized shader)
@@ -413,7 +415,8 @@ function ObjectSeed(x,y,z:double):single;
   result:=(h and $FFFFFF)/16777216;
  end;
 
-procedure TGLShader.UpdateMatrices(revision:integer;const shadowMapMatrix,shadowInnerMatrix:TMat4);
+procedure TGLShader.UpdateMatrices(revision:integer;const shadowMapMatrix,shadowInnerMatrix:TMat4;
+  const shadowFilterRadius:TVec2);
  var
   mat:TMat4;
   nrm:TMat3;
@@ -448,6 +451,8 @@ procedure TGLShader.UpdateMatrices(revision:integer;const shadowMapMatrix,shadow
   end;
   if uShadowInnerMatrix>=0 then
    glUniformMatrix4fv(uShadowInnerMatrix,1,GLboolean(GL_FALSE),@shadowInnerMatrix);
+  if uShadowFilterRadius>=0 then
+   glUniform2f(uShadowFilterRadius,shadowFilterRadius.x,shadowFilterRadius.y);
   if uObject>=0 then begin
    m4:=transformationAPI.objMatrix;
    glUniform4f(uObject,m4[3,0],m4[3,1],m4[3,2],ObjectSeed(m4[3,0],m4[3,1],m4[3,2]));
@@ -494,6 +499,7 @@ constructor TGLShader.Create(h:TGLShaderHandle);
   uTexShadowMap:=glGetUniformLocation(h,'texShadowMap'); // used for shadowmap
   uShadowInnerMatrix:=-1;
   uTexShadowInner:=-1;
+  uShadowFilterRadius:=-1;
   uLightDir:=glGetUniformLocation(h,'lightDir');
   uModelColorMap:=glGetUniformLocation(h,'modelColorMap');
   uBaseColor:=glGetUniformLocation(h,'baseColor');
@@ -516,6 +522,7 @@ procedure TGLShader.LocatePBRUniforms;
  begin
   uTexShadowMap:=glGetUniformLocation(handle,'engShadowMap');
   uTexShadowInner:=glGetUniformLocation(handle,'engShadowInner');
+  uShadowFilterRadius:=glGetUniformLocation(handle,'engShadowFilterRadius');
   uShadowInnerMatrix:=glGetUniformLocation(handle,'engShadowInnerMatrix');
   if uShadowInnerMatrix>=0 then
    uShadowMapMat:=glGetUniformLocation(handle,'engShadowOuterMatrix');
@@ -1143,6 +1150,19 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
    if cascades then begin
     AddLine(fSrc,'uniform sampler2DShadow engShadowInner;');
     AddLine(fSrc,'uniform mat4 engShadowInnerMatrix, engShadowOuterMatrix;');
+    AddLine(fSrc,'uniform vec2 engShadowFilterRadius;');
+    AddLine(fSrc,'float engSampleShadow(sampler2DShadow depthMap, vec3 p, float radius) {');
+    AddLine(fSrc,'  if (radius <= 0.0) return texture(depthMap,p);');
+    AddLine(fSrc,'  vec2 stepUV = radius / vec2(textureSize(depthMap,0));');
+    AddLine(fSrc,'  float visibility = 0.0;');
+    AddLine(fSrc,'  for (int y = -1; y <= 1; ++y) {');
+    AddLine(fSrc,'    for (int x = -1; x <= 1; ++x) {');
+    AddLine(fSrc,'      float weight = float((2-abs(x))*(2-abs(y)))*0.0625;');
+    AddLine(fSrc,'      visibility += weight * texture(depthMap,vec3(p.xy+vec2(x,y)*stepUV,p.z));');
+    AddLine(fSrc,'    }');
+    AddLine(fSrc,'  }');
+    AddLine(fSrc,'  return visibility;');
+    AddLine(fSrc,'}');
     AddLine(fSrc,'float engCascadeEdge(vec3 p) {');
     AddLine(fSrc,'  if (p.z < 0.0 || p.z > 1.0) return 1.0;');
     AddLine(fSrc,'  vec2 edge = abs(p.xy*2.0-1.0);');
@@ -1152,14 +1172,16 @@ function TGLShadersAPI.CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLSh
     AddLine(fSrc,'  vec4 p = vec4(worldPos,1.0);');
     AddLine(fSrc,'  vec3 inner = vec3(engShadowInnerMatrix*p);');
     AddLine(fSrc,'  float edge = engCascadeEdge(inner);');
-    AddLine(fSrc,'  if (edge <= 0.8) return texture(engShadowInner,inner);');
+    AddLine(fSrc,'  if (edge <= 0.8) return engSampleShadow(engShadowInner,inner,engShadowFilterRadius.x);');
     AddLine(fSrc,'  vec3 outer = vec3(engShadowOuterMatrix*p);');
     AddLine(fSrc,'  float outerEdge = engCascadeEdge(outer);');
     AddLine(fSrc,'  float sun = 1.0;');
     AddLine(fSrc,'  if (outerEdge < 1.0)');
-    AddLine(fSrc,'    sun = mix(texture(engShadowMap,outer),1.0,smoothstep(0.9,1.0,outerEdge));');
+    AddLine(fSrc,'    sun = mix(engSampleShadow(engShadowMap,outer,engShadowFilterRadius.y),');
+    AddLine(fSrc,'              1.0,smoothstep(0.9,1.0,outerEdge));');
     AddLine(fSrc,'  if (edge < 1.0)');
-    AddLine(fSrc,'    sun = mix(texture(engShadowInner,inner),sun,smoothstep(0.8,1.0,edge));');
+    AddLine(fSrc,'    sun = mix(engSampleShadow(engShadowInner,inner,engShadowFilterRadius.x),');
+    AddLine(fSrc,'              sun,smoothstep(0.8,1.0,edge));');
     AddLine(fSrc,'  return sun;');
     AddLine(fSrc,'}');
    end;
@@ -2018,6 +2040,8 @@ procedure TGLShadersAPI.UseShadowCascades(const inner,outer:TShadowCascade);
   shadowMapMatrix:=ShadowTextureMatrix(outer.lightViewProjection,outer.depthBias);
   shadowInner:=inner.texture;
   shadowInnerMatrix:=ShadowTextureMatrix(inner.lightViewProjection,inner.depthBias);
+  shadowFilterRadius.x:=inner.filterRadius;
+  shadowFilterRadius.y:=outer.filterRadius;
   inc(matrixRevision);
  end;
 
@@ -2115,7 +2139,7 @@ procedure TGLShadersAPI.ApplyShaderState(shaderChanged:boolean);
    inc(matrixRevision);
   ASSERT(activeShader<>nil,'Apply called before any shader was activated');
   if activeShader.matrixRevision<>matrixRevision then begin
-   activeShader.UpdateMatrices(matrixRevision,shadowMapMatrix,shadowInnerMatrix);
+   activeShader.UpdateMatrices(matrixRevision,shadowMapMatrix,shadowInnerMatrix,shadowFilterRadius);
   end;
   if IsCustomized then ApplyCustomizedUniforms;
   if (activeShader.customId<>0) and (shaderChanged or custDirty) then begin

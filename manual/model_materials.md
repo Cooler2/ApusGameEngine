@@ -115,7 +115,8 @@ blending takes place in gamma space.
 
 Render two orthographic depth targets with `Shadow(shadowDepthPass)`. Store each
 target, its light view-projection matrix and its normalized depth bias in a
-`TShadowCascade`. Bind the completed pair with `shader.UseShadowCascades(inner,outer)`
+`TShadowCascade`. Set `filterRadius` in texels for the weighted 3 × 3 PCF kernel,
+or set it to zero for a single bilinear comparison. Bind the completed pair with `shader.UseShadowCascades(inner,outer)`
 before drawing the lit scene and call `Shadow(shadowDisabled)` at the end of the pass.
 The application chooses the projections. The outer target should cover the
 inner target's blend region on visible surfaces.
