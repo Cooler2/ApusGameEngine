@@ -347,6 +347,17 @@ type
                  shadowDepthPass, // Render shadowmap (depth-only, no color output)
                  shadowMainPass); // Render using shadowmap (enable shadows)
 
+const
+ MAX_SHADOW_CASCADES=3;
+
+type
+ TShadowCascade=record
+  texture:TTexture; // borrowed depth render target
+  lightViewProjection:TMat4d; // orthographic light view * projection, world to clip space
+  depthBias:single; // offset in normalized texture depth
+  filterRadius:single; // PCF offsets in texels, zero uses one bilinear comparison
+ end;
+
  TShader = Apus.Engine.Resources.TShader;
  TShaderCustomization = Apus.Engine.Resources.TShaderCustomization;
 
@@ -586,6 +597,11 @@ type
   // comparison depth in that texture space. Shadow(shadowDisabled) ends the pass.
   procedure UseShadowMap(shadowMap:TTexture;const lightViewProjection:TMat4d;
     depthBias:single=0.002);
+  // Stock PBR sun shadows: 1..3 completed orthographic maps, inner to outer.
+  // Widths are fractions of the map half-size (0..1). Zero gives a hard edge.
+  // Textures are borrowed until the next binding or Shadow(shadowDisabled).
+  procedure UseShadowCascades(const cascades:array of TShadowCascade;
+    blendWidth:single=0.2;fadeWidth:single=0.1);
 
   // Apply shader configuration (build/set proper shader). Must be called after any mode changes before actual draw calls
   procedure Apply(vertexLayout:TVertexLayout);

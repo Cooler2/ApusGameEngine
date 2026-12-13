@@ -111,6 +111,52 @@ The shader outputs coverage as alpha. The caller controls the pass order, depth
 writes and blend mode. RGB is sRGB-encoded for the existing framebuffer, where
 blending takes place in gamma space.
 
+## Directional light cascades
+
+Stock PBR accepts one to three nested orthographic shadow maps for the sun.
+The game chooses the light cameras, depth targets, casters, LODs and update times.
+For each cascade, allocate an `ipfDepth32f` target with
+`aiRenderTarget or aiDepthBuffer or aiClampUV`. Set the light camera in that
+target, save `transform.ViewMatrix*transform.ProjMatrix` in
+`lightViewProjection` and draw the casters with `Shadow(shadowDepthPass)`.
+Use the same vertex and cutout hooks as in the main pass.
+
+After restoring the main camera, bind the completed maps from inner to outer.
+The engine copies the parameters and borrows the textures for this pass.
+This example assumes two `TShadowCascade` records with textures and matrices already set.
+
+```pascal
+inner.depthBias:=0.002;
+inner.filterRadius:=2;
+outer.depthBias:=0.001;
+outer.filterRadius:=1;
+shader.UseShadowCascades([inner,outer]);
+try
+ shader.UsePBR;
+ DrawWorld;
+finally
+ shader.Shadow(shadowDisabled);
+end;
+```
+
+A single record in brackets, three records in brackets or an existing array
+work the same way. The binding survives changes of PBR material and `Surface`.
+Each map uses its own normalized comparison bias and weighted 3 by 3 PCF
+kernel. The radius is the offset of the outer taps in texels. Zero selects
+one bilinear depth comparison.
+
+Selection uses the final world position in each light projection. Each outer
+map should cover the preceding map's transition band. The optional
+`blendWidth` and `fadeWidth` arguments are fractions of the map half-size
+in [0,1]. By default the last 20% blends into the next map and the last
+10% of the outermost map fades to full sun. Zero gives a hard edge.
+Outside all maps the sun is fully visible. Shadows attenuate only direct
+sunlight. Ambient lighting and emission are unchanged.
+
+`UseShadowMap` and `Shadow(shadowMainPass,...)` retain the original single-map
+sampling, including the texture wrap mode outside the projection. Use
+`UseShadowCascades([singleMap])` for adjustable PCF and edge fading.
+
 ## Customizing the surface
 
 A game can change how the stock PBR computes a surface and keep the engine's lighting,

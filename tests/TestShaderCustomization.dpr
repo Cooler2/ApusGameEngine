@@ -29,6 +29,7 @@ const
  SUN:TVec3=(x:0.3;y:0.2;z:0.93);
 var
  rt,shadowMap,checker:TTexture;
+ shadowProjection:TMat4d;
  img:TBitmapImage;
  quadUV,quadColor,quadTangent,occluder:TGpuMesh;
  material:TModelMaterial;
@@ -83,6 +84,7 @@ begin
   shader.Shadow(shadowDepthPass);
   transform.SetCamera(SUN*single(5.0),Vec3(0,0,0),Vec3(0,1,0));
   transform.Orthographic(SHADOW_SIZE/4,1,10);
+  shadowProjection:=transform.ViewMatrix*transform.ProjMatrix;
   transform.ResetObj;
   shader.UsePBR;
   shader.Material(material);
@@ -184,6 +186,163 @@ begin
   Check(MaxDiff(stock,custom)<=1,'tangent layout: max diff '+IntToStr(MaxDiff(stock,custom)));
  finally
   empty.Free;
+ end;
+ EndTest;
+end;
+
+procedure TestCascades;
+var
+ maps:array[0..2] of TShadowCascade;
+ bad:array[0..3] of TShadowCascade;
+ inner,outer:TShadowCascade;
+ empty:TShaderCustomization;
+ mat:TModelMaterial;
+ stock,custom,lit,dark,hard,soft:TPixels;
+ i:integer;
+
+ procedure InitMap(index:integer;halfWidth,depth:single);
+ begin
+  maps[index].texture:=AllocImage(SHADOW_SIZE,SHADOW_SIZE,ipfDepth32f,
+    aiRenderTarget or aiDepthBuffer or aiClampUV,'Cascade'+IntToStr(index));
+  gfx.BeginPaint(maps[index].texture);
+  try
+   gfx.target.SetDepthMode(TDepthTest.Less,TDepthWrite.On);
+   gfx.target.Clear(0,depth);
+  finally
+   gfx.EndPaint;
+  end;
+  maps[index].lightViewProjection:=identMat4d;
+  maps[index].lightViewProjection[0,0]:=1/halfWidth;
+  maps[index].lightViewProjection[1,1]:=1/halfWidth;
+ end;
+
+ function Draw(customization:TShaderCustomization=nil):TPixels;
+ begin
+  shader.UsePBR(customization);
+  shader.Material(mat);
+  quadUV.Draw;
+  result:=Grab;
+ end;
+
+ function RedAt(const pixels:TPixels;offset:integer):integer;
+ begin
+  result:=Channel(pixels[RT_SIZE div 2*(RT_SIZE+1)+offset],2);
+ end;
+
+ function Mixed(offset:integer):boolean;
+ begin
+  result:=(RedAt(stock,offset)>RedAt(dark,offset)+2) and
+    (RedAt(stock,offset)<RedAt(lit,offset)-2);
+ end;
+
+ function Rejected(const list:array of TShadowCascade):boolean;
+ begin
+  try
+   shader.UseShadowCascades(list);
+   result:=false;
+  except
+   on E:EError do result:=true;
+  end;
+ end;
+
+begin
+ StartTest('Directional shadow cascades');
+ Mem.Clear(maps,sizeof(maps));
+ mat:=material;
+ mat.emissionColor:=Vec3(0.06,0.04,0.02);
+ mat.emissionStrength:=1;
+ empty:=Customization('cascadeSurface','void Surface(in SurfaceInput i, inout SurfaceData s) {}');
+ try
+  // At z=0 the receiver compares against 0.5. Alternate shadow, sun, shadow.
+  InitMap(0,0.25,0);
+  InitMap(1,0.5,1);
+  InitMap(2,0.875,0.25);
+  BeginScene(false);
+  try
+   // Keep even the sunlit reference below the sRGB clamp.
+   shader.DirectLight(SUN,0.65);
+   lit:=Draw;
+   shader.DirectLight(SUN,0);
+   dark:=Draw;
+   shader.DirectLight(SUN,0.65);
+   Check((RedAt(lit,0)>RedAt(dark,0)+20) and (RedAt(lit,0)<255),'direct sun changes the reference');
+   shader.UseShadowCascades(maps,0.25,0.25);
+   stock:=Draw;
+   custom:=Draw(empty);
+   Check(MaxDiff(stock,custom)<=1,'Surface keeps the cascade binding');
+   // The pixel centres on this row are at x=(offset+0.5)/16.
+   Check(abs(RedAt(stock,0)-RedAt(dark,0))<=1,'inner shadow preserves ambient and emission');
+   Check(Mixed(3),'inner to middle blend');
+   Check(abs(RedAt(stock,5)-RedAt(lit,5))<=1,'middle map');
+   Check(Mixed(6),'middle to outer blend');
+   Check(abs(RedAt(stock,9)-RedAt(dark,9))<=1,'outer map');
+   Check(Mixed(12),'fade at the outer edge');
+   Check(abs(RedAt(stock,15)-RedAt(lit,15))<=1,'full sun outside');
+   shader.UseShadowCascades(maps,0,0);
+   hard:=Draw;
+   Check((abs(RedAt(hard,3)-RedAt(dark,3))<=1) and
+     (abs(RedAt(hard,12)-RedAt(dark,12))<=1),'zero widths disable transitions');
+   maps[2].depthBias:=0.3;
+   shader.UseShadowCascades(maps,0,0);
+   stock:=Draw;
+   Check((abs(RedAt(stock,9)-RedAt(lit,9))<=1) and
+     (abs(RedAt(stock,0)-RedAt(dark,0))<=1),'only the outer comparison uses its bias');
+   maps[2].depthBias:=0.1;
+   maps[2].lightViewProjection[3,2]:=1.1;
+   shader.UseShadowCascades(maps,0,0);
+   Check(abs(RedAt(Draw,9)-RedAt(lit,9))<=1,'bias cannot extend z coverage');
+   maps[2].depthBias:=0;
+   maps[2].lightViewProjection[3,2]:=0;
+   shader.UseShadowCascades(maps,0,0);
+   Check(MaxDiff(Draw,hard)<=1,'restoring the third map restores the shadow');
+   shader.UseShadowCascades([maps[0],maps[1]]);
+   stock:=Draw;
+   Check(abs(RedAt(stock,9)-RedAt(lit,9))<=1,'switching to two maps drops the third');
+   shader.UseShadowMap(maps[0].texture,maps[0].lightViewProjection,0);
+   Check(MaxDiff(Draw,dark)<=1,'legacy binding preserves clamped sampling outside the map');
+   shader.UseCustomized('fragColor = vec4(1.0);',0);
+   shader.UseShadowCascades([maps[0]]);
+   stock:=Draw;
+   Check((abs(RedAt(stock,0)-RedAt(dark,0))<=1) and
+     (abs(RedAt(stock,9)-RedAt(lit,9))<=1),'single cascade after UseCustomized');
+   for i:=0 to 2 do bad[i]:=maps[i];
+   bad[3]:=maps[2];
+   Check(Rejected([]) and Rejected(bad),'reject counts outside 1..3');
+   bad[0].texture:=nil;
+   Check(Rejected([bad[0]]) and (MaxDiff(Draw,stock)<=1),'invalid binding preserves previous state');
+   shader.Shadow(shadowDisabled);
+   Check(MaxDiff(Draw,lit)<=1,'disable restores full sun');
+  finally
+   EndScene;
+  end;
+  // A real occluder gives the PCF kernel a silhouette to soften.
+  RenderShadowMap;
+  outer.texture:=shadowMap;
+  outer.lightViewProjection:=shadowProjection;
+  outer.depthBias:=0.003;
+  outer.filterRadius:=0;
+  BeginScene(false);
+  try
+   shader.UseShadowMap(shadowMap,shadowProjection,0.003);
+   stock:=Draw;
+   shader.UseShadowCascades([outer]);
+   hard:=Draw;
+   Check(MaxDiff(stock,hard)<=1,'zero radius matches a single bilinear comparison');
+   outer.filterRadius:=3;
+   shader.UseShadowCascades([outer]);
+   soft:=Draw;
+   Check(MaxDiff(hard,soft)>5,'PCF radius changes the shadow edge');
+   // Move the inner map aside. Its zero radius must not replace the outer radius.
+   inner:=maps[0];
+   inner.lightViewProjection[3,0]:=8;
+   shader.UseShadowCascades([inner,outer]);
+   Check(MaxDiff(Draw,soft)<=1,'outer cascade uses its own PCF radius');
+  finally
+   EndScene;
+  end;
+ finally
+  empty.Free;
+  for i:=0 to high(maps) do FreeImage(maps[i].texture);
  end;
  EndTest;
 end;
@@ -666,6 +825,7 @@ begin
    occluder:=Quad([TMeshAttribute.UV0],0.4,1);
    TestConstructor;
    TestIdentity;
+   TestCascades;
    TestSurfaceFields;
    TestInputs;
    TestBindingValues;
