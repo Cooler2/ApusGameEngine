@@ -5,14 +5,50 @@ from math import isfinite
 from struct import pack, unpack
 import os
 import re
+from pathlib import Path, PureWindowsPath
+from tempfile import TemporaryDirectory
 
 from .materials import read_material
 from .writer import MAX_POSITION, Mesh, write_aem
 
 
-def selected_levels(context, use_lod_collections):
+def hierarchy(root):
+    return [root, *root.children_recursive]
+
+
+def selection(context):
+    roots = [o for o in context.selected_objects if o.type in {"EMPTY", "MESH"}]
+    if len(roots) == 1 and roots[0].type == "EMPTY":
+        return mesh_objects(hierarchy(roots[0])), roots[0]
+    meshes = mesh_objects(roots)
+    if len(roots) == 1:
+        return meshes, roots[0]
+    # Selecting the parent along with its children should keep the same pivot.
+    parents = {o.parent for o in meshes}
+    if len(parents) == 1 and all(o.type == "MESH" or o in parents for o in roots):
+        return meshes, parents.pop()
+    return meshes, None
+
+
+def export_frame(root, depsgraph):
+    if root is None:
+        return None
+    if depsgraph.objects.get(root.name) is None:
+        raise ValueError(f"{root.name}: include the origin in the active View Layer")
+    world = root.evaluated_get(depsgraph).matrix_world
+    # Remove only the rigid pose. Keep scale, shear and reflections in geometry.
+    if not isfinite(world.determinant()) or world.determinant() == 0:
+        raise ValueError(f"{root.name}: invalid origin transform")
+    location, rotation, _ = world.decompose()
+    frame = rotation.inverted().to_matrix().to_4x4()
+    frame.translation = -(frame.to_3x3() @ location)
+    return frame
+
+
+def selected_levels(context, use_lod_collections, space):
     if not use_lod_collections:
-        return [(0.0, mesh_objects(context.selected_objects))]
+        meshes, root = selection(context)
+        return [(0.0, meshes)], resolve_root(context, space, root)
 
     numbered = {}
     for collection in context.scene.collection.children:
@@ -37,7 +73,17 @@ def selected_levels(context, use_lod_collections):
             raise ValueError(f"{collection.name}: no mesh objects")
         levels.append((threshold, objects))
         previous = threshold
-    return levels
+    return levels, resolve_root(context, space, None)
+
+
+def resolve_root(context, space, auto_root):
+    if space == "AUTO":
+        return auto_root
+    if space == "WORLD":
+        return None
+    if space != "LOCAL" or context.active_object is None:
+        raise ValueError("Local coordinates require an active object")
+    return context.active_object
 
 
 def mesh_objects(objects):
@@ -117,6 +163,8 @@ def export_geometry(obj, depsgraph, scale, add_binding, options):
 
 def gather_geometry(obj, mesh, scale, add_binding, options):
     matrix = obj.matrix_world
+    if options.frame is not None:
+        matrix = options.frame @ matrix
     linear = matrix.to_3x3()
     determinant = linear.determinant()
     if not isfinite(determinant) or determinant == 0:
@@ -204,6 +252,7 @@ class ExportOptions:
         self.export_colors = export_colors
         self.double_sided = double_sided
         self.warnings = []
+        self.frame = None
 
     def warn(self, text):
         if text not in self.warnings:
@@ -211,11 +260,16 @@ class ExportOptions:
 
 
 def export_aem(context, filepath, use_lod_collections=False, units_per_meter=1.0, export_colors=True,
-               double_sided=False):
+               double_sided=False, space="WORLD"):
     """Write the selected objects or LOD collections. Returns the list of warnings."""
     if context.mode != "OBJECT":
         raise ValueError("Switch to Object Mode before exporting")
-    levels = selected_levels(context, use_lod_collections)
+    levels, root = selected_levels(context, use_lod_collections, space)
+    return write_asset(context, filepath, levels, root, units_per_meter, export_colors, double_sided)
+
+
+def write_asset(context, filepath, levels, root, units_per_meter, export_colors, double_sided,
+                staging_path=None):
     if not levels[0][1]:
         raise ValueError("Select at least one mesh object")
     scale = units_per_meter * context.scene.unit_settings.scale_length
@@ -223,6 +277,7 @@ def export_aem(context, filepath, use_lod_collections=False, units_per_meter=1.0
         raise ValueError("Game units per metre must be finite and positive")
     depsgraph = context.evaluated_depsgraph_get()
     options = ExportOptions(filepath, export_colors, double_sided)
+    options.frame = export_frame(root, depsgraph)
     slots = {}
     bindings = {}
 
@@ -244,5 +299,55 @@ def export_aem(context, filepath, use_lod_collections=False, units_per_meter=1.0
                 object_nodes[obj] = index
             nodes.append(index)
         lods.append((threshold, nodes))
-    write_aem(filepath, meshes, slots, bindings, lods)
+    write_aem(staging_path or filepath, meshes, slots, bindings, lods)
     return options.warnings
+
+
+def batch_targets(context, directory, overwrite):
+    targets = {}
+    for root in context.scene.objects:
+        if "aem_export" not in root:
+            continue
+        name = root["aem_export"]
+        if (root.type not in {"EMPTY", "MESH"} or not isinstance(name, str)
+                or not name.strip(" .") or name != name.strip() or name.endswith(".")
+                or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or PureWindowsPath(name).is_reserved()):
+            raise ValueError(f"{root.name}: set aem_export to a file name on a Mesh or Empty")
+        filename = name if name.lower().endswith(".aem") else name + ".aem"
+        path = directory / filename
+        if filename.casefold() in targets:
+            raise ValueError(f"Duplicate aem_export target: {filename}")
+        if path.is_symlink() or (path.exists() and (not overwrite or not path.is_file())):
+            raise ValueError(f"Cannot overwrite {path}")
+        targets[filename.casefold()] = (root, path)
+    if not targets:
+        raise ValueError("Set the aem_export string property on at least one Mesh or Empty")
+    return targets.values()
+
+
+def export_batch(context, directory, units_per_meter=1.0, export_colors=True, double_sided=False,
+                 overwrite=False):
+    if context.mode != "OBJECT":
+        raise ValueError("Switch to Object Mode before exporting")
+    if not directory or not Path(directory).is_dir():
+        raise ValueError("Choose an existing export directory")
+    targets = batch_targets(context, Path(directory), overwrite)
+    warnings = []
+    # Validate all assets before replacing any output. Resolve maps against the final folder.
+    with TemporaryDirectory(dir=directory, prefix=".aem-") as stage:
+        for root, path in targets:
+            try:
+                messages = write_asset(context, path, [(0.0, mesh_objects(hierarchy(root)))], root,
+                                       units_per_meter, export_colors, double_sided, Path(stage) / path.name)
+            except ValueError as exc:
+                raise ValueError(f"{root.name}: {exc}") from exc
+            warnings.extend(f"{path.name}: {message}" for message in messages)
+        for _, path in targets:
+            source = Path(stage) / path.name
+            if overwrite:
+                os.replace(source, path)
+            elif os.name == "nt":
+                os.rename(source, path)
+            else:
+                os.link(source, path)
+    return len(targets), warnings

@@ -128,10 +128,11 @@ In Blender, open **Edit → Preferences → Add-ons**, choose **Install from Dis
 the ZIP. Enable **Apus Engine Mesh (.aem)**. The exporter is then available as
 **File → Export → Apus Engine Mesh (.aem)**. Export from Object Mode.
 
-The export dialog has two options:
+The export dialog includes these options:
 
+- **Coordinates** chooses the origin and axes as described below.
 - **Game Units per Metre**: the scale of the exported coordinates ([Prepare the geometry](#3-prepare-the-geometry)).
-- **LOD Collections**: when off, the selected mesh objects are exported as a single LOD
+- **LOD Collections**: when off, selected meshes (or all mesh descendants of a single selected Empty) form one LOD
   level. When on, the selection is ignored and the levels are taken from the `LOD`
   collections ([Set up LOD levels](#4-set-up-lod-levels)).
 
@@ -139,10 +140,35 @@ The export dialog has two options:
 
 ### Origin, axes and units
 
-Model in right-handed Z-up coordinates. The Blender scene origin becomes the model's
-origin: the point that the instance transform places in the game world. Put it where the
-game expects the pivot, for example at ground level. The origins of individual objects do
-not matter, because the exporter applies each object's transform to its vertices.
+Model in right-handed Z-up coordinates. The exported origin is the pivot placed by
+the game. All modes preserve physical dimensions, including unapplied scale.
+
+- **Auto** (dialog default) uses the origin and orientation of a single selected Mesh
+  or Empty. For multiple selected meshes sharing a direct parent it uses that parent.
+  Otherwise it uses World, including for LOD Collections.
+- **Local** uses the active object's origin and orientation for the whole export,
+  including all LOD levels. The active object may be an Empty.
+- **World** keeps scene coordinates. The Python helper `export_aem` defaults to
+  `space="WORLD"` for existing scripts. Pass `"AUTO"` or `"LOCAL"` explicitly.
+
+For example, parent a tyre and rim to an Empty at the hub. Select just the Empty
+and export with Auto. The two meshes keep their relative placement. Selecting a
+Mesh alone exports just that mesh. With multiple objects selected only meshes
+in the selection are exported.
+
+### Batch export
+
+Add a string custom property `aem_export` to each Mesh or Empty that should
+produce a file, for example `wheel_front` or `wheel_rear`. Choose **File ? Export ?
+Apus Engine Batch (.aem)** and an existing directory. Each marked object in the
+scene exports itself and all descendant meshes in its own frame as a single
+level, regardless of selection. Include them in the active View Layer. Nested
+marks also produce their own files. Use unique file names without directories.
+The extension is optional. Enable **Overwrite Existing Files** to replace files.
+All assets are prepared before any files are published. Replacement is atomic
+per file, so an I/O failure during publication may leave a partially updated set.
+
+### Geometry and scale
 
 The exporter uses the evaluated objects, so modifiers are applied, including Mirror.
 Objects with a negative scale (mirrored) are exported correctly: the exporter fixes the
