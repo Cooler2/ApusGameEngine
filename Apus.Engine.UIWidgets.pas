@@ -237,6 +237,7 @@ interface
    destructor Destroy; override;
    procedure onRemoved; override;
    function ContainsElement(element:TUIElement):boolean; virtual; // the popup and what it shows (a menu: its open submenus)
+   function IsAnchorTarget(target:TUIElement):boolean;
    // While the popup is open only its own content shows hints: not the anchor, not a menu bar
    function AllowsHint(element:TUIElement):boolean; virtual;
    function HandleFocusedKey(focused:TUIElement;keycode:byte;pressed:boolean;shiftstate:byte):boolean; virtual;
@@ -246,7 +247,6 @@ interface
   protected
    procedure DismissPopup; virtual; abstract;
    procedure OutsidePress(target:TUIElement); virtual;
-   function IsAnchorTarget(target:TUIElement):boolean;
    function RegisterPopup(root,anchor:TUIElement):boolean;
    procedure UnregisterPopup;
    procedure PlacePopup(root:TUIElement;x,y,aboveY:single);

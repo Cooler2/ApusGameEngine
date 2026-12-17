@@ -122,6 +122,7 @@ TGameScene=class(TNamedObject)
   procedure UnlockInput;
   // Active and not locked: the scene may get mouse and keyboard input
   function AcceptsInput:boolean;
+  function AcceptsKeyboardInput:boolean; virtual; // checked when routing each key and text event
 
   // Called automatically outside the render thread to load heavy resources
   procedure Load; virtual;
@@ -341,6 +342,11 @@ constructor TGameScene.Create(sceneName:string;fullscreen:boolean;wnd:TObject);
  function TGameScene.AcceptsInput:boolean;
   begin
    result:=(status=ssActive) and (inputLocks=0);
+  end;
+
+ function TGameScene.AcceptsKeyboardInput:boolean;
+  begin
+   result:=AcceptsInput and not ignoreKeyboardEvents;
   end;
 
  procedure TGameScene.onMouseBtn(btn: byte; pressed: boolean);

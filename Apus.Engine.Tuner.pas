@@ -95,11 +95,14 @@ interface
   end;
 
 implementation
- uses SysUtils, Apus.Strings, Apus.Conv, Apus.Engine.Clipboard;
+ uses SysUtils, Apus.Strings, Apus.Conv, Apus.Engine.API, Apus.Engine.DefaultStyle,
+  Apus.Engine.Clipboard;
 
  const
   ROW_H=22;
   HEADER_H=20;
+  PARAMETER_TEXT_STYLE='font-size:8';
+  GROUP_TINTS:array[0..5] of String8=('amber','blue','green','rose','teal','violet');
   TOP_H=36;    // search line
   STATUS_H=24;
   SCROLL_W=12;
@@ -113,6 +116,7 @@ implementation
 
   TTunerHeader=class(TUIToolButton)
    group:String8;
+   collapsed:boolean;
   end;
 
   TTunerEntry=record
@@ -120,6 +124,22 @@ implementation
    info:TVarInfo;
    vc:TVarClass;
    hidden:boolean; // the group is collapsed
+  end;
+
+ procedure DrawTunerHeader(element:TUIElement);
+  var
+   x,y,s:single;
+   ink:cardinal;
+  begin
+   DrawDefaultUI(element);
+   x:=element.globalRect.Left+11*element.globalScale;
+   y:=(element.globalRect.Top+element.globalRect.Bottom)*0.5;
+   s:=3.5*element.globalScale;
+   ink:=element.GetBlendedStyleColor('color');
+   if TTunerHeader(element).collapsed then
+    draw.FillTriangle(x-s*0.6,y-s,x-s*0.6,y+s,x+s*0.8,y,ink,ink,ink)
+   else
+    draw.FillTriangle(x-s,y-s*0.6,x+s,y-s*0.6,x,y+s*0.8,ink,ink,ink);
   end;
 
  function IsNumberClass(vc:TVarClass):boolean;
@@ -203,6 +223,7 @@ implementation
    i:integer;
   begin
    inherited Create(width,ROW_H,owner_.list,'');
+   styleInfo:=PARAMETER_TEXT_STYLE;
    owner:=owner_;
    varName:=name_;
    info:=info_;
@@ -233,6 +254,7 @@ implementation
      if scale<>TVarScale.Linear then step:=0;
      if isInt and (step<1) then step:=1;
      slider:=TUISlider.Create(x2-x1-NUMBER_EDIT_W-4,ROW_H-6,self,'');
+     slider.flags.canHaveFocus:=false;
      slider.Setup(info.minValue,info.maxValue,step,scale);
      slider.SetPos(x1,3,pivotTopLeft);
      slider.SetAnchors(0.4,0,1,0);
@@ -249,6 +271,7 @@ implementation
     end;
     TTunerEditor.Bool:begin
      check:=TUICheckBox.Create(ROW_H-4,ROW_H-4,self,'');
+     check.flags.canHaveFocus:=false;
      check.SetPos(x1,2,pivotTopLeft);
      check.SetAnchors(0.4,0,0.4,0);
      check.onClickMethod:=CheckClick;
@@ -256,6 +279,9 @@ implementation
     TTunerEditor.Enum:begin
      values:=TEnumClass(vc).ListValues.Split(',');
      combo:=TUIComboBox.Create(x2-x1,ROW_H-2,self,'');
+     combo.flags.blurOnOutsidePress:=true;
+     combo.popup.flags.canHaveFocus:=false;
+     combo.popup.styleInfo:=PARAMETER_TEXT_STYLE;
      for i:=0 to high(values) do begin
       values[i]:=values[i].Trim;
       combo.AddItem(values[i]);
@@ -265,6 +291,7 @@ implementation
     end;
     TTunerEditor.Color:begin
      colorBtn:=TUIColorButton.Create(48,ROW_H-4,self,'');
+     colorBtn.flags.canHaveFocus:=false;
      colorBtn.SetPos(x1,2,pivotTopLeft);
      colorBtn.SetAnchors(0.4,0,0.4,0);
      colorBtn.onPreview:=ColorPreview;
@@ -278,6 +305,7 @@ implementation
     end;
    end;
    if edit<>nil then begin
+    edit.flags.blurOnOutsidePress:=true;
     edit.onEnter:=EditEnter;
     edit.selectOnFocus:=true;
    end;
@@ -449,12 +477,14 @@ implementation
    w:=clientWidth; h:=clientHeight;
 
    searchBox:=TUIEditBox.Create(w-62-3*INSET,24,self,name+'\Search');
+   searchBox.flags.blurOnOutsidePress:=true;
    searchBox.SetPos(INSET,6,pivotTopLeft);
    searchBox.SetAnchors(0,0,1,0);
    searchBox.defaultText:=UTF8.Decode('Search variables');
    searchBox.hint:='Filter rows by caption and name';
 
    copyBtn:=TUIButton.Create(62,24,self,name+'\Copy');
+   copyBtn.flags.canHaveFocus:=false;
    copyBtn.Setup('Copy');
    copyBtn.styleInfo:=FLAT_BUTTON+'fill:&control; border-width:1; border-color:&control-border; '+
      ':hover { border-color:&focus; } :pressed { fill:&overlay; }';
@@ -513,7 +543,7 @@ implementation
    e:TTunerEntry;
    p:pointer;
    i,j,n:integer;
-   search,key,lastGroup:String8;
+   search,key,lastGroup,tint:String8;
    y,w:single;
    header:TTunerHeader;
    row:TTunerRow;
@@ -559,14 +589,17 @@ implementation
     for i:=0 to n-1 do begin
      if not SameText(entries[i].info.group,lastGroup) then begin
       lastGroup:=entries[i].info.group;
+      tint:='';
       if lastGroup<>'' then begin
        header:=TTunerHeader.Create(w,HEADER_H,list,'');
        header.group:=lastGroup;
-       if entries[i].hidden then header.Setup('+ '+lastGroup)
-        else header.Setup('- '+lastGroup);
-       header.styleInfo:=FLAT_BUTTON+'fill:&surface-alt; color:&text; text-align:left; text-offset-x:6; '+
-         ':hover { fill:&overlay; } :pressed { fill:&control; }';
-       header.hint:='Collapse or expand the group';
+       header.collapsed:=entries[i].hidden;
+       header.Setup(lastGroup);
+       header.drawer:=DrawTunerHeader;
+       tint:=GROUP_TINTS[(StrHash(lastGroup.ToLower) shr 16) mod length(GROUP_TINTS)];
+       header.styleInfo:=FLAT_BUTTON+'fill:&tuner-group-'+tint+'; color:&tuner-group-text; '+
+         'font-weight:bold; text-align:left; text-offset-x:21; border-width:1; border-color:$30000000; '+
+         ':hover { color:&focus; }';
        header.SetPos(0,y,pivotTopLeft);
        header.SetAnchors(0,0,1,0);
        header.onClickMethod:=HeaderClick;
@@ -575,6 +608,7 @@ implementation
      end;
      if entries[i].hidden then continue;
      row:=TTunerRow.Create(self,w,entries[i].name,entries[i].info,entries[i].vc);
+     if tint<>'' then row.styleInfo:=PARAMETER_TEXT_STYLE+'; fill:&tuner-group-row-'+tint;
      row.SetPos(0,y,pivotTopLeft);
      row.SetAnchors(0,0,1,0);
      y:=y+ROW_H;

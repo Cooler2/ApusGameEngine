@@ -1,12 +1,12 @@
 // TTunerWindow: rows for the described published variables - the shown set (groups, search,
 // collapsed groups, unpublishing), editors by type, writes through the editors (changed flag,
 // ApplyOnRelease, a bad number), polling that keeps the focused input, reset and
-// ChangedAsCommands. Without a GL window: the editors' handlers are called directly.
+// ChangedAsCommands, group styling and click-away focus. Runs without a GL window.
 {$APPTYPE CONSOLE}
 program TestTuner;
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
-  SysUtils,
+  SysUtils, Types,
   Apus.Core,
   Apus.Strings,
   Apus.Publics,
@@ -15,6 +15,9 @@ uses
   Apus.Engine.Scene,
   Apus.Engine.UITypes,
   Apus.Engine.UIWidgets,
+  Apus.Engine.UIScene,
+  Apus.Engine.Style,
+  Apus.Engine.DebugScene,
   Apus.Engine.Tuner;
 
 {$I ..\Base\tests\Test.inc}
@@ -168,14 +171,51 @@ procedure TestFilters;
   Check((tuner.RowOf('TunerText')<>nil) and (tuner.RowOf('TunerInt')=nil),'search by name');
   SearchBox.text:='';
   Refresh;
-  Check(Header('- Test')<>nil,'group header');
-  Header('- Test').Click;
+  Check((Header('Test')<>nil) and (Header('Test').hint=''),'expanded group header without a hint');
+  Header('Test').Click;
   Refresh;
   Check((tuner.RowOf('TunerSingle')=nil) and (tuner.RowOf('TunerInt')<>nil),'collapsed: its rows hidden, a subgroup is separate');
-  Check(Header('+ Test')<>nil,'the header stays');
-  Header('+ Test').Click;
+  Check((Header('Test')<>nil) and (Header('Test').hint=''),'collapsed group header without a hint');
+  Header('Test').Click;
   Refresh;
   Check(tuner.RowOf('TunerSingle')<>nil,'expanded again');
+  EndTest;
+ end;
+
+procedure TestGroupStyle;
+ var
+  heading:TUIButton;
+  lightFill,darkFill,rowFill:cardinal;
+ begin
+  StartTest('Group styling');
+  heading:=Header('Test');
+  lightFill:=heading.GetStyleColor('fill',0);
+  Check(heading.GetStyleValue('font-weight')='bold','group headings are bold');
+  Check((heading.GetStateStyleColor('hover','color')<>0) and
+    (heading.GetStateStyleColor('hover','color')<>heading.GetStyleColor('color',0)) and
+    (heading.GetStateStyleValue('hover','border-color')='') and (heading.GetStateStyleValue('pressed','border-color')=''),
+    'hover changes the heading ink alone');
+  Check(tuner.RowOf('TunerSingle').title.GetStyleNumber('font-size',9)<heading.GetStyleNumber('font-size',9),
+    'parameter captions use a smaller font');
+  Check((lightFill<>0) and (lightFill<>Header('Other').GetStyleColor('fill',0)),
+    'different group names can select different tints');
+  rowFill:=tuner.RowOf('TunerSingle').GetStyleColor('fill',0);
+  Check((rowFill shr 24>0) and (rowFill shr 24<255) and ((rowFill and $FFFFFF)=(lightFill and $FFFFFF)),
+    'the parameter row has a lighter tint of the same hue');
+  Check(rowFill<>tuner.RowOf('TunerText').GetStyleColor('fill',0),'other groups tint their rows differently');
+  heading.Click;
+  Refresh;
+  heading:=Header('Test');
+  Check(heading.GetStyleColor('fill',0)=lightFill,'collapse keeps the group tint');
+  ApplyTheme('dark');
+  darkFill:=heading.GetStyleColor('fill',0);
+  Check((darkFill<>0) and (darkFill<>lightFill),'the existing header picks up the dark palette');
+  heading.Click;
+  Refresh;
+  rowFill:=tuner.RowOf('TunerSingle').GetStyleColor('fill',0);
+  Check((rowFill shr 24>0) and (rowFill shr 24<255) and ((rowFill and $FFFFFF)=(darkFill and $FFFFFF)),
+    'the expanded rows use the dark palette');
+  ApplyTheme('light');
   EndTest;
  end;
 
@@ -303,11 +343,11 @@ procedure TestUnpublish;
   Check(tuner.RowOf('TunerText')<>nil,'published again: the description is kept');
   DescribeVar('TunerText').Group('Moved');
   Refresh;
-  Check(Header('- Moved')<>nil,'a description change rebuilds the rows');
+  Check(Header('Moved')<>nil,'a description change rebuilds the rows');
   EndTest;
  end;
 
-// The debug scene focuses the tuner window on each show: the window passes the focus to a child
+// An explicit request to focus the tuner window passes focus to a child
 procedure TestWindowFocus;
  var
   f:TUIElement;
@@ -327,6 +367,56 @@ procedure TestWindowFocus;
   EndTest;
  end;
 
+procedure TestDebugSceneFocus;
+ var
+  debug:TDebugScene;
+  search,edit:TUIElement;
+  r:TRect;
+  procedure ClickAt(x,y:integer);
+   begin
+    wnd.mousePos:=Types.Point(x,y);
+    DispatchMouseButton(wnd,1,true);
+    DispatchMouseButton(wnd,1,false);
+   end;
+  procedure ClickElement(el:TUIElement);
+   begin
+    r:=el.GetPosOnScreen;
+    ClickAt((r.Left+r.Right) div 2,(r.Top+r.Bottom) div 2);
+   end;
+ begin
+  StartTest('Debug tuner keyboard focus');
+  wnd.surface.canvasSize:=Types.Size(800,600);
+  debug:=TDebugScene.Create;
+  try
+   debug.ShowTool(TDebugTool.Tuner);
+   Check((FocusedElement=nil) and not debug.AcceptsKeyboardInput,'opening the tuner leaves keyboard input to the game');
+   search:=Child(debug.tuner,'TunerWnd\Search');
+   ClickElement(search);
+   Check((FocusedElement=search) and debug.AcceptsKeyboardInput,'clicking search takes focus immediately');
+   ClickElement(Child(debug.tuner,'TunerWnd\Status'));
+   Check((FocusedElement=nil) and not debug.tuner.IsActiveWindow and not debug.AcceptsKeyboardInput,
+     'clicking the tuner outside an editor releases focus before the next frame');
+   edit:=debug.tuner.RowOf('TunerText').edit;
+   ClickElement(edit);
+   Check((FocusedElement=edit) and debug.AcceptsKeyboardInput,'clicking a parameter editor takes focus');
+   ClickAt(4,4);
+   Check((FocusedElement=nil) and not debug.AcceptsKeyboardInput,'clicking the game releases focus immediately');
+   debug.ShowTool(TDebugTool.Console);
+   Check(debug.AcceptsKeyboardInput,'the console still focuses its command input');
+   debug.ShowTool(TDebugTool.Tuner);
+   Check((FocusedElement=nil) and not debug.AcceptsKeyboardInput,'switching to the tuner clears the old console focus');
+   ClickElement(search);
+   debug.ShowTool(TDebugTool.None);
+   Check((FocusedElement=nil) and not debug.AcceptsKeyboardInput,'hiding the tuner releases its focus');
+  finally
+   debug.ShowTool(TDebugTool.None);
+   wnd.RemoveScene(debug);
+   debug.Free;
+   DestroyQueuedElements(wnd);
+  end;
+  EndTest;
+ end;
+
 begin
   {$IFDEF FPC}{$WARN 4046 OFF}{$ELSE}{$WARN CONSTRUCTING_ABSTRACT OFF}{$ENDIF} // constructing a class with abstract methods: they are never called here
   wnd:=TWindow.Create('TunerTestWnd');
@@ -343,6 +433,7 @@ begin
 
   TestRows;
   TestFilters;
+  TestGroupStyle;
   TestWrites;
   TestPolling;
   TestResetAndCopy;
@@ -350,6 +441,8 @@ begin
   TestWindowFocus;
 
   root.Free;
+  DestroyQueuedElements(wnd);
+  TestDebugSceneFocus;
   wnd.Free;
   writeln;
   if testsFailed=0 then

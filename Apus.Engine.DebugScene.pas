@@ -22,6 +22,7 @@ type
   procedure ScrollToEnd; // console: to the newest line
   procedure ApplyStatus(status:TSceneStatus); override;
   function Process:boolean; override;
+  function AcceptsKeyboardInput:boolean; override;
  private
   editbox:TUIEditBox;
   scroll:TUIScrollBar;
@@ -324,14 +325,16 @@ begin
   else if window.shiftState and sscBaseMask=sscCtrl then key:=TDebugTool.Tuner;
  if key<>TDebugTool.None then begin
   if debugScene.VisibleTool=key then begin
-   if key=TDebugTool.Console then w:=debugScene.wnd else w:=debugScene.tuner;
-   if (FocusedElement<>nil) and ((FocusedElement=w) or FocusedElement.HasParent(w)) then
+   w:=debugScene.wnd;
+   if (key=TDebugTool.Tuner) or
+     ((FocusedElement<>nil) and ((FocusedElement=w) or FocusedElement.HasParent(w))) then
     debugScene.ShowTool(TDebugTool.None)
    else
     w.SetFocus;
   end else
    debugScene.ShowTool(key);
-  game.SuppressKbdEvent; // avoid [`] in an edit box
+  // Ctrl already suppresses text input. Do not swallow the next character after opening the tuner.
+  if key=TDebugTool.Console then game.SuppressKbdEvent;
   exit;
  end;
  if debugScene.VisibleTool<>TDebugTool.Console then exit; // the rest is for the console
@@ -531,7 +534,6 @@ begin
   else dpi:=96;
  if dpi>120 then
   ui.SetScale(dpi/96);
- //ignoreKeyboardEvents:=true;
  status:=TSceneStatus.ssFrozen;
  frequency:=12;
 
@@ -624,15 +626,20 @@ begin
 end;
 
 function TDebugScene.Process:boolean;
+begin
+ if activated and (tool=TDebugTool.Tuner) then tuner.Refresh;
+ result:=inherited;
+end;
+
+function TDebugScene.AcceptsKeyboardInput:boolean;
 var
  f:TUIElement;
 begin
- // keys reach the scene only while its tool holds the focus
+ if not inherited AcceptsKeyboardInput then exit(false);
  f:=FocusedElement;
- if tool=TDebugTool.Console then ignoreKeyboardEvents:=(f<>editBox)
-  else ignoreKeyboardEvents:=(f=nil) or not ((f=tuner) or f.HasParent(tuner));
- if activated and (tool=TDebugTool.Tuner) then tuner.Refresh;
- result:=inherited;
+ if tool=TDebugTool.Console then exit(f=editBox);
+ // The tuner popup can sit at the scene root, outside the tuner window itself.
+ result:=(f<>nil) and f.HasParent(UI) and f.IsVisible and f.IsEnabled;
 end;
 
 procedure TDebugScene.ScrollToEnd;
@@ -662,19 +669,28 @@ begin
 end;
 
 procedure TDebugScene.ApplyStatus(status: TSceneStatus);
+var
+ f:TUIElement;
 begin
  inherited;
  if status=TSceneStatus.ssActive then ToolShown
-  else ScrollToEnd;
+ else begin
+  f:=FocusedElement;
+  if (f<>nil) and f.HasParent(UI) then SetFocusTo(nil);
+  ScrollToEnd;
+ end;
 end;
 
-// The visible tool: back on screen if its geometry went bad, focused
+// Bring the visible tool back on screen if its geometry went bad.
 procedure TDebugScene.ToolShown;
+var
+ f:TUIElement;
 begin
  if tool=TDebugTool.Tuner then begin
+  f:=FocusedElement;
+  if (f<>nil) and f.HasParent(UI) and not f.IsVisible then SetFocusTo(nil);
   ResetWindowIfOffscreen(tuner,360,Min(TUNER_INITIAL_H,defHeight));
   tuner.Refresh;
-  SetFocusTo(tuner);
  end else begin
   ResetWindowIfOffscreen(wnd,defWidth,defHeight); // before ScrollToEnd (uses window size)
   ScrollToEnd;

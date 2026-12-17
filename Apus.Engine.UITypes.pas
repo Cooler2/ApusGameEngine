@@ -93,6 +93,7 @@ type
    enabled:boolean;          // can react on input (inheritable)
    visible:boolean;
    canHaveFocus:boolean;
+   blurOnOutsidePress:boolean; // drop keyboard focus on a press outside this element
    autoScroll:boolean;       // scroll automatically with mouse wheel
    manualDraw:boolean;       // ignored by regular DrawUI call, should be drawn manually
    noParentClip:boolean;     // do NOT clip this element by parent's client rect
@@ -666,6 +667,7 @@ function DescribeElement(c:TUIElement):String8;
     if wnd.focus.element<>nil then TUIElement(wnd.focus.element).onLostFocus;
    finally
     wnd.focus.element:=nil;
+    wnd.focus.activeWnd:=nil;
     wnd.UnlockState;
    end;
   end;
@@ -2057,9 +2059,13 @@ function TUIElement.GetClientHeight:single;
   end;
 
  function TUIElement.StyleFont:TFontHandle;
+  var
+   fontFlags:integer;
   begin
+   fontFlags:=fsIgnoreScale;
+   if SameText(GetStyleValue('font-weight'),'bold') then fontFlags:=fontFlags or fsBold;
    result:=txt.GetFont(GetStyleValue('font','Default'),
-     round(GetStyleNumber('font-size',9)*globalScale),fsIgnoreScale);
+     round(GetStyleNumber('font-size',9)*globalScale),fontFlags);
   end;
 
  function TUIElement.GetStateStyleValue(const state,key:String8; const defVal:String8):String8;

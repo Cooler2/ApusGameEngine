@@ -363,7 +363,7 @@ function UIScene(name:String8):TUIScene;
  // each toggle the same element), then forward the raw event to gameplay scenes.
  procedure DispatchMouseButton(wnd:TWindow;btn:byte;pressed:boolean);
   var
-   c,c2:TUIElement;
+   c,c2,focus:TUIElement;
    activePopup:TUIPopup;
    e,consumeScene:boolean;
    bit:byte;
@@ -397,6 +397,15 @@ function UIScene(name:String8):TUIScene;
       hooked:=nil;
      end;
      exit;
+    end;
+    if pressed and (hooked=nil) then begin
+     focus:=TUIElement(wnd.focus.element);
+     if (focus<>nil) and focus.flags.blurOnOutsidePress and (c<>focus) and
+       ((c=nil) or not c.HasParent(focus)) then begin
+      activePopup:=TUIPopup.Current(wnd);
+      if (activePopup=nil) or not (activePopup.IsAnchorTarget(focus) and
+        activePopup.ContainsElement(c)) then ClearFocus(wnd);
+     end;
     end;
     if pressed and (btn=1) and (hooked=nil) and e then begin
      edge:=ResizeEdgeAt(c,curMouseX,curMouseY);

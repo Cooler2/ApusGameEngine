@@ -45,7 +45,7 @@
 //   header-fill          enables a flat title bar on a rectangular window
 //   header-line-color    divider under the flat title bar
 //  Content:
-//   font [inh]           font name;  font-size [inh]
+//   font [inh]           font name;  font-size [inh];  font-weight [inh]  normal | bold
 //   color [inh]          content (text/glyph) color — NEVER a box color
 //   text-align [inh]     left | center | right | justify
 //   text-shadow [inh]    '<color> [dx dy]' | none — a second text layer under the first
@@ -333,7 +333,7 @@ var
 
 const
  // ';'-delimited for a cheap substring test; keys are lowercase (ParseKV normalizes)
- INHERITED_KEYS=';font;font-size;color;text-align;text-shadow;text-decoration;disabled-effect;';
+ INHERITED_KEYS=';font;font-size;font-weight;color;text-align;text-shadow;text-decoration;disabled-effect;';
 
 function IsInheritedStyleKey(const key:String8):boolean;
  begin
@@ -1694,6 +1694,11 @@ function ResolveBlockFill(block:TStyleBlock; const key:String8; const defVal:TFi
 procedure RegisterBuiltinThemes;
  begin
   DefineTheme('light',[
+   'tuner-group-text=$FF263857',
+   'tuner-group-amber=$FFEDDBAE', 'tuner-group-blue=$FFC9D8F0', 'tuner-group-green=$FFC7DDC8',
+   'tuner-group-rose=$FFE9CED8', 'tuner-group-teal=$FFC4DEDE', 'tuner-group-violet=$FFDBCEEA',
+   'tuner-group-row-amber=$66EDDBAE', 'tuner-group-row-blue=$66C9D8F0', 'tuner-group-row-green=$66C7DDC8',
+   'tuner-group-row-rose=$66E9CED8', 'tuner-group-row-teal=$66C4DEDE', 'tuner-group-row-violet=$66DBCEEA',
    'tuner-surface=$DDECEEF2', 'surface=$FFECEEF2', 'surface-alt=$FFE2E5EA', 'overlay=$FFD9DDE5',
    'text=$FF202020', 'text-muted=$FF606574', 'text-on-accent=$FFFFFFFF',
    'border=$FF000000', 'border-light=$FFE8E8E8', 'border-dark=$FF606060',
@@ -1704,6 +1709,11 @@ procedure RegisterBuiltinThemes;
    'warning=$FFD0A030', 'warning-text=$FF202020',
    'focus=$FF2856A9', 'shadow=$50000000']);
   DefineTheme('dark',[
+   'tuner-group-text=$FFFFE9C0',
+   'tuner-group-amber=$FF594A33', 'tuner-group-blue=$FF394D6D', 'tuner-group-green=$FF3C5342',
+   'tuner-group-rose=$FF614353', 'tuner-group-teal=$FF365357', 'tuner-group-violet=$FF4D4566',
+   'tuner-group-row-amber=$80594A33', 'tuner-group-row-blue=$80394D6D', 'tuner-group-row-green=$803C5342',
+   'tuner-group-row-rose=$80614353', 'tuner-group-row-teal=$80365357', 'tuner-group-row-violet=$804D4566',
    'tuner-surface=$DD303038', 'surface=$FF303038', 'surface-alt=$FF383840', 'overlay=$FF404048',
    'text=$FFE0E0E0', 'text-muted=$FF909090', 'text-on-accent=$FFFFFFFF',
    'border=$FF101010', 'border-light=$FF606068', 'border-dark=$FF101014',
@@ -1722,6 +1732,7 @@ initialization
  SetDefaultToken('control-border','&border-light');
  SetDefaultToken('input','&surface-alt');
  SetDefaultToken('tuner-surface','&surface');
+ SetDefaultToken('tuner-group-text','&text');
  SetDefaultToken('button-text-shadow','&shadow');
  RegisterBuiltinThemes;
  ApplyTheme('light');
