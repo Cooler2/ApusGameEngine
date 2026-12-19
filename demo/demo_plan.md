@@ -34,7 +34,7 @@ for the projects currently available in the repository.
 | StyleDemo (absorbed UI disabled effects) | StyleDemo | Styles, themes, transitions, runtime editor, disabled-control styling and paired live/reference sketches on separate pages. Implemented. |
 | MeshLab | MeshLab | Procedural shapes, layout and section binding, large index buffers and debug geometry. Improve camera framing. |
 | ModelMaterials | ModelMaterials | Static AEM, prepared materials and stock PBR with cutout shadows. |
-| InputDemo, legacy/ControllerDemo | InputDemo | Keyboard, mouse and input events, polling and diagnostics; add controller/gamepad and navigation examples. |
+| InputDemo (absorbed ControllerDemo) | InputDemo | Eight screens covering keyboard/mouse diagnostics, raw and mapped controller input across four slots, and D-pad navigation over UI widgets and custom points. Implemented. |
 | TouchDemo | TouchDemo | Standalone mobile sample; retain Android and iOS packaging support. |
 | WindowLab (absorbed MultiWindow, UIScaleDPI, WindowFrame and legacy/Borderless) | WindowLab | Four pages for tool windows, frame policies and close confirmation, DPI/zoom and font probes. Implemented. |
 | SoundDemo | SoundDemo | Interactive GUI for music, samples and control; retain console script mode for CI. |
@@ -46,7 +46,7 @@ for the projects currently available in the repository.
 
 ## Legacy projects
 
-- Borderless was replaced by the custom-frame scenario in WindowLab. Remove NinePatch and ControllerDemo after their relevant examples have been transferred and verified.
+- Borderless was replaced by the custom-frame scenario in WindowLab. ControllerDemo was absorbed into InputDemo. Remove NinePatch after its remaining file-loaded example has been transferred and verified.
 - Distribute remaining useful EngineTest scenarios to current demos and tests, then remove the monolithic project. Move the font resource used by TextDemo and TestTextFXStyle before removal.
 - Keep Billboards, Particles, Shaders and CharAnimation as archived references until the corresponding modern examples are developed.
 - The current video example is a placeholder with its playback code commented out.

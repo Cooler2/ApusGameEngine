@@ -4,9 +4,9 @@ Last reviewed 2026-12-19. The [Demo Plan](demo_plan.md) describes the agreed tar
 
 ## Active projects
 
-The 23 projects active at the start of the review were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. The first revision package replaced SimpleDemo with HelloEngine and reworked Scenes and Tweenings; all three were rebuilt and exercised on Win64 FPC. The UI consolidation brought the active suite to 22 projects: UILab and StyleDemo were rebuilt and exercised on Win64 FPC. WindowLab replaced MultiWindow, UIScaleDPI and WindowFrame, bringing the active suite to 20 projects. Its native Windows and SDL configurations were rebuilt and exercised with FPC Win64. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
+The 23 projects active at the start of the review were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. The first revision package replaced SimpleDemo with HelloEngine and reworked Scenes and Tweenings; all three were rebuilt and exercised on Win64 FPC. The UI consolidation brought the active suite to 22 projects: UILab and StyleDemo were rebuilt and exercised on Win64 FPC. WindowLab replaced MultiWindow, UIScaleDPI and WindowFrame, bringing the active suite to 20 projects. Its native Windows and SDL configurations were rebuilt and exercised with FPC Win64. InputDemo absorbed ControllerDemo and was tested with native input, SDL and virtual SDL controllers. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
 
-Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh <Name>` on Linux and macOS. CI builds the active projects through these same scripts. To enable audio in HelloEngine, add `-dSDLMIX` to the build command (requires SDL2_mixer).
+Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh <Name>` on Linux and macOS. CI builds the active projects through these same scripts. To enable audio in HelloEngine, add `-dSDLMIX` to the build command (requires SDL2_mixer). On Windows, build InputDemo with `build.cmd InputDemo -dSDL` to exercise controllers and gamepad navigation.
 
 | Demo | What it demonstrates |
 |---|---|
@@ -19,7 +19,7 @@ Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh
 | [UILab](UILab) | Eleven pages of layouts, widget states, input, scrollbars/sliders, clipping and hit testing, hints, table, files, labels and UI windows, color picker and menus/actions, in two themes. |
 | [StyleDemo](StyleDemo) | Named styles and palette tokens, runtime editor, disabled effects and live versus custom-drawn button sketches. |
 | [WindowLab](WindowLab) | Independent tool windows, system/custom frame policies, fullscreen and close confirmation, DPI-aware layouts, zoom and font-scale diagnostics. |
-| [InputDemo](InputDemo) | Keyboard/mouse events and polling, high-rate trace and input diagnostics. |
+| [InputDemo](InputDemo) | Eight screens for keyboard/mouse events and polling, high-rate trace, controller state, and automatic/custom D-pad navigation. |
 | [TouchDemo](TouchDemo) | Drag a sprite with a finger or mouse; minimal mobile application and bundled resource example. |
 | [Simple3D](Simple3D) | Camera, transforming meshes, OBJ, procedural geometry and PNG/WebP textures. |
 | [MeshLab](MeshLab) | Procedural shape gallery, mesh sections, 32-bit indices and debug geometry. |
@@ -39,7 +39,6 @@ These are historical projects awaiting migration or removal. They depend on reti
 |---|---|
 | [Billboards](legacy/Billboards) | Camera-oriented sprites in 3D. |
 | [CharAnimation](legacy/CharAnimation) | Skeletal IQM animation; awaits the native animated model pipeline. |
-| [ControllerDemo](legacy/ControllerDemo) | Controllers, gamepad and joystick input. |
 | [EngineTest](legacy/EngineTest) | Monolithic historical rendering and resource checks. |
 | [NinePatch](legacy/NinePatch) | Nine-patch drawing and stress cases. |
 | [Particles](legacy/Particles) | 3D, galaxy and soft particles. |

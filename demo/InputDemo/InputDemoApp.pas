@@ -19,6 +19,7 @@ uses Apus.Engine.GameApp,Apus.Engine.API;
 
 type
   TMainApp=class(TGameApplication)
+    constructor Create;
     procedure SetupApplication; override;
     procedure SetupGameSettings(var settings:TGameSettings); override;
     procedure CreateScenes; override;
@@ -37,8 +38,11 @@ uses
   Apus.EventMan,
   Apus.Log,
   Apus.Engine.Keys,
+  Apus.Engine.Controller,
   Apus.Engine.Types,
-  Apus.Engine.Scene;
+  Apus.Engine.UI,
+  Apus.Engine.UITypes,
+  Apus.Engine.Style;
 
 type
   TInputLogEntry=record
@@ -53,7 +57,7 @@ type
     buttons:byte;
   end;
 
-  TMainScene=class(TGameScene)
+  TMainScene=class(TUIScene)
     titleFont,menuFont,hintFont,bodyFont:TFontHandle;
     currentScreen:integer;
     textTopOpt,textBlockOpt:cardinal;
@@ -89,7 +93,27 @@ type
     eventKeyDownCnt:array[0..7] of integer;
     traceMode:integer;
 
+    gamepadImage,joystickImage:TTexture;
+    controllerEvents:array[low(controllers)..high(controllers)] of integer;
+    controllerLastEvent:array[low(controllers)..high(controllers)] of String8;
+    navPanel:TUIElement;
+    navEnabled,navCustom:TUIToggleButton;
+    navValue,navCustomClicks:integer;
+    navResult,navTargetResult:TUILabel;
+    lastTarget:integer;
+
+
     procedure Load; override;
+    procedure InitGfx; override;
+    destructor Destroy; override;
+    procedure SelectScreen(index:integer);
+    procedure BuildNavigation;
+    procedure UpdateNavigation;
+    procedure AddOne;
+    procedure AddTen;
+    procedure SubtractOne;
+    procedure ResetValue;
+    function CustomTargetRect(index:integer):TRect;
     function Process:boolean; override;
     procedure ProcessInputBuffers;
     procedure Render; override;
@@ -115,11 +139,16 @@ type
     procedure DrawHighRateTrace(const contentRect:TRect);
     procedure DrawPollingVsEvents(const contentRect:TRect);
     procedure DrawStress(const contentRect:TRect);
+    procedure DrawControllers(const contentRect:TRect);
+    procedure DrawControllerCard(const r:TRect;slot:integer);
+    procedure DrawNavigation(const contentRect:TRect);
     function GetArea:TRect; override;
   end;
 
 const
-  SCREEN_COUNT=6;
+  SCREEN_COUNT=8;
+  SCREEN_CONTROLLERS=6;
+  SCREEN_NAVIGATION=7;
   MENU_WIDTH=360;
   MENU_TOP=76;
   MENU_ITEM_HEIGHT=58;
@@ -136,7 +165,9 @@ const
     'Mouse Deep',
     'High-Rate Trace',
     'Polling vs Events',
-    'Stress'
+    'Stress',
+    'Controllers',
+    'Gamepad Navigation'
   );
 
   SCREEN_HINTS:array[0..SCREEN_COUNT-1] of string=(
@@ -145,7 +176,9 @@ const
     'Mouse buttons/wheel/hover zones',
     'Raw mouse samples vs frame-latched path',
     'Compare polling edges with event counts',
-    'Rapid input diagnostics counters'
+    'Rapid input diagnostics counters',
+    'Four controller slots, raw axes and buttons, mapped gamepad state',
+    'D-pad navigation across UI widgets and custom points'
   );
 
 var
@@ -167,6 +200,8 @@ var
   x,y:integer;
   sub:TEventStr;
   t:double;
+  slot,button:integer;
+  info:String8;
 begin
   if sceneMain=nil then exit;
   t:=CoreTime.Ticks*0.001;
@@ -200,6 +235,17 @@ begin
     end;
   end;
 
+  if EventOfClass(event,'JOY',sub) or EventOfClass(event,'GAMEPAD',sub) then begin
+    slot:=ByteFromTag(tag,1);
+    button:=ByteFromTag(tag,0);
+    if not (slot in [low(controllers)..high(controllers)]) then exit;
+    if not (button in [ord(low(TConButtonType))..ord(high(TConButtonType))]) then exit;
+    info:=String8(event);
+    if EventOfClass(event,'JOY',sub) then info:=info+' '+GetButtonName(TConButtonType(button));
+    inc(sceneMain.controllerEvents[slot]);
+    sceneMain.controllerLastEvent[slot]:=info;
+    sceneMain.PushLog('PAD',Format('slot=%d %s',[slot+1,info]));
+  end;
 end;
 
 // Key events now arrive through the synchronous callback pipeline (R-23) instead of
@@ -212,8 +258,8 @@ begin
   inc(keyDownEvents);
   inc(secKeyEvents);
   PushLog('KD',Format('key=%d scan=%d (%s)',[keyCode,scancode,Scan.Name(scancode)]));
-  if (window.shiftState=0) and (keyCode>=ord(TKey.F1)) and (keyCode<=ord(TKey.F6)) then
-    currentScreen:=keyCode-ord(TKey.F1);
+  if (window.shiftState=0) and (keyCode>=ord(TKey.F1)) and (keyCode<=ord(TKey.F8)) then
+    SelectScreen(keyCode-ord(TKey.F1));
   for i:=0 to high(TRACKED_SCANS) do
     if scancode=TRACKED_SCANS[i] then inc(eventKeyDownCnt[i]);
   result:=false; // diagnostic scene: observe but don't consume
@@ -226,9 +272,19 @@ begin
   result:=false;
 end;
 
+constructor TMainApp.Create;
+begin
+  inherited;
+  SetCurrentDir(BaseDir);
+  if DirectoryExists('../demo/InputDemo') then SetCurrentDir('../demo/InputDemo');
+end;
+
 procedure TMainApp.SetupApplication;
 begin
   inherited;
+  {$IFDEF SDL}
+  requestBackend.platform:=spSDL;
+  {$ENDIF}
   appSetup.title:='Apus Engine: InputDemo';
   requestBackend.graphicsAPI:=gaOpenGL2;
   windowSetup.size:=MakeSize(1520,860);
@@ -245,6 +301,7 @@ end;
 procedure TMainApp.CreateScenes;
 begin
   inherited;
+  ApplyTheme('dark');
   sceneMain:=TMainScene.Create('Main',true,window);
   game.SwitchToScene('Main');
 end;
@@ -260,13 +317,124 @@ begin
   RebuildFonts;
   SetEventHandler('MOUSE\',InputEventHandler,emInstant);
   SetEventHandler('KBD\',KbdSignalLogger,emInstant);
+  SetEventHandler('JOY\',InputEventHandler,emInstant);
+  SetEventHandler('GAMEPAD\',InputEventHandler,emInstant);
+  UI.shape:=TUIShape.shapeEmpty;
+  BuildNavigation;
   loaded:=true;
+end;
+
+procedure TMainScene.InitGfx;
+begin
+  gamepadImage:=LoadImageFromFile('res/gamepad.png');
+  joystickImage:=LoadImageFromFile('res/joystick.png');
+end;
+
+destructor TMainScene.Destroy;
+begin
+  FreeImage(gamepadImage);
+  FreeImage(joystickImage);
+  inherited;
+end;
+
+procedure TMainScene.SelectScreen(index:integer);
+begin
+  if currentScreen=index then exit;
+  currentScreen:=index;
+  navPanel.flags.visible:=index=SCREEN_NAVIGATION;
+  if index<>SCREEN_NAVIGATION then begin
+    navEnabled.toggled:=false;
+    navCustom.toggled:=false;
+    UpdateNavigation;
+  end;
+end;
+
+procedure TMainScene.BuildNavigation;
+var
+  btn:TUIButton;
+begin
+  navPanel:=TUIElement.Create(-1,-1,UI,'Navigation');
+  navPanel.shape:=TUIShape.shapeEmpty;
+  navPanel.SetPos(menuWidth+CONTENT_PADDING+20,CONTENT_PADDING+SCREEN_TOP_OFFSET+10);
+  navPanel.flags.visible:=false;
+
+  navEnabled:=TUIToggleButton.Create(210,38,navPanel,'Nav\Enabled').Setup('Enable D-pad navigation',false);
+  navEnabled.SetPos(0,0);
+  navEnabled.onClickMethod:=UpdateNavigation;
+  navCustom:=TUIToggleButton.Create(170,38,navPanel,'Nav\Custom').Setup('Custom points only',false);
+  navCustom.SetPos(222,0);
+  navCustom.onClickMethod:=UpdateNavigation;
+  navResult:=TUILabel.Create(470,36,navPanel,'Nav\Result').Setup('Value: 0');
+  navResult.SetPos(0,92);
+  navResult.style.SetAttr('font-size','16');
+
+  btn:=TUIButton.Create(180,52,navPanel,'Nav\AddOne').Setup('Add 1');
+  btn.SetPos(0,146);
+  btn.onClickMethod:=AddOne;
+  btn:=TUIButton.Create(180,52,navPanel,'Nav\AddTen').Setup('Add 10');
+  btn.SetPos(192,146);
+  btn.onClickMethod:=AddTen;
+  btn:=TUIButton.Create(180,52,navPanel,'Nav\Subtract').Setup('Subtract 1');
+  btn.SetPos(0,212);
+  btn.onClickMethod:=SubtractOne;
+  btn:=TUIButton.Create(180,52,navPanel,'Nav\Reset').Setup('Reset');
+  btn.SetPos(192,212);
+  btn.onClickMethod:=ResetValue;
+
+  navTargetResult:=TUILabel.Create(480,36,navPanel,'Nav\TargetResult').Setup('Custom activations: 0');
+  navTargetResult.SetPos(520,92);
+  navTargetResult.style.SetAttr('font-size','16');
+  lastTarget:=-1;
+end;
+
+procedure TMainScene.UpdateNavigation;
+begin
+  if not navEnabled.toggled then game.gamepadNavigationMode:=gnmDisabled
+  else if navCustom.toggled then game.gamepadNavigationMode:=gnmCustom
+  else game.gamepadNavigationMode:=gnmAuto;
+  game.DebugFeature(dfShowNavigationPoints,navEnabled.toggled);
+end;
+
+procedure TMainScene.AddOne;
+begin
+  inc(navValue);
+  navResult.caption:='Value: '+Conv.ToStr(navValue);
+end;
+
+procedure TMainScene.AddTen;
+begin
+  inc(navValue,10);
+  navResult.caption:='Value: '+Conv.ToStr(navValue);
+end;
+
+procedure TMainScene.SubtractOne;
+begin
+  dec(navValue);
+  navResult.caption:='Value: '+Conv.ToStr(navValue);
+end;
+
+procedure TMainScene.ResetValue;
+begin
+  navValue:=0;
+  navResult.caption:='Value: 0';
+end;
+
+function TMainScene.CustomTargetRect(index:integer):TRect;
+var
+  x,y,w:integer;
+begin
+  x:=menuWidth+CONTENT_PADDING+540;
+  w:=(window.canvasWidth-CONTENT_PADDING-x-30) div 2;
+  x:=x+(index mod 2)*(w+10);
+  y:=CONTENT_PADDING+SCREEN_TOP_OFFSET+156+(index div 2)*66;
+  result:=Rect(x,y,x+w,y+52);
 end;
 
 procedure TMainScene.UpdateMetrics;
 begin
   menuWidth:=MENU_WIDTH;
   if menuWidth>window.canvasWidth div 2 then menuWidth:=window.canvasWidth div 2;
+  if navPanel<>nil then navPanel.SetPos(menuWidth+CONTENT_PADDING+20,CONTENT_PADDING+SCREEN_TOP_OFFSET+10);
 end;
 
 procedure TMainScene.RebuildFonts;
@@ -337,8 +505,16 @@ begin
      (window.mousePos.y>=MENU_TOP) then begin
     item:=(window.mousePos.y-MENU_TOP) div MENU_ITEM_HEIGHT;
     if (item>=0) and (item<SCREEN_COUNT) then
-      currentScreen:=item;
+      SelectScreen(item);
   end;
+  if LMBClicked and (currentScreen=SCREEN_NAVIGATION) then
+    for item:=0 to 3 do
+      if PtInRect(CustomTargetRect(item),Point(window.mousePos.x,window.mousePos.y)) then begin
+        lastTarget:=item;
+        inc(navCustomClicks);
+        navTargetResult.caption:='Custom activations: '+Conv.ToStr(navCustomClicks);
+        break;
+      end;
 end;
 
 procedure TMainScene.UpdateStats;
@@ -402,7 +578,7 @@ begin
   draw.Rect(menuRect.Left,menuRect.Top,menuRect.Right,menuRect.Bottom,$FF3B4B60);
 
   txt.Write(titleFont,20,25,$FFE8F0FA,'InputDemo Screens',taLeft,toAddBaseline);
-  txt.Write(hintFont,20,52,$FFA4B7CE,'Mouse click or keys [F1..F6]',taLeft,toAddBaseline);
+  txt.Write(hintFont,20,52,$FFA4B7CE,'Mouse click or keys [F1..F8]',taLeft,toAddBaseline);
 
   for i:=0 to SCREEN_COUNT-1 do begin
     top:=MENU_TOP+i*MENU_ITEM_HEIGHT;
@@ -771,6 +947,143 @@ begin
   txt.Write(bodyFont,r.Left+24,r.Top+254,$FFD8E7F8,'5) Keyboard Deep logs buffered ReadKey stream',taLeft,toAddBaseline);
 end;
 
+procedure TMainScene.DrawControllerCard(const r:TRect;slot:integer);
+const
+  typeNames:array[TGameControllerType] of String8=('Available','Unknown','Joystick','Gamepad','Wheel');
+  mappedButtons:array[0..12] of TConButtonType=(
+    btButtonA,btButtonB,btButtonX,btButtonY,btButtonLeftShoulder,btButtonRightShoulder,
+    btButtonBack,btButtonGuide,btButtonStart,btButtonDPadUp,btButtonDPadDown,btButtonDPadLeft,btButtonDPadRight);
+  mappedLabels:array[0..12] of String8=('A','B','X','Y','LB','RB','Back','Guide','Start','Up','Down','Left','Right');
+var
+  con:TGameController;
+  x,y,i,rightX,boxW,barX:integer;
+  value:single;
+  icon:TTexture;
+  col:cardinal;
+
+  procedure KeyBox(ax,ay,w:integer;const caption:String8;pressed:boolean);
+  var
+    color:cardinal;
+  begin
+    color:=$FF344659;
+    if pressed then color:=$FF297B68;
+    draw.FillRRect(ax,ay,ax+w,ay+22,color,4);
+    txt.WriteC(hintFont,ax+w*0.5,ay+4,$FFE8F0FA,caption,toAddBaseline);
+  end;
+
+  procedure Stick(cx,cy:integer;const caption:String8;ax,ay:single);
+  begin
+    draw.FillRRect(cx-26,cy-26,cx+26,cy+26,$FF182432,6);
+    draw.Line(cx-24,cy,cx+24,cy,$FF516883);
+    draw.Line(cx,cy-24,cx,cy+24,$FF516883);
+    draw.FillRRect(cx+ax*21-5,cy+ay*21-5,cx+ax*21+5,cy+ay*21+5,$FF78C5F2,5);
+    txt.WriteC(hintFont,cx,cy+30,$FFA8BDD5,caption,toAddBaseline);
+    txt.Write(bodyFont,cx+35,cy-15,$FFE5EDF7,UTF8.Format('X %+.2f',[ax]),taLeft,toAddBaseline);
+    txt.Write(bodyFont,cx+35,cy+5,$FFE5EDF7,UTF8.Format('Y %+.2f',[ay]),taLeft,toAddBaseline);
+  end;
+
+begin
+  con:=controllers[slot]; // snapshot of the state latched by the platform
+  draw.FillRRect(r.Left,r.Top,r.Right,r.Bottom,$FF202D3D,10);
+  x:=r.Left+16;
+  y:=r.Top+16;
+  col:=$FF9BB0C8;
+  if con.controllerType<>gcUnplugged then col:=$FF8FE4B8;
+  txt.Write(titleFont,x,y,col,UTF8.Format('Slot %d  |  %s',[slot+1,typeNames[con.controllerType]]),taLeft,toAddBaseline);
+  icon:=joystickImage;
+  if con.controllerType in [gcUnplugged,gcGamepad] then icon:=gamepadImage;
+  if icon<>nil then draw.Inside(r.Right-64,r.Top+8,r.Right-12,r.Top+56,icon);
+  if con.controllerType=gcUnplugged then begin
+    txt.Write(bodyFont,x,y+36,$FF9BB0C8,'Waiting for a controller.',taLeft,toAddBaseline);
+    exit;
+  end;
+
+  txt.Write(bodyFont,x,y+30,$FFE5EDF7,txt.FitText(bodyFont,con.name,r.Width-86),taLeft,toAddBaseline);
+  txt.Write(hintFont,x,y+52,$FFA8BDD5,UTF8.Format('Axes: %d (8 raw slots)   Buttons: %d (16 raw bits)',
+    [con.numAxes,con.numButtons]),taLeft,toAddBaseline);
+  txt.Write(bodyFont,x,y+76,$FFEAF2FC,'Raw axes',taLeft,toAddBaseline);
+  barX:=x+100;
+  for i:=0 to Min(con.numAxes-1,ord(atAxis7)) do begin
+    value:=con.axes[TConAxisType(i)];
+    txt.Write(bodyFont,x,y+98+i*21,$FFE5EDF7,UTF8.Format('%d  %+.3f',[i,value]),taLeft,toAddBaseline);
+    draw.FillRect(barX,y+101+i*21,barX+98,y+112+i*21,$FF17212B);
+    draw.Line(barX+49,y+100+i*21,barX+49,y+113+i*21,$FF64798F);
+    draw.FillRect(Min(barX+49,barX+49+value*49),y+102+i*21,
+      Max(barX+49,barX+49+value*49),y+111+i*21,$FF78C5F2);
+  end;
+
+  rightX:=x+218;
+  txt.Write(bodyFont,rightX,y+76,$FFEAF2FC,'Raw buttons',taLeft,toAddBaseline);
+  boxW:=(r.Right-rightX-16-7*4) div 8;
+  for i:=0 to Min(con.numButtons-1,ord(btButton15)) do
+    KeyBox(rightX+(i mod 8)*(boxW+4),y+98+(i div 8)*26,boxW,Conv.ToStr(i),con.GetButton(TConButtonType(i)));
+
+  if con.controllerType=gcGamepad then begin
+    txt.Write(bodyFont,rightX,y+154,$FFEAF2FC,'Mapped gamepad buttons',taLeft,toAddBaseline);
+    boxW:=(r.Right-rightX-16-4*4) div 5;
+    for i:=0 to high(mappedButtons) do
+      KeyBox(rightX+(i mod 5)*(boxW+4),y+176+(i div 5)*25,boxW,mappedLabels[i],con.GetButton(mappedButtons[i]));
+    // Stick axes are mapped by the SDL game controller API, separately from raw device axes.
+    Stick(rightX+26,y+275,'Left',con.axes[atLeftX],con.axes[atLeftY]);
+    Stick(rightX+170,y+275,'Right',con.axes[atRightX],con.axes[atRightY]);
+  end;
+  txt.Write(hintFont,x,r.Bottom-24,$FFA8BDD5,txt.FitText(hintFont,
+    'Events '+Conv.ToStr(controllerEvents[slot])+'  '+controllerLastEvent[slot],r.Width-32),taLeft,toAddBaseline);
+end;
+
+procedure TMainScene.DrawControllers(const contentRect:TRect);
+var
+  x,y,w,h,slot:integer;
+  status:String8;
+begin
+  if systemPlatform.GetPlatformName='spSDL' then
+    status:='SDL backend  |  Connect or unplug a device to inspect its state and button events.'
+  else
+    status:='Controllers use SDL. Rebuild with build.cmd InputDemo -dSDL to enable device input.';
+  txt.Write(bodyFont,contentRect.Left+12,contentRect.Top+SCREEN_TOP_OFFSET-4,$FFB5CADF,status,taLeft,toAddBaseline);
+  w:=(contentRect.Width-30) div 2;
+  h:=(contentRect.Height-SCREEN_TOP_OFFSET-44) div 2;
+  for slot:=low(controllers) to high(controllers) do begin
+    x:=contentRect.Left+10+(slot mod 2)*(w+10);
+    y:=contentRect.Top+SCREEN_TOP_OFFSET+22+(slot div 2)*(h+10);
+    DrawControllerCard(Rect(x,y,x+w,y+h),slot);
+  end;
+end;
+
+procedure TMainScene.DrawNavigation(const contentRect:TRect);
+const
+  targetNames:array[0..3] of String8=('Blue','Green','Orange','Purple');
+  targetColors:array[0..3] of cardinal=($FF365E8E,$FF287B61,$FF995A30,$FF71528A);
+var
+  r:TRect;
+  i,x,y:integer;
+  modeText:String8;
+begin
+  x:=contentRect.Left+20;
+  y:=contentRect.Top+SCREEN_TOP_OFFSET+10;
+  modeText:='Navigation disabled';
+  if game.gamepadNavigationMode=gnmAuto then modeText:='Navigation: automatic UI points + custom points';
+  if game.gamepadNavigationMode=gnmCustom then modeText:='Navigation: custom points only';
+  if systemPlatform.GetPlatformName<>'spSDL' then
+    modeText:=modeText+'  |  Device input requires SDL (-dSDL)';
+  txt.Write(bodyFont,x,y+52,$FFB5CADF,modeText,taLeft,toAddBaseline);
+  txt.Write(bodyFont,x,y+78,$FFA8BDD5,'UI widgets (automatic points)',taLeft,toAddBaseline);
+  txt.Write(bodyFont,x+520,y+78,$FFA8BDD5,'Drawn targets (manual points)',taLeft,toAddBaseline);
+
+  for i:=0 to high(targetNames) do begin
+    r:=CustomTargetRect(i);
+    draw.FillRRect(r.Left,r.Top,r.Right,r.Bottom,targetColors[i],8);
+    if (i=lastTarget) or PtInRect(r,Point(window.mousePos.x,window.mousePos.y)) then
+      draw.RRect(r.Left,r.Top,r.Right,r.Bottom,2,8,$FFE8F0FA);
+    txt.WriteC(menuFont,(r.Left+r.Right)*0.5,r.Top+15,$FFFFFFFF,targetNames[i],toAddBaseline);
+    if navEnabled.toggled then
+      game.DPadCustomPoint((r.Left+r.Right)*0.5,(r.Top+r.Bottom)*0.5);
+  end;
+  txt.Write(bodyFont,x,y+310,$FFE5EDF7,'D-pad moves between points. A or B activates a target.',taLeft,toAddBaseline);
+  txt.Write(bodyFont,x,y+336,$FFA8BDD5,'Try automatic mode, then custom-only mode. Mouse clicks work on both groups.',taLeft,toAddBaseline);
+  txt.Write(bodyFont,x,y+362,$FFA8BDD5,'Red markers show the navigation points collected by the engine.',taLeft,toAddBaseline);
+end;
+
 procedure TMainScene.Render;
 var
   menuRect,contentRect:TRect;
@@ -801,10 +1114,13 @@ begin
       3:DrawHighRateTrace(contentRect);
       4:DrawPollingVsEvents(contentRect);
       5:DrawStress(contentRect);
+      SCREEN_CONTROLLERS:DrawControllers(contentRect);
+      SCREEN_NAVIGATION:DrawNavigation(contentRect);
     end;
 
-    txt.Write(hintFont,contentRect.Left+12,contentRect.Bottom-10,$FF9BB0C8,
-      'Tip: switch screens with mouse or [F1..F6], trace mode [1..3] on High-Rate screen',taLeft,toAddBaseline);
+    if currentScreen<SCREEN_CONTROLLERS then
+      txt.Write(hintFont,contentRect.Left+12,contentRect.Bottom-10,$FF9BB0C8,
+        'Tip: switch screens with mouse or [F1..F8], trace mode [1..3] on High-Rate screen',taLeft,toAddBaseline);
   finally
     txt.EndBlock;
   end;
