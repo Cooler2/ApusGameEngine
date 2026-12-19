@@ -1,108 +1,95 @@
-## Apus Game Engine
+# Apus Game Engine
 
-Cross-platform 2D/3D game engine written in Delphi/Pascal by Ivan Polyacov ([Apus Software](https://apus-software.com)). In active development since the early 2000s, used in several commercial titles.
+Apus Engine is an open-source, cross-platform 2D and 3D library for Delphi and Free Pascal. You can use it to create games or applications for Windows, Linux, macOS, iOS and Android. OpenGL handles rendering, and SDL provides cross-platform support.
 
-**Engine 5 targets Windows, Linux and macOS** (up from Windows and Linux in Engine 4). **Android and iOS** builds run in emulators/simulators and are available to try out, but they are in preview state and not production-ready yet.
+Under the hood, there is a foundation library (I/O, threading, math, data structures, etc.) and a set of engine units that provide rendering, GUI, resource management, input and other features commonly needed in games.
 
-**Games made with this engine:**
-* [Astral Masters](https://store.steampowered.com/app/1790630/Astral_Masters/) — Windows, iOS (Engine-2)
-* [Spectromancer](https://store.steampowered.com/app/22500/Spectromancer/) — Windows, iOS (Engine-2.5 (late))
-* [Astral Towers](https://store.steampowered.com/app/983450/Astral_Towers/) — Windows, Linux, iOS (Engine-3 / 4)
-* [Astral Heroes](https://store.steampowered.com/app/488910/Astral_Heroes/) — Windows (Engine-3)
+Apus Engine has been developed by Ivan Polyacov ([Apus Software](https://apus-software.com)) since the early 2000s and has been used in several commercial games.
 
----
+## Who is it for?
 
-### 🚀 Getting started
+Apus Engine is a good fit for developers who prefer to build games and graphical applications in code and are familiar with or interested in using Pascal. It grew out of commercial card and strategy games, and its UI system lends itself to games with complex interfaces, simulations and graphical tools.
 
-**Requirements:** [FPC](https://www.freepascal.org/) 3.2.2+ or Delphi 12+. No other setup is needed: the engine is used from source.
+- **For automated and AI-assisted development.** Small projects compile in seconds. The complete build, run and verification cycle can be scripted through the command line and the [Robot API](robot_api_protocol.md), which can simulate input, inspect UI and capture frames.
+- **For Pascal developers.** Use the language, compiler, IDE and debugger you already know, with the same workflow for game logic and graphics.
+- **For modernizing older Pascal games.** Move your existing game code to a modern engine.
+- **For projects where size and distribution matter.** Small Win64 demos build to executables of a few megabytes, plus any required runtime libraries. You control your own branding, including the startup screen. The [BSD 3-Clause license](license.txt) permits commercial use, modification and redistribution.
+- **For those who want to adapt the engine to their game.** Adopt an approach common among AAA game developers and tailor the engine to the needs of your game. Get the most out of both!
 
-**Build a demo with FPC** - from the repository root:
+## Download and try it
 
+Download a version from [GitHub Releases](https://github.com/Cooler2/ApusGameEngine/releases) or clone the Engine 5 development branch.
+
+```sh
+git clone --branch engine5 https://github.com/Cooler2/ApusGameEngine.git
+cd ApusGameEngine
 ```
-build.cmd SimpleDemo          (Windows: the exe goes to bin64\, next to the DLLs it needs)
+
+You can also use GitHub's **Code → Download ZIP** on the `engine5` branch.
+
+Use Free Pascal 3.2.2 or later. You can also use Delphi 12 or later.
+
+On Windows, with 64-bit FPC on your PATH, run the following commands from the repository root.
+
+```bat
+build.cmd SimpleDemo
 bin64\SimpleDemo.exe
-
-./build.sh SimpleDemo         (Linux: the exe goes next to the .dpr)
-demo/SimpleDemo/SimpleDemo
 ```
 
-On Linux install `libsdl2-dev libfreetype-dev` first (plus `libsdl2-mixer-dev` for audio). The compiler options live in one place, [`build.cfg`](build.cfg), shared by both scripts and CI; a project can add its own in `<project>/build.cfg`. The scripts are internal tools for the engine's own programs (demos, tests, tools); a project outside the repository builds with its own script around `build.cfg` (see [`demo/ProjectTemplate`](demo/ProjectTemplate/README.md)). Extra options can be passed after the name, e.g. `./build.sh SimpleDemo -dDEBUG`.
+With a 32-bit Windows compiler, the executable goes to `bin\`. The required Windows DLLs are included.
 
-With Delphi, open `demo\SimpleDemo\SimpleDemo.dproj`; with Lazarus, the `.lpi` next to it.
+On Linux, install SDL2 and FreeType development packages (on Debian or Ubuntu, `libsdl2-dev libfreetype-dev`). On macOS, install SDL2 and FreeType via Homebrew. Run the following commands.
 
-**macOS** - `./build.sh` works as on Linux (SDL2 and FreeType from Homebrew); for a proper `.app` see [`platform/`](platform/) and [`platform/BUILDING_BUNDLES.md`](platform/BUILDING_BUNDLES.md).
+```sh
+./build.sh SimpleDemo
+./demo/SimpleDemo/SimpleDemo
+```
 
-**Your own project:** copy [`demo/ProjectTemplate`](demo/ProjectTemplate/) - its [README](demo/ProjectTemplate/README.md) has the steps. Other demos are listed in [`demo/demo_inventory.md`](demo/demo_inventory.md).
+In Delphi, open [SimpleDemo.dproj](demo/SimpleDemo/SimpleDemo.dproj). In Lazarus, open [SimpleDemo.lpi](demo/SimpleDemo/SimpleDemo.lpi).
 
-Opt-in defines (see `defines.inc`), passed as `-d<NAME>`: `SDLMIX` - audio via SDL_mixer; `WEBP` - `.webp` image loading; `SDL` - SDL platform layer on Windows (Linux and macOS always use it).
+To start your own project, copy [ProjectTemplate](demo/ProjectTemplate/README.md). Compiler settings are collected in [build.cfg](build.cfg). The template explains how to set up a project outside the engine repository.
 
----
+## What to explore
 
-### 💡 Philosophy
+Each demo is a small Pascal project showing a part of the engine. With FPC, build any of the examples below by passing its folder name to `build.cmd` or `build.sh`.
 
-The engine is written in standard Object Pascal and compiles with both **Delphi 12+** and **FPC 3.2+** from a single codebase, with no conditional forks for compiler-specific syntax. This is a deliberate design constraint: language features that work in one compiler but not the other are avoided. The goal is long-term portability — the same source should remain buildable regardless of which Pascal toolchain you use or what platform you target.
+| Demo | What it shows |
+| --- | --- |
+| [Draw2D](demo/Draw2D), [TextDemo](demo/TextDemo) | 2D drawing, textures, gradients, blending, Unicode fonts and text effects |
+| [UILab](demo/UILab), [UI](demo/UI), [StyleDemo](demo/StyleDemo) | Widgets, layout, state-dependent styles and themes, menus and dialogs |
+| [MeshLab](demo/MeshLab), [ModelMaterials](demo/ModelMaterials) | Procedural meshes, OBJ, static AEM models, PBR materials and normal mapping |
+| [ShadowMap](demo/ShadowMap) | Shadow mapping and the runtime variable tuner |
+| [01-Scenes](demo/01-Scenes) | Scenes, asynchronous loading and transitions |
+| [MultiWindow](demo/MultiWindow), [UIScaleDPI](demo/UIScaleDPI) | Multiple windows and DPI-aware layouts |
+| [SoundDemo](demo/SoundDemo), [Networking](demo/Networking) | SDL_mixer audio and HTTP-based game client/server |
 
-This means: no inline variables, no type inference, no attributes, no anonymous methods beyond what both compilers support. Compatibility is not a limitation to work around — it is part of the design.
+| Draw2D — fills and gradients | ModelMaterials — PBR materials |
+| --- | --- |
+| ![Draw2D gradients, shapes and translucent fills](docs/images/draw2d.png) | ![ModelMaterials demo rendering matte and glossy materials with shadows](docs/images/model-materials.png) |
 
----
+| NormalMap — normal mapping | ShadowMap — shadows and runtime light tuning |
+| --- | --- |
+| ![NormalMap brick material on a torus, with color and normal maps](docs/images/normal-map.png) | ![ShadowMap casting shadows through the model openings, with the Runtime Tuner](docs/images/shadow-map.png) |
 
-### 📦 What's included
+| UILab — widgets and layout | StyleDemo — live style editor |
+| --- | --- |
+| ![UILab light theme widget states](docs/images/uilab-light.png) | ![StyleDemo widgets and runtime style editor in the dark theme](docs/images/style-demo.png) |
 
-**Base library** (`Base/Apus.*.pas`) — platform-independent utilities that can be used without the engine:
-- Math: vectors, matrices, quaternions, geometry (2D/3D), spatial primitives
-- Strings: UTF-8 (`String8`) as the primary string type, with full helper API
-- Collections: hash maps, arrays, containers, sorted structures
-- Animation: tweening, animated values
-- I/O: file handling, compression, image loading/saving, cryptography
-- Network: TCP, HTTP requests
-- Platform: threading, logging, profiling, clipboard, cross-platform time
+The engine also includes [Base](Base/README.md), a standalone Pascal library. Its units cover math and geometry, UTF-8 strings, collections, image processing, files, compression, cryptography, threading, work queues, TCP, HTTP and WebSocket. Base can be used on its own in console applications, servers and other projects.
 
-**Engine** (`Apus.Engine.*.pas`) — the game engine itself:
-- Scene system with defined lifecycle (Load → Init → Process → Render)
-- UI system: widgets, layout, CSS-like style system, event signals
-- OpenGL renderer (GL 3.3 core baseline, GLES 3.0 for mobile targets; newer GL features only as optional extension-gated fast paths): 2D/3D drawing, shaders, textures, nine-patch, text
-- Resource management with reference counting
-- Audio: SDL_mixer backend (opt-in, `-dSDLMIX`)
-- Platform layer: Windows, Linux, macOS; Android and iOS in preview
-- Multi-window and DPI-aware display support
+## Platforms
 
----
+The renderer uses OpenGL 3.3 core on desktop and OpenGL ES 3.0 on mobile. See the [platform build notes](platform/README.md) for platform-specific requirements and packaging.
 
-### ✅ Engine 4 — stable
+See the [releases](https://github.com/Cooler2/ApusGameEngine/releases) and [roadmap](engine5_feature_roadmap.md) for version-specific compatibility, limitations and planned features.
 
-The current stable version is **engine4**. It is used in shipped games and is the recommended starting point if you want something that works today.
+## Documentation
 
-→ [Download engine4 releases](https://github.com/Cooler2/ApusGameEngine/releases)  
-→ [Documentation / Tutorial](https://docs.google.com/document/d/1sl9x3FB-qI7e8DnW6dpUHevZSU8ddfsNHwwTk5ygYUs/edit?usp=sharing)
+- [Using Apus Engine](manual/using_the_engine.md) — a starting point for application developers.
+- [Engine manual](manual/README.md) — available chapters and API guides.
+- [Demo inventory](demo/demo_inventory.md).
+- [Platform build notes](platform/README.md) and [macOS application bundles](platform/BUILDING_BUNDLES.md).
+- Migrating from Engine 4 — [engine changes](engine_changes.md) and [Base library changes](Base/engine5_changes.md).
+- [Engine 5 roadmap](engine5_feature_roadmap.md).
 
----
-
-### 🚧 Engine 5 — in development
-
-`engine5` is a major refactoring of the entire codebase. **APIs may still change.** Preview snapshots are published as [pre-releases](https://github.com/Cooler2/ApusGameEngine/releases); coming from engine4, see the migration guides [`engine_changes.md`](engine_changes.md) (engine) and [`Base/engine5_changes.md`](Base/engine5_changes.md) (Base library).
-
-What's being worked on is tracked in [engine5_feature_roadmap.md](engine5_feature_roadmap.md). Current highlights:
-
-- New foundation library (`Apus.Core`, `Apus.Strings`, `Apus.Conv`, `Apus.Log`, `Apus.Threads`, …) replacing the monolithic legacy `Apus.Common`
-- OpenGL core profile pipeline with a GL 3.3 desktop baseline and a shared GLES 3.0 mobile path
-- CSS-like style system for UI (declarative, inherited, state-aware)
-- Geometry library overhaul: single-precision first, spatial primitives, intersection and culling tests
-- Multi-window support with runtime DPI changes
-- Robot API for automated testing and tooling integration (file-based protocol, UI introspection, screenshot/pixel commands)
-- CI coverage on Windows, Linux and macOS arm64 (GitHub Actions)
-- Modernized demo suite, including the touch-oriented `TouchDemo` used for mobile bring-up
-
-Build notes and platform-specific tooling live under [`platform/`](platform/). The engine5 manual is being written - see [`manual/README.md`](manual/README.md) for the published chapters; detailed implementation status is in the [feature roadmap](engine5_feature_roadmap.md).
-
-#### Known limitations
-
-- Skeletal 3D models (`Model3D`, IQM/AEM loaders) are not migrated yet - see [`legacy/`](legacy/README.md). Static meshes and OBJ work.
-- Some old demos do not build yet - they are kept in [`demo/legacy/`](demo/legacy/README.md).
-- The WebP decoder is not bundled for macOS and iOS.
-- UI widget colors are only partly themeable (the style system is in progress).
-
----
-
-License: BSD-3 — see `license.txt`; third-party components and their notices
-are indexed in `THIRD-PARTY.md`  
-VK group: https://vk.com/apusgameengine
+[License](license.txt) · [Third-party notices](THIRD-PARTY.md) · [VK community](https://vk.com/apusgameengine)
