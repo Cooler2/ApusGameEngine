@@ -1,96 +1,50 @@
 ﻿# Demo Inventory
 
-Date: 2026-03-20 (last revised 2026-08-31)
+Last reviewed 2026-12-19. The [Demo Plan](demo_plan.md) describes the agreed target layout and project consolidation.
 
-Relevance categories:
-- `engine5` - active and maintained demo path for the current engine5 branch.
-- `engine4` - working demo on the older stack (partly using old modules/API).
-- `legacy` - historical testbed, mainly useful as reference/archive.
-- `scaffold` - incomplete demo or project template skeleton.
+## Active projects
 
-## Build status (FPC 3.2.2, Win64, 2026-08-31)
+All 23 active projects were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
 
-Checked by building every demo with FPC (today: `build.cmd <Name>` / `./build.sh <Name>`),
-plus `legacy/EngineTest` by hand. Relevance
-above says how current a demo is *meant* to be; this table says whether it
-compiles today.
+Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh <Name>` on Linux and macOS. CI builds the active projects through these same scripts.
 
-Builds (21): `01-Scenes`, `AdvTex`, `Draw2D`, `InputDemo`, `MeshLab`, `MultiWindow`,
-`Networking`, `NormalMap`, `ProjectTemplate`, `ShadowMap`, `Simple3D`,
-`SimpleDemo`, `SoundDemo`, `StyleDemo`, `TextDemo`, `TouchDemo`, `Tweenings`,
-`UI`, `UIScaleDPI`, `UILab`, `VertexBuffer`.
-
-CI compiles every folder in `demo/` that has a project file, on Linux, Windows and
-macOS (`demo-build` job and `tests/macos_smoke.sh`, both through `build.sh`/`build.cmd`),
-so a demo is in CI simply by living in `demo/`. When a demo below builds again, move it
-back from `demo/legacy/` to `demo/`.
-
-Broken (8) - all of them still sit on the retired foundation modules. They live in
-`demo/legacy/` (see `demo/legacy/README.md`) until they are migrated:
-
-| Demo | Blocker |
+| Demo | What it demonstrates |
 |---|---|
-| `legacy/Billboards` | uses the retired `Apus.CrossPlatform` |
-| `legacy/Borderless` | uses the retired `Apus.CrossPlatform` |
-| `legacy/CharAnimation` | blocked by the engine, not the demo: `Apus.Engine.Model3D` still uses `Apus.Common` |
-| `legacy/ControllerDemo` | uses the retired `Apus.Common` |
-| `legacy/EngineTest` | uses the retired `Apus.Common` (legacy demo) |
-| `legacy/NinePatch` | uses the retired `Apus.Common` |
-| `legacy/Particles` | uses the retired `Apus.Common` |
-| `legacy/Shaders` | uses the retired `Apus.CrossPlatform` |
+| [ProjectTemplate](ProjectTemplate) | Minimal application skeleton with an Exit button; starting point for a new project. |
+| [SimpleDemo](SimpleDemo) | App and scene setup, simple drawing, particles, text and UI. |
+| [01-Scenes](01-Scenes) | Scene switching, transitions, window scenes, shadow/blur and signals. |
+| [Tweenings](Tweenings) | Smooth animated movement with interrupted transitions. |
+| [Draw2D](Draw2D) | Drawing primitives, fills and gradients, textures and image helpers, particles, nine-patch, clipping and blending. |
+| [TextDemo](TextDemo) | Text rendering and layout, bitmap/vector fonts, Unicode, SML, metrics, links, cache, effects and fit/wrap. |
+| [UILab](UILab) | Row/flexbox/grid layout, states, input, scroll, hints, table, file dialog and light/dark themes. |
+| [UI](UI) | Widgets, disabled styles, hit testing, color picker, sliders, menus and actions. |
+| [StyleDemo](StyleDemo) | Style states and tokens, themed boxes, runtime style editor and customization. |
+| [UIScaleDPI](UIScaleDPI) | DPI-aware UI scaling and application zoom, reflow and dialogs. |
+| [MultiWindow](MultiWindow) | Main and tool windows, shared font-size diagnostics. |
+| [WindowFrame](WindowFrame) | System/custom frame policies, window controls, fullscreen and close confirmation. |
+| [InputDemo](InputDemo) | Keyboard/mouse events and polling, high-rate trace and input diagnostics. |
+| [TouchDemo](TouchDemo) | Drag a sprite with a finger or mouse; minimal mobile application and bundled resource example. |
+| [Simple3D](Simple3D) | Camera, transforming meshes, OBJ, procedural geometry and PNG/WebP textures. |
+| [MeshLab](MeshLab) | Procedural shape gallery, mesh sections, 32-bit indices and debug geometry. |
+| [ModelMaterials](ModelMaterials) | Static AEM, PBR materials, cutout shadows and CPU/GPU resource preparation. |
+| [NormalMap](NormalMap) | Tangent-space normal mapping, generated materials, camera and light controls. |
+| [ShadowMap](ShadowMap) | Depth-map/main rendering passes, shadow sampling and Runtime Tuner. |
+| [VertexBuffer](VertexBuffer) | Procedural surface mesh, repeated draws, approximately one million triangles per frame. |
+| [AdvTex](AdvTex) | Mipmaps, texture filtering, texture arrays, DDS/S3TC, partial updates and direct texture access. |
+| [Networking](Networking) | Multi-process HTTP game server/client with login and a local chat. |
+| [SoundDemo](SoundDemo) | SDL_mixer sample, music and file playback, groups and scripted audio checks. |
 
-## 1. Core Validation Demos (highest priority)
+## Legacy projects
 
-| Demo | What it demonstrates / tests | Relevance |
-|---|---|---|
-| `SimpleDemo` | Core end-to-end engine demo (App/Scene/UI/particles/config), frequent smoke/runtime testbed. | `engine5` |
-| `01-Scenes` | Scene lifecycle and scene switching, transition effects, modal/window scenes, UI signals. | `engine5` |
-| `UIScaleDPI` | DPI-aware UI scaling (`actualScale=dpiScale*userZoom`), runtime DPI test vehicle. | `engine5` |
-| `VertexBuffer` | Low-level mesh/vertex-buffer rendering, stress path for 3D draw pipeline. | `engine5` |
-| `Simple3D` | Basic 3D pipeline: meshes (`OBJ`), camera, transforms, textures. | `engine5` |
-| `NormalMap` | R-06 prototype: local tangent-space normal-map shader, generated materials, orbit camera/light diagnostics. | `engine5` |
-| `Draw2D` | Full gallery of 2D primitive drawing (`Line/Polyline/Polygon/Rect/RRect/RoundRect/Fill*/Gradient/TexturedRect`) in a standalone modern demo. | `engine5` |
-| `InputDemo` | Input diagnostics in low-level style: overview, keyboard/mouse deep views, high-rate mouse trace, polling vs events, stress counters. | `engine5` |
-| `Networking` | R-27 chat demo: `HttpGameClient` against an in-process `HttpGameServer` over loopback. Advanced login, batched POST send, long-poll comet receive; typed lines round-trip client→server→broadcast→client. | `engine5` |
+These are historical projects awaiting migration or removal. They depend on retired APIs and are excluded from the active demo builds.
 
-## 2. UI and Gameplay Framework Demos
-
-| Demo | What it demonstrates / tests | Relevance |
-|---|---|---|
-| `UI` | UI widgets, layouts, and interactions; primary UI showcase on the old path. | `engine4` |
-| `legacy/NinePatch` | Nine-patch rendering and stress checks for UI size/scaling behavior. | `engine4` |
-| `Tweenings` | Tweening API: click-to-move animation, basic interpolation/easing verification. | `engine5` |
-| `legacy/Borderless` | Borderless/resizable window mode plus basic UI (exit button). | `engine4` |
-
-## 3. Graphics and Rendering Feature Demos
-
-| Demo | What it demonstrates / tests | Relevance |
-|---|---|---|
-| `legacy/Particles` | Particle scenarios (basic/galaxy/soft), 2D/3D particles and effects. | `engine4` |
-| `legacy/Shaders` | Shader rendering checks (including round-rect/custom shader snippets). | `engine4` |
-| `AdvTex` | Texture assets: manual mip levels under the three filters, texture array with a custom shader, compressed texture from DDS (S3TC), direct upload/fill. Migrated to the foundation API in B-10; declares a fixed canvas and self-checks the direct-access panel by reading the frame back. | `engine5` |
-| `legacy/Billboards` | 3D billboards, camera/zoom behavior, sprite rendering in 3D space. | `engine4` |
-| `legacy/CharAnimation` | Loading/rendering animated character (`IQM`), basic 3D character pipeline. | `engine4` |
-| `ShadowMap` | 3D scene with shadow map pass, custom shader files, and OBJ geometry loaded through the engine5 `TGpuMesh` path. | `engine5` |
-
-## 4. Platform and Subsystem Demos (specialized)
-
-| Demo | What it demonstrates / tests | Relevance |
-|---|---|---|
-| `legacy/ControllerDemo` | Gamepad/joystick input, SDL platform path, UI navigation from controller. | `engine4` |
-| `SoundDemo` | Console audio-system check (backend selection, music/samples, SOUND signals). Migrated to the foundation API in R-28; script mode runs headless in CI. Audio backends are opt-in, so it builds with `-dSDLMIX`. | `engine5` |
-
-## 5. Incomplete / Transitional / Historical (lowest priority)
-
-| Demo | What it demonstrates / tests | Relevance |
-|---|---|---|
-| `MultiWindow` | Multi-window support (R-02): main window + tool windows, `AddWindow`/window-scene flow. | `engine5` |
-| `ProjectTemplate` | Minimal starter project skeleton (window + simple scene + Exit button). Updated 2026-08-31: current API, R-31 surface presets, Lazarus project added. | `engine5` |
-| `legacy/EngineTest` | Large old set of manual graphics/resource tests (many modes, includes deprecated API paths). | `legacy` |
-
-## Classification notes
-
-- `engine5` status was assigned to demos explicitly tracked as active in `Work/engine_work_ahead.md` (for example `SimpleDemo`, `01-Scenes`, `VertexBuffer`, `MultiWindow`, `UIScaleDPI`) and/or used as current test vehicles.
-- Most remaining demos still sit on older API layers (`Apus.Common`, `Apus.CrossPlatform`) and were marked `engine4`.
-- `EngineTest` is marked `legacy` because it is a historical monolithic test program with deprecated branches.
-- `ProjectTemplate` is deliberately minimal (a copy-and-go skeleton, not a feature showcase), but it is kept on the current API and must compile at all times - it is the first thing a new project is copied from.
+| Demo | Topic |
+|---|---|
+| [Billboards](legacy/Billboards) | Camera-oriented sprites in 3D. |
+| [Borderless](legacy/Borderless) | Borderless, resizable window. |
+| [CharAnimation](legacy/CharAnimation) | Skeletal IQM animation; awaits the native animated model pipeline. |
+| [ControllerDemo](legacy/ControllerDemo) | Controllers, gamepad and joystick input. |
+| [EngineTest](legacy/EngineTest) | Monolithic historical rendering and resource checks. |
+| [NinePatch](legacy/NinePatch) | Nine-patch drawing and stress cases. |
+| [Particles](legacy/Particles) | 3D, galaxy and soft particles. |
+| [Shaders](legacy/Shaders) | Custom shader and shape drawing experiments. |
