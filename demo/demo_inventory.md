@@ -4,7 +4,7 @@ Last reviewed 2026-12-20. The [Demo Plan](demo_plan.md) describes the agreed tar
 
 ## Active projects
 
-The 23 projects active at the start of the review were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. The first revision package replaced SimpleDemo with HelloEngine and reworked Scenes and Tweenings; all three were rebuilt and exercised on Win64 FPC. The UI consolidation brought the active suite to 22 projects: UILab and StyleDemo were rebuilt and exercised on Win64 FPC. WindowLab replaced MultiWindow, UIScaleDPI and WindowFrame, bringing the active suite to 20 projects. Its native Windows and SDL configurations were rebuilt and exercised with FPC Win64. InputDemo absorbed ControllerDemo and was tested with native input, SDL and virtual SDL controllers. SoundDemo now has a graphical showcase and retains its console scripts. Both paths were exercised on Win64 with the SDL dummy audio driver. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
+The 23 projects active at the start of the review were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. The first revision package replaced SimpleDemo with HelloEngine and reworked Scenes and Tweenings; all three were rebuilt and exercised on Win64 FPC. The UI consolidation brought the active suite to 22 projects: UILab and StyleDemo were rebuilt and exercised on Win64 FPC. WindowLab replaced MultiWindow, UIScaleDPI and WindowFrame, bringing the active suite to 20 projects. Its native Windows and SDL configurations were rebuilt and exercised with FPC Win64. InputDemo absorbed ControllerDemo and was tested with native input, SDL and virtual SDL controllers. SoundDemo now has a graphical showcase and retains its console scripts. Both paths were exercised on Win64 with the SDL dummy audio driver. MeshLab focus framing, MeshStress (formerly VertexBuffer), PBR shadow cascades and nested render targets were rebuilt and exercised on Win64. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
 
 Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh <Name>` on Linux and macOS. CI builds the active projects through these same scripts. To enable audio in HelloEngine, add `-dSDLMIX` to the build command (requires SDL2_mixer). On Windows, build InputDemo with `build.cmd InputDemo -dSDL` to exercise controllers and gamepad navigation. SoundDemo enables SDL2_mixer through its project build.cfg. Launch without arguments for the GUI, add `-console` for interactive commands, or pass a sequence of commands and delays for scripted audio checks.
 
@@ -22,12 +22,12 @@ Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh
 | [InputDemo](InputDemo) | Eight screens for keyboard/mouse events and polling, high-rate trace, controller state, and automatic/custom D-pad navigation. |
 | [TouchDemo](TouchDemo) | Drag a sprite with a finger or mouse; minimal mobile application and bundled resource example. |
 | [Simple3D](Simple3D) | Camera, transforming meshes, OBJ, procedural geometry and PNG/WebP textures. |
-| [MeshLab](MeshLab) | Procedural shape gallery, mesh sections, 32-bit indices and debug geometry. |
+| [MeshLab](MeshLab) | Procedural shape gallery, bounds-based focus camera, mesh statistics, sections, 32-bit indices and debug geometry. |
 | [ModelMaterials](ModelMaterials) | Static AEM, PBR materials, cutout shadows and CPU/GPU resource preparation. |
 | [NormalMap](NormalMap) | Tangent-space normal mapping, generated materials, camera and light controls. |
-| [ShadowMap](ShadowMap) | Depth-map/main rendering passes, shadow sampling and Runtime Tuner. |
-| [VertexBuffer](VertexBuffer) | Procedural surface mesh, repeated draws, approximately one million triangles per frame. |
-| [AdvTex](AdvTex) | Mipmaps, texture filtering, texture arrays, DDS/S3TC, partial updates and direct texture access. |
+| [ShadowMap](ShadowMap) | Single-map rendering passes, 1–3 PBR shadow cascades, PCF and edge blending, Runtime Tuner. |
+| [MeshStress](MeshStress) | Three tessellation presets, 1–64 repeated mesh draws, triangle counts, FPS/frame time and VSync. |
+| [AdvTex](AdvTex) | Mipmaps, texture filtering, texture arrays, DDS/S3TC, partial updates, nested render targets and viewport restoration. |
 | [Networking](Networking) | Multi-process HTTP game server/client with login and a local chat. |
 | [SoundDemo](SoundDemo) | Music formats and loop points, sample volume/pan/pitch, grouped file playback with ducking, procedural sound and console scripts. |
 

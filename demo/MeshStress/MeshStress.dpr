@@ -1,7 +1,7 @@
-program VertexBuffer;
+﻿program MeshStress;
  uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
-  VertexBufferApp in 'VertexBufferApp.pas';
+  MeshStressApp in 'MeshStressApp.pas';
 
 
 begin

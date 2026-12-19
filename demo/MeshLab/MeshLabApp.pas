@@ -1,7 +1,6 @@
-// MeshLab — visual validation stand for R-19 (SoA TMesh/TGpuMesh) and R-20
-// (MeshShapes procedural generators).
+﻿// MeshLab — procedural shapes, custom mesh layouts, sections and debug geometry.
 //
-// All shapes are laid out on a grid on the ground (XZ... no, XY plane, Z-up):
+// All shapes are laid out on a grid on the XY plane (Z-up):
 // the R-20 generator gallery (Box/Cylinder/Cone/Tube/Plane/Octasphere/UVSphere
 // + an Append-built Arrow) plus the original R-19 regression set (lit cube,
 // textured quad, multi-section row), all drawn through TGpuMesh via the
@@ -68,7 +67,7 @@ type
     floorGpu:TGpuMesh;
     spin:single;
     cameraYaw,cameraPitch:single;
-    overviewDist,focusDist:single;
+    overviewDist,focusZoom:single;
     overview:boolean;
     selCol,selRow:integer;
     camTargetCur,camTargetGoal:TVec3;
@@ -252,8 +251,9 @@ constructor TMainScene.Create;
   // navigation tracks the on-screen movement
   cameraYaw:=-Pi/2;
   cameraPitch:=0.5;
-  overviewDist:=24;
-  focusDist:=5;
+  overviewDist:=30;
+  focusZoom:=1;
+  camTargetCur:=Vec3(0,2.4,0.3);
   camDistCur:=overviewDist;
   overview:=true;
   showDebug:=true;
@@ -318,9 +318,9 @@ procedure TMainScene.InitGfx;
   AddItem('UVSphere (hemisphere)',MeshShapes.UVSphere(16,8,0,2*Pi,0,Pi/2,1,true),gikLitTextured,3,1);
 
   // R-19 regression set
-  AddItem('R-19 cube',BuildLitCube,gikLit,0,2);
-  AddItem('R-19 quad',BuildTexQuad,gikUnlitTextured,1,2);
-  AddItem('R-19 multi-section',BuildMultiSectionRow,gikMultiSection,2,2);
+  AddItem('Colored cube',BuildLitCube,gikLit,0,2);
+  AddItem('Textured quad',BuildTexQuad,gikUnlitTextured,1,2);
+  AddItem('Multi-section mesh',BuildMultiSectionRow,gikMultiSection,2,2);
 
   // Arrow built via TMesh.Append (shaft + cone head) - preview of R-18 Arrow3D
   shaft:=MeshShapes.Cylinder(0.25,0.25,1.4,12,true);
@@ -355,11 +355,11 @@ procedure TMainScene.onMouseWheel(delta:integer);
   if overview then begin
    if delta>0 then overviewDist:=overviewDist/1.12;
    if delta<0 then overviewDist:=overviewDist*1.12;
-   overviewDist:=Clamp(overviewDist,14,36);
+   overviewDist:=Clamp(overviewDist,20,50);
   end else begin
-   if delta>0 then focusDist:=focusDist/1.12;
-   if delta<0 then focusDist:=focusDist*1.12;
-   focusDist:=Clamp(focusDist,2.5,9);
+   if delta>0 then focusZoom:=focusZoom/1.12;
+   if delta<0 then focusZoom:=focusZoom*1.12;
+   focusZoom:=Clamp(focusZoom,0.85,2.5);
   end;
  end;
 
@@ -386,31 +386,45 @@ function TMainScene.onKeyDown(key:TKey;scancode:integer;shift:byte):boolean;
 
 procedure TMainScene.Render;
  var
-  eye,target,pos:TVec3;
+  eye,target,pos,extent:TVec3;
+  bounds:TBox3;
+  fovAxis:TFovAxis;
   i,s,selIdx:integer;
-  statusText,hintText:String8;
-  titleH,lineH,gap,y1,y2,y3,panelW:integer;
+  statusText,hintText,meshText:String8;
+  titleH,lineH,gap,y1,y2,y3,y4,panelW:integer;
  begin
-  spin:=spin+0.006; // slow auto-rotation for a livelier view
+  spin:=Frac(CoreTime.Ticks/10000.0)*2*Pi; // independent of frame rate
 
   // camera target/distance fly smoothly toward the overview or the focused cell
   if overview then begin
-   camTargetGoal:=Vec3(0,0,0);
+   if showDebug then camTargetGoal:=Vec3(0,2.4,0.3)
+    else camTargetGoal:=Vec3(0,0,0.3);
    camDistGoal:=overviewDist;
   end else begin
+   selIdx:=FindItem(selCol,selRow);
    camTargetGoal:=GridPos(selCol,selRow);
-   camDistGoal:=focusDist;
+   if selIdx>=0 then begin
+    bounds:=items[selIdx].mesh.bounds;
+    camTargetGoal:=camTargetGoal+Vec3(0,0,bounds.Center.z);
+    // A conservative sphere encloses the rotating mesh around its local Z axis.
+    extent:=Vec3(Max(abs(bounds.min.x),abs(bounds.max.x)),
+      Max(abs(bounds.min.y),abs(bounds.max.y)),(bounds.max.z-bounds.min.z)/2);
+    camDistGoal:=extent.Length/sin(0.35)*focusZoom;
+   end else camDistGoal:=6*focusZoom;
   end;
   camTargetCur:=camTargetCur+(camTargetGoal-camTargetCur)*0.15;
   camDistCur:=camDistCur+(camDistGoal-camDistCur)*0.15;
 
   gfx.target.Clear($14181F,1);
 
-  target:=camTargetCur+Vec3(0,0,1.0);
-  eye:=Vec3(camTargetCur.x+camDistCur*cos(cameraPitch)*cos(cameraYaw),
-            camTargetCur.y+camDistCur*cos(cameraPitch)*sin(cameraYaw),
-            1.0+camDistCur*sin(cameraPitch));
-  transform.Perspective(0.95,0.2,100);
+  target:=camTargetCur;
+  eye:=target+Vec3(camDistCur*cos(cameraPitch)*cos(cameraYaw),
+                   camDistCur*cos(cameraPitch)*sin(cameraYaw),
+                   camDistCur*sin(cameraPitch));
+  // Keep the smaller dimension's FOV constant as the window aspect changes.
+  if window.canvasWidth>=window.canvasHeight then fovAxis:=TFovAxis.vertical
+   else fovAxis:=TFovAxis.horizontal;
+  transform.Perspective(0.95,fovAxis,0.2,100);
   transform.SetCamera(eye,target,Vec3(0,0,1000));
   gfx.SetCullMode(TCullMode.DrawCCW);
   gfx.target.SetDepthMode(TDepthTest.Less);
@@ -464,12 +478,20 @@ procedure TMainScene.Render;
   shader.DefaultTexMode;
   gfx.target.SetDepthMode(TDepthTest.Disabled);
   gfx.SetCullMode(TCullMode.DrawAll);
-  if overview then
-   statusText:='Overview: '+Conv.ToStr(length(items))+' shapes - press Tab to focus'
-  else begin
+  if overview then begin
+   statusText:='Overview: '+Conv.ToStr(length(items))+' shapes - Tab to focus';
+   meshText:='Floor: '+Conv.ToStr(floorGpu.vertexCount)+' vertices / 32-bit indices';
+  end else begin
    selIdx:=FindItem(selCol,selRow);
-   if selIdx>=0 then statusText:='Selected: '+items[selIdx].name+' - arrows to move, Tab - back to overview'
-    else statusText:='(empty cell) - arrows to move, Tab/Esc for overview';
+   if selIdx>=0 then begin
+    statusText:=items[selIdx].name+' - arrows to select, Tab for overview';
+    meshText:=Conv.ToStr(items[selIdx].gpu.vertexCount)+' vertices / '+
+     Conv.ToStr(items[selIdx].gpu.indexCount div 3)+' triangles / '+
+     Conv.ToStr(length(items[selIdx].mesh.sections))+' sections';
+   end else begin
+    statusText:='Empty cell - arrows to select, Tab for overview';
+    meshText:='';
+   end;
   end;
   hintText:='LMB: rotate    Wheel: zoom    B: debug shapes    L: rotate light';
 
@@ -478,14 +500,17 @@ procedure TMainScene.Render;
   gap:=lineH div 2; // every margin follows the font size
   y1:=gap*3;
   y2:=y1+titleH+gap;
-  y3:=y2+lineH+gap;
+  y3:=y2+titleH+gap;
+  y4:=y3+lineH+gap;
   panelW:=txt.Width(game.largerFont,'MeshLab gallery');
-  if txt.Width(game.defaultFont,statusText)>panelW then panelW:=txt.Width(game.defaultFont,statusText);
+  if txt.Width(game.largerFont,statusText)>panelW then panelW:=txt.Width(game.largerFont,statusText);
+  if txt.Width(game.defaultFont,meshText)>panelW then panelW:=txt.Width(game.defaultFont,meshText);
   if txt.Width(game.defaultFont,hintText)>panelW then panelW:=txt.Width(game.defaultFont,hintText);
-  draw.FillRect(gap,gap,gap*3+panelW,y3+lineH+gap,$C8141A24);
+  draw.FillRect(gap,gap,gap*3+panelW,y4+lineH+gap,$C8141A24);
   txt.Write(game.largerFont,gap*2,y1,$FFFFFFFF,'MeshLab gallery');
   txt.Write(game.largerFont,gap*2,y2,$FFE8C25A,statusText);
-  txt.Write(game.defaultFont,gap*2,y3,$FFA8B4C4,hintText);
+  txt.Write(game.defaultFont,gap*2,y3,$FFDDE7F4,meshText);
+  txt.Write(game.defaultFont,gap*2,y4,$FFA8B4C4,hintText);
   inherited;
  end;
 

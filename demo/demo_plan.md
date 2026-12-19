@@ -32,7 +32,7 @@ for the projects currently available in the repository.
 | TextDemo | TextDemo | Retain the ten screens and give the vector font a self-contained resource path. |
 | UILab (absorbed UI) | UILab | Eleven pages including labels, sliders, UI windows, deep hit testing, color picker, menus and actions. Implemented. |
 | StyleDemo (absorbed UI disabled effects) | StyleDemo | Styles, themes, transitions, runtime editor, disabled-control styling and paired live/reference sketches on separate pages. Implemented. |
-| MeshLab | MeshLab | Procedural shapes, layout and section binding, large index buffers and debug geometry. Improve camera framing. |
+| MeshLab | MeshLab | Procedural shapes, layout and section binding, large index buffers and debug geometry. Bounds-based focus camera and mesh statistics. Implemented. |
 | ModelMaterials | ModelMaterials | Static AEM, prepared materials and stock PBR with cutout shadows. |
 | InputDemo (absorbed ControllerDemo) | InputDemo | Eight screens covering keyboard/mouse diagnostics, raw and mapped controller input across four slots, and D-pad navigation over UI widgets and custom points. Implemented. |
 | TouchDemo | TouchDemo | Standalone mobile sample; retain Android and iOS packaging support. |
@@ -40,9 +40,9 @@ for the projects currently available in the repository.
 | SoundDemo | SoundDemo | Interactive music, sample and procedural playback, file groups and live channel controls. Console scripts retained. Implemented. |
 | Networking | Networking | Local HTTP game client/server chat with several client processes. |
 | NormalMap | NormalMap | Normal mapping, tangent calculation and material comparison. |
-| ShadowMap | ShadowMap | Shadow pass, cascaded PBR shadows and runtime light tuning. |
-| AdvTex | AdvTex | Texture filtering, mip levels, arrays, compressed textures and updates; add render-target example. |
-| VertexBuffer | MeshStress | Configurable mesh workload and FPS/frame-time display. |
+| ShadowMap | ShadowMap | Single-map pass, 1–3 PBR cascades with PCF and edge blending, and runtime light tuning. Implemented. |
+| AdvTex | AdvTex | Texture filtering, mip levels, arrays, compressed textures and updates; nested render targets with viewport verification. Implemented. |
+| MeshStress (formerly VertexBuffer) | MeshStress | 12K/48K/192K triangles per mesh, 1–64 repeated draws, FPS/frame-time and VSync display. Implemented. |
 
 ## Legacy projects
 
