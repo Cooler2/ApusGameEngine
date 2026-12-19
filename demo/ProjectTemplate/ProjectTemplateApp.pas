@@ -75,7 +75,7 @@ procedure TMainScene.Load; // This is called from the launch thread, no draw cal
  begin
   // Create a button
   btn:=TUIButton.Create(100,32,UI,'Main\Close').Setup('Exit');
-  btn.SetPos(UI.width/2,UI.height/2,pivotCenter);
+  btn.Center;
   btn.hint:='Press this button to exit';
 
   // Link the button click signal to the engine termination signal

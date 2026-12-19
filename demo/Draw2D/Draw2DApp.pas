@@ -100,16 +100,16 @@ const
   BLOCK_GAP=10;
 
 SCREEN_TITLES:array[0..SCREEN_COUNT-1] of string=(
-  'Lines && Paths',
-  'Rects && Rounded',
-  'Fill && Gradients',
-  'Triangles && Shading',
-  'TexturedRect && UV',
+  'Lines & Paths',
+  'Rects & Rounded',
+  'Fill & Gradients',
+  'Triangles & Shading',
+  'TexturedRect & UV',
   'Combined Playground',
   'Image Helpers',
-  'Particles && Band',
+  'Particles & Band',
   'NinePatch',
-  'Clipping && Blend'
+  'Clipping & Blend'
 );
 
 SCREEN_HINTS:array[0..SCREEN_COUNT-1] of string=(
@@ -979,8 +979,8 @@ begin
   // Valid Z range in 2D default view: NDC_z = -z, so z must be in [-1..1].
   // With depth test: inner rect (z=0.5, closer) drawn first, stays visible
   // even though outer rect (z=-0.5, farther) is drawn second.
-  gfx.target.ClearDepth(1.0);
   gfx.target.SetDepthMode(TDepthTest.Less,TDepthWrite.On);
+  gfx.target.ClearDepth(1.0);
   draw.SetZ(0.5);  // closer to camera
   draw.FillRRect(cx-S(38),cy-S(38),cx+S(38),cy+S(38),$FFE8F4FF,S(10));
   draw.SetZ(-0.5); // farther from camera — drawn 2nd but can't cover the closer rect

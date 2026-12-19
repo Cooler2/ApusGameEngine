@@ -47,6 +47,7 @@ var
 begin
   if clientScene=nil then exit;
   if not EventOfClass(event,'NET\Conn3',sub) then exit;
+  sub:=sub.ToUpper;
 
   if sub='CONNECTED' then begin
     clientScene.connState:='connected (authorizing...)';
@@ -55,7 +56,7 @@ begin
   end;
   if sub='LOGGED' then begin
     clientScene.myUserID:=integer(tag);
-    clientScene.connState:='logged in as '+clientScene.myLogin+' (uid '+IntToStr(integer(tag))+')';
+    clientScene.connState:='logged in (uid '+IntToStr(integer(tag))+')';
     clientScene.AddFeed(COL_LOG_CLI,'authorized -> uid '+IntToStr(integer(tag))+'; polling (comet)');
     clientScene.AddFeed(COL_CHAT_SYS,'Connected. Type a message and press Enter.');
     exit;
@@ -180,8 +181,7 @@ var w,h,by,bh,panelTop,inputTop:integer; inner:TRect; caret,vis:String8;
 begin
   w:=window.canvasWidth; h:=window.canvasHeight;
   gfx.target.Clear(COL_BG);
-  DrawHeader('Apus Networking Demo  Client',
-    'Type a line + Enter: it round-trips client -> server -> broadcast -> all clients.');
+  DrawHeader('Network client','Type a message and press Enter.');
   DrawStatus('client '+myLogin+': '+connState, connState.Contains('logged'));
 
   // connect/disconnect row

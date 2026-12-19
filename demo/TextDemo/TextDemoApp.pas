@@ -103,13 +103,13 @@ const
     'Overview',
     'Write Family',
     'Alignment',
-    'Styles && Hinting',
-    'Measure && Links',
-    'Block && Cache',
-    'Unicode && Complex',
-    'Metrics && Scale',
+    'Styles & Hinting',
+    'Measure & Links',
+    'Block & Cache',
+    'Unicode & Complex',
+    'Metrics & Scale',
     'Text Effects',
-    'Wrap && Fit'
+    'Wrap & Fit'
   );
 
   SCREEN_HINTS:array[0..SCREEN_COUNT-1] of string=(
@@ -415,7 +415,7 @@ begin
 
   // 0) Raster baseline/align
   r:=GridCell(area,0,0,3,2,S(BLOCK_GAP));
-  DrawBlock(r,'Raster: Baseline && Align',innerR);
+  DrawBlock(r,'Raster: Baseline & Align',innerR);
   leftX:=innerR.Left+S(12);
   rightX:=innerR.Right-S(12);
   anchorX:=rightX-1;
@@ -431,7 +431,7 @@ begin
 
   // 1) Vector baseline/align
   r:=GridCell(area,1,0,3,2,S(BLOCK_GAP));
-  DrawBlock(r,'Vector: Baseline && Align',innerR);
+  DrawBlock(r,'Vector: Baseline & Align',innerR);
   leftX:=innerR.Left+S(12);
   rightX:=innerR.Right-S(12);
   anchorX:=rightX-1;
@@ -478,7 +478,7 @@ begin
 
   // 5) Runtime and FT status
   r:=GridCell(area,2,1,3,2,S(BLOCK_GAP));
-  DrawBlock(r,'Runtime && FreeType Status',innerR);
+  DrawBlock(r,'Runtime & FreeType Status',innerR);
   if vectorFontLoaded then srcV:='loaded' else srcV:='fallback';
   if rasterFontLoaded then srcR:='loaded' else srcR:='fallback';
   txt.Write(bodyFont,innerR.Left+S(10),innerR.Top+S(28),$FFE5EDF7,'Raster font: '+rasterFontName+' ('+srcR+')',taLeft,toAddBaseline);

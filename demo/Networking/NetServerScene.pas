@@ -161,8 +161,7 @@ var w,h,top,btnTop,playersBottom,y,rowH,i:integer; inner:TRect;
 begin
   w:=window.canvasWidth; h:=window.canvasHeight;
   gfx.target.Clear(COL_BG);
-  DrawHeader('Apus Networking Demo  Server',
-    'Loopback game server. Press C or click "Launch client" to start more clients.');
+  DrawHeader('Network server','Press C or click Launch client.');
   DrawStatus('127.0.0.1:'+IntToStr(SERVER_PORT)+'   '+connState+
     '   online: '+IntToStr(server.OnlineCount), connState='listening');
 

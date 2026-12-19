@@ -183,6 +183,7 @@ procedure TMainScene.CreateUI;
   lab:=TUILabel.Create(300,CAPTION_H,captionRow).Setup('Window frame demo');
   lab.shape:=TUIShape.shapeEmpty;
   lab.SetPos(3*MENU_W,0);
+  lab.style.SetAttr('color','#EEE');
   WindowButton('X',0,CloseClick);
   WindowButton('[ ]',1,MaximizeClick);
   WindowButton('_',2,MinimizeClick);
@@ -196,11 +197,13 @@ procedure TMainScene.CreateUI;
   FrameButton('Fullscreen',3,FullscreenClick);
   askBox:=TUICheckBox.Create(220,32,box).Setup('Ask before closing',askOnClose);
   askBox.SetPos(box.clientWidth/2,20+4*44,pivotTopCenter);
+  askBox.style.SetAttr('color','#EEE');
   askBox.linkedToggled:=@askOnClose;
 
   status:=TUILabel.Create(frameWnd.clientWidth-24,24,frameWnd).Setup('');
   status.SetPos(12,frameWnd.clientHeight-4,pivotBottomLeft);
   status.SetAnchors(0,1,1,1);
+  status.style.SetAttr('color','#EEE');
  end;
 
 procedure TMainScene.Render;

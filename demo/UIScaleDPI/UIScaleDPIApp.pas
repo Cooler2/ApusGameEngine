@@ -102,7 +102,7 @@ implementation
 procedure TMainApp.SetupApplication;
 begin
   inherited;
-  appSetup.title:='Apus Engine: UI Scale && DPI Demo';
+  appSetup.title:='Apus Engine: UI Scale & DPI Demo';
   requestBackend.graphicsAPI:=gaOpenGL2;
   windowSetup.resizable:=true;
 end;
@@ -165,9 +165,9 @@ procedure TMainScene.Load;
   toolbar.styleInfo:='fill:FF484848';
   toolbar.SetPaddings(8,4,8,4);
 
-  TUILabel.Create(200,28,toolbar).Setup('Image Viewer');
+  TUILabel.Create(200,28,toolbar).Setup('Image Viewer').style.SetAttr('color','#EEE');
 
-  TUIButton.Create(90,24,toolbar,'TestDlgBtn').Setup('Test Dialog');
+  TUIButton.Create(90,24,toolbar,'TestDlgBtn').Setup('Test Dialog').SetPos(210,0);
 
   SetLength(zoomItems,7);
   zoomItems[0]:='75%';  zoomItems[1]:='85%';  zoomItems[2]:='100%';
@@ -177,9 +177,9 @@ procedure TMainScene.Load;
   combo.SetAnchors(1,0,1,0);
   combo.curItem:=2; // 100%
 
-  TUILabel.Create(50,24,toolbar).Setup('Zoom:').
-   SetPos(toolbar.clientWidth-96,4,pivotTopRight).
-   SetAnchors(1,0,1,0);
+  lab:=TUILabel.Create(50,24,toolbar).Setup('Zoom:');
+  lab.SetPos(toolbar.clientWidth-96,4,pivotTopRight).SetAnchors(1,0,1,0);
+  lab.style.SetAttr('color','#EEE');
 
   // === Status bar ===
   statusBar:=TUIElement.Create(-1,24,UI,'StatusBar');
@@ -189,6 +189,7 @@ procedure TMainScene.Load;
   statusBar.SetPaddings(10,3,10,3);
 
   statusLabel:=TUILabel.Create(-1,18,statusBar,'StatusText').Setup('');
+  statusLabel.style.SetAttr('color','#EEE');
 
   // === Content area with scroll ===
   content:=TUIElement.Create(-1,-1,UI,'Content');

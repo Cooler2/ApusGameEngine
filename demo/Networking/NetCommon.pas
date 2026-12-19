@@ -199,7 +199,7 @@ var w:integer;
 begin
   w:=window.canvasWidth;
   draw.FillRect(0,0,w,S(58),COL_HEADER);
-  txt.Write(titleFont,S(16),S(12),COL_WHITE,title,taLeft,toAddBaseline);
+  txt.Write(titleFont,S(16),S(12),COL_WHITE,txt.FitText(titleFont,title,w-S(32)),taLeft,toAddBaseline);
   txt.Write(smallFont,S(16),S(40),COL_DIM,txt.FitText(smallFont,subtitle,w-S(32)),taLeft,toAddBaseline);
 end;
 
