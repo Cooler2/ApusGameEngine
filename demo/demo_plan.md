@@ -36,7 +36,7 @@ for the projects currently available in the repository.
 | ModelMaterials | ModelMaterials | Static AEM, prepared materials and stock PBR with cutout shadows. |
 | InputDemo, legacy/ControllerDemo | InputDemo | Keyboard, mouse and input events, polling and diagnostics; add controller/gamepad and navigation examples. |
 | TouchDemo | TouchDemo | Standalone mobile sample; retain Android and iOS packaging support. |
-| MultiWindow, UIScaleDPI, WindowFrame, legacy/Borderless | WindowLab | Tool windows, frame policies, resize/fullscreen, close confirmation, DPI and user zoom. Keep font-scale probes as a diagnostic case. |
+| WindowLab (absorbed MultiWindow, UIScaleDPI, WindowFrame and legacy/Borderless) | WindowLab | Four pages for tool windows, frame policies and close confirmation, DPI/zoom and font probes. Implemented. |
 | SoundDemo | SoundDemo | Interactive GUI for music, samples and control; retain console script mode for CI. |
 | Networking | Networking | Local HTTP game client/server chat with several client processes. |
 | NormalMap | NormalMap | Normal mapping, tangent calculation and material comparison. |
@@ -46,7 +46,7 @@ for the projects currently available in the repository.
 
 ## Legacy projects
 
-- Remove Borderless, NinePatch and ControllerDemo after their relevant examples have been transferred and verified.
+- Borderless was replaced by the custom-frame scenario in WindowLab. Remove NinePatch and ControllerDemo after their relevant examples have been transferred and verified.
 - Distribute remaining useful EngineTest scenarios to current demos and tests, then remove the monolithic project. Move the font resource used by TextDemo and TestTextFXStyle before removal.
 - Keep Billboards, Particles, Shaders and CharAnimation as archived references until the corresponding modern examples are developed.
 - The current video example is a placeholder with its playback code commented out.

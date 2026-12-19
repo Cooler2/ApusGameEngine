@@ -4,14 +4,13 @@ These demos predate engine5 and do not compile yet. Each one waits for migration
 engine5 foundation API; until then they are kept here as reference, not as working examples.
 
 The blocker of each demo is listed in [`../demo_inventory.md`](../demo_inventory.md)
-("Build status" section). Most of them still use the retired `Apus.Common` /
+("Legacy projects" section). Most of them still use the retired `Apus.Common` /
 `Apus.CrossPlatform` units; `CharAnimation` is blocked by the engine itself (skeletal models,
 see [`../../legacy/README.md`](../../legacy/README.md)).
 
 | Demo | Topic |
 |---|---|
 | `Billboards` | 3D billboards, camera/zoom |
-| `Borderless` | borderless/resizable window |
 | `CharAnimation` | animated IQM character |
 | `ControllerDemo` | gamepad/joystick input |
 | `EngineTest` | large old set of manual graphics/resource tests |

@@ -1,11 +1,10 @@
-program UIScaleDPI;
+﻿program WindowLab;
  uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
-  UIScaleDPIApp in 'UIScaleDPIApp.pas';
-
+  WindowLabApp in 'WindowLabApp.pas';
 
 begin
- application:=TMainApp.Create;
+ application:=TWindowLabApp.Create;
  application.Prepare;
  application.Run;
  application.Free;

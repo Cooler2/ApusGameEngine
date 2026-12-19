@@ -60,7 +60,7 @@ Each demo is a small Pascal project showing a part of the engine. With FPC, buil
 | [MeshLab](demo/MeshLab), [ModelMaterials](demo/ModelMaterials) | Procedural meshes, OBJ, static AEM models, PBR materials and normal mapping |
 | [ShadowMap](demo/ShadowMap) | Shadow mapping and the runtime variable tuner |
 | [Scenes](demo/Scenes), [Tweenings](demo/Tweenings) | Scene transitions, modal windows and smooth value interpolation |
-| [MultiWindow](demo/MultiWindow), [UIScaleDPI](demo/UIScaleDPI) | Multiple windows and DPI-aware layouts |
+| [WindowLab](demo/WindowLab) | Multiple windows, custom frames and DPI-aware layouts |
 | [SoundDemo](demo/SoundDemo), [Networking](demo/Networking) | SDL_mixer audio and HTTP-based game client/server |
 
 | Draw2D — fills and gradients | ModelMaterials — PBR materials |
