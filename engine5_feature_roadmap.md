@@ -28,7 +28,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-12 | Graphics: Text + Streaming Buffers | planned | ~5% | Ring-buffer streaming, persistent text cache, profiling |
 | R-13 | Robot API Input Simulation | in-progress | ~90% | Virtual mouse and keyboard (holds, modifiers, text, ordered queue, physical-input isolation) checked by tests and Racing. `-ROBOT=VIRTUAL` starts without taking focus on native Windows (RQ-13). Left: `ui.focus`; SDL activation behavior is platform-dependent. Element-level shortcuts are optional |
 | R-14 | UI Widget Expansion | in-progress | ~20% | Table and file dialog shipped and accepted by PaintRaw. Edge resize and splitter landed (PaintRaw E-10), including resizable navigation and favorites/recent Places in the file dialog. Color picker shipped and checked in Racing (RQ-40). Value slider `TUISlider` shipped (2026-12-09, linear/log/cubic scale; first consumer: the R-42 tuner). Left: window frame via style boxes, table callbacks, panel stack and sidebar/dock host, Color Combo and other widget types |
-| R-15 | Demo Suite Restructuring | in-progress | ~65% | December 19: 23 demos initially audited; HelloEngine, Scenes, Tweenings, UI, WindowLab and InputDemo consolidation complete (20 active projects). Approved target in demo/demo_plan.md. Left: graphics improvements, GUI SoundDemo, legacy distribution, directory restructure and compiler/platform acceptance |
+| R-15 | Demo Suite Restructuring | in-progress | ~70% | December 20: 23 demos initially audited; introductory, UI, window and input examples consolidated, SoundDemo GUI complete (20 active projects). Approved target in demo/demo_plan.md. Left: graphics improvements, legacy distribution, directory restructure and compiler/platform acceptance |
 | R-16 | Console Modernization | in-progress | ~90% | Wheel scrolling and following the newest line landed with R-42. Left: runtime acceptance on native Windows and SDL (Enter/Escape already handled in `TUIEditBox.onKey`, title-bar DPI fixed) |
 | R-17 | 3D Game Architecture Probe | design | ~5% | Seam-ordered probe plan exists (`Work/R-17_probe_plan_seam_ordered.md`): realistic multiplicity, several cameras/passes/materials, inline baseline, written abstraction verdicts. Racing findings are input, not acceptance |
 | R-18 | Debug Draw Primitives (3D Gizmos) | in-progress | ~95% | `Apus.Engine.DebugDraw` with solid + line sets, `materialColor` tint, MeshLab showcase and NormalMap port committed and author-verified; demos build on Linux CI. Left: Delphi compile check. Follow-ups: unit-global GPU-mesh cache/session lifetime, multi-window and context recreation |
@@ -41,7 +41,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-25 | Immediate Mode GUI API Wrapper | design | ~5% | API design and acceptance checklist in `Work/R-25_immediate_mode_gui.md`; left: review, retained-backed ImUI MVP (identity/reuse/pruning), demo |
 | R-26 | Mouse/Pointer Input Pipeline Unification | done | 100% | Window-level mouse dispatch (single hit-test/frame), `TMoveKind`, capture-aware button delivery; mouse-side analogue of R-23 |
 | R-27 | Networking Demo + Server-Side Code (Astral Heroes server as base) | in-progress | ~85% | Stages A-D merged (2026-06-29): `Apus.HttpServer` (Base), `Apus.Engine.HttpGameServer`, loopback test in CI, multi-process `demo/Networking`; extraction/transport decisions recorded. Left: finalize the assessment write-up, demo acceptance and operational checks (loopback does not prove the 1000-connection envelope), optional real AH-server check |
-| R-28 | Audio Subsystem Activation | in-progress | ~65% | Level 1 on SDL2_mixer, file playback verbs, `sound:ISoundSystem`, loop points, pitch, procedural streams, click-free stop. Left: audibly smooth volume/pan slides (SDL: ~23 ms steps), music crossfade (needs miniaudio), GUI SoundDemo (T5), diagnostics and backend/platform capability map (T6) |
+| R-28 | Audio Subsystem Activation | in-progress | ~70% | Level 1 on SDL2_mixer, file playback, `sound:ISoundSystem`, loop points, pitch, procedural streams, click-free stop and GUI SoundDemo for the implemented capabilities. Left: audibly smooth volume/pan slides (SDL: ~23 ms steps), music crossfade and its GUI example (needs miniaudio), diagnostics and backend/platform capability map (T6) |
 | R-29 | macOS Desktop Support (SDL2/GL) | in-progress | ~95% | Base+demos on macOS CI, Original SimpleDemo via SDL2/OpenGL with Robot-API smoke (updated to HelloEngine; revalidation pending), distributable `.app` bundle, storage dirs out of the read-only bundle, `SIZE_CHANGED` handled. Left: Retina finding #1 (Linux HiDPI gating), real-hardware Retina/monitor-transfer acceptance, fullscreen/VSync/capture runtime checks (multi-window under R-02) |
 | R-30 | iOS Platform Support | in-progress | ~40% | Gate-zero compile+link half proven by `platform/ios/shell/` (FPC trunk static archive in Xcode target, SDL2 UIKit lifecycle, GLES 3.0); engine TouchDemo renders on the iOS Simulator (2026-07-12) as a bring-up checkpoint. Left: HiDPI drawable size, touch and text/IME input, lifecycle, orientation/safe area, clean launch/exit on a physical iPhone |
 | R-31 | Working Surface, Size & Orientation Model | in-progress | ~75% | **Schedule blocker (P1)**. Stages A (types+resolver+`tests/TestSurface`) and B (engine cutover, renames, registry) done, logical canvas (`canvasDPI` + `SetupLogicalCanvas`). Left: C (`FitPreviewWindow`, preview/CLI knobs), D (mobile safe area/orientation), runtime resize/fullscreen/DPI and device/preview acceptance; E (present shader, integer scale) on demand only |
@@ -303,7 +303,7 @@ Two tiers, not a version ladder:
 - Next (2026-11-01, `Work/R-05_drawers_rework.md`): the window frame through the shared style box path with a soft shadow (PaintRaw E-32 p. 3, E-39 p. 21; frame geometry agrees with the drag/resize zones of `GetAreaType`) as the first consumer of the drawer rework; a cell/row callback for `TUITable` (E-39 p. 17); a dialog request with roles in `MessageScene` (E-32 p. 6); an engine icon set (E-39 p. 20).
 
 ### [R-15] Demo Suite Restructuring
-- Status: in-progress (~65%) | Priority: P1 | Area: Tooling
+- Status: in-progress (~70%) | Priority: P1 | Area: Tooling
 - Value: Coherent, progressive demo suite for onboarding, API reference, and CI validation.
 - Done: `InputDemo`, `Draw2D`, `TextDemo` created and integrated.
 - 2026-12-19: audited all 23 active projects, reviewed the legacy examples and agreed the 20-project target suite. Fixed the ProjectTemplate DPI positioning, Networking event handling, Draw2D depth example and UI contrast issues. See [Demo Plan](demo/demo_plan.md) and [Demo Inventory](demo/demo_inventory.md).
@@ -317,7 +317,7 @@ Two tiers, not a version ladder:
   - [x] InputDemo merges keyboard/mouse diagnostics and ControllerDemo, including four device slots and D-pad navigation (verified Win64 native, SDL and virtual SDL devices).
   - [x] WindowLab combines MultiWindow, UIScaleDPI, WindowFrame and the legacy Borderless example (verified Win64 native and SDL).
   - [ ] MeshStress (VertexBuffer), cascaded shadows in ShadowMap and render-target examples in AdvTex.
-  - [ ] SoundDemo GUI with console-script compatibility.
+  - [x] SoundDemo GUI with console-script compatibility.
   - [ ] EngineTest fully distributed and removed
   - [ ] All demos compile FPC+Delphi; CI builds all
 - Plan: `demo/demo_plan.md`
@@ -475,7 +475,7 @@ Two tiers, not a version ladder:
   - [ ] A recorded decision on what (if anything) moves into the engine/Base, and where.
 
 ### [R-28] Audio Subsystem Activation
-- Status: in-progress (~65%) | Priority: **P1 — schedule blocker** | Area: Audio
+- Status: in-progress (~70%) | Priority: **P1 — schedule blocker** | Area: Audio
 - Working doc (authoritative for detail): `Work/R-28_audio_activation.md` — code inventory, backend landscape, decisions, plan T0–T8, status log.
 - Requirements (author, 2026-07-03): level 1 (the gate) = play samples and music as-is + volume control; level 2 = loops with loop points, fades and music crossfades, pitch, panning, live control of playing channels.
 - Backends: **SDL2_mixer** (`Apus.Engine.SoundSDL`) closed the gate and stays a maintained backend; **miniaudio** remains the strategic one (planned, not started); BASS 2.4 = optional alternative. Audio is opt-in: nothing is linked without `-dSDLMIX` (2026-08-31).
@@ -488,7 +488,7 @@ Two tiers, not a version ladder:
   - Click-free stops → done 2026-10-19 on SDL: an early stop and a fade to the stop ramp down per frame in the mixing; pause and the stop of `Mix_Music` music are still instant.
   - Procedural sound → done 2026-10-19: `PlayStream` (consumer request Racing RQ-3).
   - Music crossfades (all transition modes) → impossible on SDL by construction (one music stream): miniaudio.
-  - GUI `SoundDemo` (T5), diagnostics (T6) → open.
+  - GUI `SoundDemo` (T5) → available for the implemented SDL capabilities, with console scripts retained (2026-12-20). Crossfade controls depend on backend support. Diagnostics (T6) → open.
 - Ceiling of the SDL path: one music stream (no crossfade); pitch and panning for samples only, not for music.
 - Out of scope (deferred): full backend unification (J1); spatial/3D audio; effects/DSP; BASS backend implementation; Android/AAudio validation (→ R-24).
 - Acceptance Criteria (one capability each, so a backend can close them one by one; working doc §8):
@@ -500,7 +500,7 @@ Two tiers, not a version ladder:
   - [ ] Smooth live slides of volume and pan with no audible steps *(SDL: ~23 ms steps; needs the channel volume in the backend's mixing)*.
   - [ ] Music crossfades in all transition modes *(impossible on SDL: needs two music streams, miniaudio)*.
   - [ ] Headless CI test covers at least level 1 *(console `SoundDemo` script wired into CI on Win+Linux; tick after a green run is confirmed)*.
-  - [ ] GUI `SoundDemo` covers both tiers (T5).
+  - [ ] GUI `SoundDemo` covers both tiers (T5). *Implemented for SDL playback, fades, loops, volume/pan/pitch, file groups, and procedural streams. True music crossfades await backend support.*
   - [ ] The backend/platform decision and its limits are documented *(SDL ceiling above; platform map pending)*.
 
 ### [R-29] macOS Desktop Support (SDL2/GL)

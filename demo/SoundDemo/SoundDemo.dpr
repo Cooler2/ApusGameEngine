@@ -1,8 +1,8 @@
-// Console demo for the sound subsystem: plays samples and music through
-// whatever backend is compiled in (SDL2_mixer by default, see defines.inc).
+﻿// Interactive and console demo for the sound subsystem (SDL2_mixer).
 //
 // Usage:
-//   SoundDemo                 - interactive mode: type commands or 1..N
+//   SoundDemo                 - graphical showcase
+//   SoundDemo -console        - interactive console: type commands or 1..N
 //   SoundDemo 5 w2000 1 w5000 - script mode: run the listed commands, then exit
 // A script item is either a command ("Play\Sample"), a predefined command
 // number, a delay in milliseconds ("w2000"), a direct call of the sound API:
@@ -25,7 +25,9 @@ uses
   Apus.Files,
   Apus.Log,
   Apus.EventMan,
-  Apus.Engine.Sound;
+  Apus.Engine.Sound,
+  SoundDemoCommon in 'SoundDemoCommon.pas',
+  SoundDemoApp in 'SoundDemoApp.pas';
 
 type
  TPredefined=record
@@ -56,55 +58,9 @@ const
   (cmd:'PlayMusic\testLoopBad'; hint:'a loop start 2 ms off: how a click sounds'),
   (cmd:'cut'; hint:'a tone stopped early: no click'));
 
- // Fade-in and fade-out of a tone (sec): a sine that starts or ends at full slope clicks
- TONE_EDGE = 0.005;
-
-type
- // Procedural sound of the demo: a sine tone
- TTone=record
-  freq:single;
-  duration:single; // seconds
-  phase:double;    // 0..1
-  total:integer;   // values per channel in the tone
-  left:integer;    // values per channel still to generate, -1 = not started
- end;
- PTone=^TTone;
-
 var
  filesPlayed:integer; // Sound\FilePlayed notifications received
  tones:array of PTone; // freed after the sound system stops
- i:integer;
-
-// Stream procedure (audio thread): it touches only the fields of its own tone
-function ToneProc(data:PSingle;count,channels,sampleRate:integer;userData:pointer):boolean;
- var
-  tone:PTone;
-  i,c,edge:integer;
-  v,env:single;
- begin
-  tone:=userData;
-  if tone.left<0 then begin
-   tone.total:=round(tone.duration*sampleRate);
-   tone.left:=tone.total;
-  end;
-  edge:=round(TONE_EDGE*sampleRate);
-  for i:=1 to count do begin
-   v:=0;
-   if tone.left>0 then begin
-    env:=1;
-    if tone.total-tone.left<edge then env:=(tone.total-tone.left)/edge;
-    if tone.left<edge then env:=tone.left/edge;
-    v:=0.5*env*sin(2*Pi*tone.phase);
-    tone.phase:=frac(tone.phase+tone.freq/sampleRate);
-    dec(tone.left);
-   end;
-   for c:=1 to channels do begin
-    data^:=v;
-    inc(data);
-   end;
-  end;
-  result:=tone.left>0;
- end;
 
 // tone:F,MS
 function PlayTone(const params:string):TChannel;
@@ -114,10 +70,7 @@ function PlayTone(const params:string):TChannel;
  begin
   p:=Pos(',',params);
   New(tone);
-  tone.freq:=Conv.ToInt(copy(params,1,p-1));
-  tone.duration:=Conv.ToInt(copy(params,p+1,10))/1000;
-  tone.phase:=0;
-  tone.left:=-1;
+  tone.Init(Conv.ToInt(copy(params,1,p-1)),Conv.ToInt(copy(params,p+1,10))/1000);
   SetLength(tones,length(tones)+1);
   tones[high(tones)]:=tone;
   result:=sound.PlayStream(ToneProc,tone,1);
@@ -221,35 +174,41 @@ procedure RunInteractive;
   until false;
  end;
 
-begin
- try
-  Logger.UseLogFile('SoundDemo.log',true);
-  // The demo runs either from the build output folder (bin64) or from its own one
-  if Folder.Exists('../demo/SoundDemo/Res') then
-   soundFolderPath:='../demo/SoundDemo/Res/'
-  else
-   soundFolderPath:='Res/';
-  soundConfigFile:=soundFolderPath+'sounds.ctl';
-  writeln('Sound resources: ',soundFolderPath);
-  if not FileExists(soundConfigFile) then
-   raise EError.Create('Sound configuration not found: '+soundConfigFile);
-  sound.Init(slDefault); // whichever backend is compiled in
-  SetEventHandler('SOUND\FILEPLAYED',OnFilePlayed,emInstant);
+procedure RunConsole(interactive:boolean);
+ var
+  i:integer;
+ begin
+  try
+   Logger.UseLogFile('SoundDemo.log',true);
+   SetSoundResources;
+   writeln('Sound resources: ',soundFolderPath);
+   if not Files.Exists(soundConfigFile) then
+    raise EError.Create('Sound configuration not found: '+soundConfigFile);
+   sound.Init(slDefault); // whichever backend is compiled in
+   SetEventHandler('SOUND\FILEPLAYED',OnFilePlayed,emInstant);
 
-  if ParamCount>0 then RunScript
-   else RunInteractive;
-
-  sound.Done;
-  for i:=0 to high(tones) do Dispose(tones[i]);
-  // Playback problems are logged as errors, so a script run can be a CI check
-  if Logger.GetErrorCount>0 then begin
-   writeln('FAILED: ',Logger.GetErrorCount,' error(s) logged, see SoundDemo.log');
-   ExitCode:=1;
-  end;
- except
-  on e:Exception do begin
-   writeln('Error: '+ExceptionMsg(e));
-   ExitCode:=1;
+   try
+    if interactive then RunInteractive
+     else RunScript;
+   finally
+    sound.Done;
+    for i:=0 to high(tones) do Dispose(tones[i]);
+   end;
+   // Playback problems are logged as errors, so a script run can be a CI check
+   if Logger.GetErrorCount>0 then begin
+    writeln('FAILED: ',Logger.GetErrorCount,' error(s) logged, see SoundDemo.log');
+    ExitCode:=1;
+   end;
+  except
+   on e:Exception do begin
+    writeln('Error: '+ExceptionMsg(e));
+    ExitCode:=1;
+   end;
   end;
  end;
+
+begin
+ if SameText(ParamStr(1),'-console') then RunConsole(true)
+ else if (ParamCount=0) or (Copy(ParamStr(1),1,1)='-') then RunSoundDemo
+ else RunConsole(false);
 end.

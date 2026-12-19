@@ -37,7 +37,7 @@ for the projects currently available in the repository.
 | InputDemo (absorbed ControllerDemo) | InputDemo | Eight screens covering keyboard/mouse diagnostics, raw and mapped controller input across four slots, and D-pad navigation over UI widgets and custom points. Implemented. |
 | TouchDemo | TouchDemo | Standalone mobile sample; retain Android and iOS packaging support. |
 | WindowLab (absorbed MultiWindow, UIScaleDPI, WindowFrame and legacy/Borderless) | WindowLab | Four pages for tool windows, frame policies and close confirmation, DPI/zoom and font probes. Implemented. |
-| SoundDemo | SoundDemo | Interactive GUI for music, samples and control; retain console script mode for CI. |
+| SoundDemo | SoundDemo | Interactive music, sample and procedural playback, file groups and live channel controls. Console scripts retained. Implemented. |
 | Networking | Networking | Local HTTP game client/server chat with several client processes. |
 | NormalMap | NormalMap | Normal mapping, tangent calculation and material comparison. |
 | ShadowMap | ShadowMap | Shadow pass, cascaded PBR shadows and runtime light tuning. |

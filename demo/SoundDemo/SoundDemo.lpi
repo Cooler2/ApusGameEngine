@@ -27,11 +27,19 @@
       <FormatVersion Value="2"/>
       <Modes Count="0"/>
     </RunParams>
-    <Units Count="1">
+    <Units Count="3">
       <Unit0>
         <Filename Value="SoundDemo.dpr"/>
         <IsPartOfProject Value="True"/>
       </Unit0>
+      <Unit1>
+        <Filename Value="SoundDemoApp.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit1>
+      <Unit2>
+        <Filename Value="SoundDemoCommon.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit2>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
@@ -67,18 +75,17 @@
         <PassLinkerOptions Value="True"/>
         <LinkerOptions Value="-rpath=."/>
         <Win32>
-          <GraphicApplication Value="True"/>
+          <GraphicApplication Value="False"/>
         </Win32>
       </Options>
     </Linking>
     <Other>
       <CustomOptions Value="-dOPENGL
 -dFREETYPE
--dSDL
 -dSDLMIX"/>
       <OtherDefines Count="3">
         <Define0 Value="OPENGL"/>
-        <Define1 Value="SDL"/>
+        <Define1 Value="FREETYPE"/>
         <Define2 Value="SDLMIX"/>
       </OtherDefines>
     </Other>

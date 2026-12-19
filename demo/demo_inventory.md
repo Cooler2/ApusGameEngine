@@ -1,12 +1,12 @@
 ﻿# Demo Inventory
 
-Last reviewed 2026-12-19. The [Demo Plan](demo_plan.md) describes the agreed target layout and project consolidation.
+Last reviewed 2026-12-20. The [Demo Plan](demo_plan.md) describes the agreed target layout and project consolidation.
 
 ## Active projects
 
-The 23 projects active at the start of the review were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. The first revision package replaced SimpleDemo with HelloEngine and reworked Scenes and Tweenings; all three were rebuilt and exercised on Win64 FPC. The UI consolidation brought the active suite to 22 projects: UILab and StyleDemo were rebuilt and exercised on Win64 FPC. WindowLab replaced MultiWindow, UIScaleDPI and WindowFrame, bringing the active suite to 20 projects. Its native Windows and SDL configurations were rebuilt and exercised with FPC Win64. InputDemo absorbed ControllerDemo and was tested with native input, SDL and virtual SDL controllers. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
+The 23 projects active at the start of the review were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. The first revision package replaced SimpleDemo with HelloEngine and reworked Scenes and Tweenings; all three were rebuilt and exercised on Win64 FPC. The UI consolidation brought the active suite to 22 projects: UILab and StyleDemo were rebuilt and exercised on Win64 FPC. WindowLab replaced MultiWindow, UIScaleDPI and WindowFrame, bringing the active suite to 20 projects. Its native Windows and SDL configurations were rebuilt and exercised with FPC Win64. InputDemo absorbed ControllerDemo and was tested with native input, SDL and virtual SDL controllers. SoundDemo now has a graphical showcase and retains its console scripts. Both paths were exercised on Win64 with the SDL dummy audio driver. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
 
-Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh <Name>` on Linux and macOS. CI builds the active projects through these same scripts. To enable audio in HelloEngine, add `-dSDLMIX` to the build command (requires SDL2_mixer). On Windows, build InputDemo with `build.cmd InputDemo -dSDL` to exercise controllers and gamepad navigation.
+Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh <Name>` on Linux and macOS. CI builds the active projects through these same scripts. To enable audio in HelloEngine, add `-dSDLMIX` to the build command (requires SDL2_mixer). On Windows, build InputDemo with `build.cmd InputDemo -dSDL` to exercise controllers and gamepad navigation. SoundDemo enables SDL2_mixer through its project build.cfg. Launch without arguments for the GUI, add `-console` for interactive commands, or pass a sequence of commands and delays for scripted audio checks.
 
 | Demo | What it demonstrates |
 |---|---|
@@ -29,7 +29,7 @@ Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh
 | [VertexBuffer](VertexBuffer) | Procedural surface mesh, repeated draws, approximately one million triangles per frame. |
 | [AdvTex](AdvTex) | Mipmaps, texture filtering, texture arrays, DDS/S3TC, partial updates and direct texture access. |
 | [Networking](Networking) | Multi-process HTTP game server/client with login and a local chat. |
-| [SoundDemo](SoundDemo) | SDL_mixer sample, music and file playback, groups and scripted audio checks. |
+| [SoundDemo](SoundDemo) | Music formats and loop points, sample volume/pan/pitch, grouped file playback with ducking, procedural sound and console scripts. |
 
 ## Legacy projects
 
