@@ -6,9 +6,9 @@ toolbar button show the same state, the shortcut runs the same handler, a disabl
 is disabled everywhere at once. This is step 1 of R-36: actions belong to a scene. Scoped
 bindings (focused subtree, element, window, application) come later.
 
-Build `demo/UI` with `build.cmd UI` and open **Menu bar**: the menus, the toolbar below them
-and the shortcuts are all actions (`TMainScene.CreateActions` and `UpdateActions` in
-`demo/UI/UIApp.pas`). Undo becomes enabled after a command; View → Panels shows check lines
+Build `demo/UILab` with `build.cmd UILab` and open **Menus / actions**: the menus, the toolbar below them
+and the shortcuts are all actions (`TUILabScene.CreateActions` and `UpdateActions` in
+`demo/UILab/UILabApp.pas`). Undo becomes enabled after a command; View → Panels shows check lines
 (F7/F8), View → Size shows radio lines.
 
 ## Creating actions

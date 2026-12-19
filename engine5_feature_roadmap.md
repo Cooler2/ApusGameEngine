@@ -28,7 +28,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-12 | Graphics: Text + Streaming Buffers | planned | ~5% | Ring-buffer streaming, persistent text cache, profiling |
 | R-13 | Robot API Input Simulation | in-progress | ~90% | Virtual mouse and keyboard (holds, modifiers, text, ordered queue, physical-input isolation) checked by tests and Racing. `-ROBOT=VIRTUAL` starts without taking focus on native Windows (RQ-13). Left: `ui.focus`; SDL activation behavior is platform-dependent. Element-level shortcuts are optional |
 | R-14 | UI Widget Expansion | in-progress | ~20% | Table and file dialog shipped and accepted by PaintRaw. Edge resize and splitter landed (PaintRaw E-10), including resizable navigation and favorites/recent Places in the file dialog. Color picker shipped and checked in Racing (RQ-40). Value slider `TUISlider` shipped (2026-12-09, linear/log/cubic scale; first consumer: the R-42 tuner). Left: window frame via style boxes, table callbacks, panel stack and sidebar/dock host, Color Combo and other widget types |
-| R-15 | Demo Suite Restructuring | in-progress | ~35% | December 19: all 23 active demos built and started on Win64 FPC; approved 20-project target in demo/demo_plan.md. Left: UILab consolidation, WindowLab, Input/gamepad, graphics improvements, GUI SoundDemo, legacy distribution, directory restructure and compiler/platform acceptance |
+| R-15 | Demo Suite Restructuring | in-progress | ~45% | December 19: 23 demos initially audited; HelloEngine, Scenes, Tweenings and UI consolidation complete (22 active projects). Approved 20-project target in demo/demo_plan.md. Left: WindowLab, Input/gamepad, graphics improvements, GUI SoundDemo, legacy distribution, directory restructure and compiler/platform acceptance |
 | R-16 | Console Modernization | in-progress | ~90% | Wheel scrolling and following the newest line landed with R-42. Left: runtime acceptance on native Windows and SDL (Enter/Escape already handled in `TUIEditBox.onKey`, title-bar DPI fixed) |
 | R-17 | 3D Game Architecture Probe | design | ~5% | Seam-ordered probe plan exists (`Work/R-17_probe_plan_seam_ordered.md`): realistic multiplicity, several cameras/passes/materials, inline baseline, written abstraction verdicts. Racing findings are input, not acceptance |
 | R-18 | Debug Draw Primitives (3D Gizmos) | in-progress | ~95% | `Apus.Engine.DebugDraw` with solid + line sets, `materialColor` tint, MeshLab showcase and NormalMap port committed and author-verified; demos build on Linux CI. Left: Delphi compile check. Follow-ups: unit-global GPU-mesh cache/session lifetime, multi-window and context recreation |
@@ -292,10 +292,10 @@ Two tiers, not a version ladder:
   5. **TUIMenu** — menu bar + popup/context menus with keyboard nav
   6. **TUISpinner** — numeric EditBox with ▲▼ step buttons
   7. **TUITreeView** — hierarchical list with expand/collapse
-  8. **TUIColorPicker** — shipped 2026-11-15 (`Apus.Engine.UIColorPicker`). Color button with a replaceable picker, optional alpha, RGB/HEX readouts, a shared five-color ARGB MRU and preview/commit/cancel. `demo/UI` includes a custom HEX editor. Racing checked the picker under RQ-40. Color Combo remains open. See [Color Picker](manual/ui_color_picker.md).
+  8. **TUIColorPicker** — shipped 2026-11-15 (`Apus.Engine.UIColorPicker`). Color button with a replaceable picker, optional alpha, RGB/HEX readouts, a shared five-color ARGB MRU and preview/commit/cancel. `demo/UILab` includes a custom HEX editor. Racing checked the picker under RQ-40. Color Combo remains open. See [Color Picker](manual/ui_color_picker.md).
   9. **TUIFileDialog** — modal open/save (own module, custom UI not OS-native; done, merged into engine5 2026-11-01)
   10. **TUITable** — columns, sorting, single selection (own module `UITable`, done, merged into engine5 2026-11-01; the file dialog lists folders with it)
-  11. **TUISlider** — shipped 2026-12-09 (`UIWidgets`). Horizontal value slider: min/max/step, linear, logarithmic or cubic scale (`TVarScale` of `Apus.Publics`), `onChanging` while dragging and `onChange` at the end, Shift for a fine drag, Left/Right/Home/End. A value set by code is not clamped. `tests/TestUISlider`, three sliders in `demo/UI`. Not yet: `linkedValue:PSingle`, vertical orientation.
+  11. **TUISlider** — shipped 2026-12-09 (`UIWidgets`). Horizontal value slider: min/max/step, linear, logarithmic or cubic scale (`TVarScale` of `Apus.Publics`), `onChanging` while dragging and `onChange` at the end, Shift for a fine drag, Left/Right/Home/End. A value set by code is not clamped. `tests/TestUISlider`, three sliders in `demo/UILab`. Not yet: `linkedValue:PSingle`, vertical orientation.
 - Label/button enhancements: icon support (texture region beside text), Ctrl+C text copy from focused static labels.
 - Module split: `UIWidgets` (primitives) + `UIComposite` (composites that own child widgets) + `UIColorPicker` + `UIFileDialog`.
 - Out of scope: animation on Section; TreeView drag-drop; OS-native file dialog.
@@ -303,7 +303,7 @@ Two tiers, not a version ladder:
 - Next (2026-11-01, `Work/R-05_drawers_rework.md`): the window frame through the shared style box path with a soft shadow (PaintRaw E-32 p. 3, E-39 p. 21; frame geometry agrees with the drag/resize zones of `GetAreaType`) as the first consumer of the drawer rework; a cell/row callback for `TUITable` (E-39 p. 17); a dialog request with roles in `MessageScene` (E-32 p. 6); an engine icon set (E-39 p. 20).
 
 ### [R-15] Demo Suite Restructuring
-- Status: in-progress (~35%) | Priority: P1 | Area: Tooling
+- Status: in-progress (~45%) | Priority: P1 | Area: Tooling
 - Value: Coherent, progressive demo suite for onboarding, API reference, and CI validation.
 - Done: `InputDemo`, `Draw2D`, `TextDemo` created and integrated.
 - 2026-12-19: audited all 23 active projects, reviewed the legacy examples and agreed the 20-project target suite. Fixed the ProjectTemplate DPI positioning, Networking event handling, Draw2D depth example and UI contrast issues. See [Demo Plan](demo/demo_plan.md) and [Demo Inventory](demo/demo_inventory.md).
@@ -313,7 +313,7 @@ Two tiers, not a version ladder:
   - [x] Text demo with font/Unicode/formatting showcase (`TextDemo`)
   - [x] Draw2D with NinePatch (procedural stretch/tiled/animated) and clip/blend screens (10 screens).
   - [ ] File-loaded nine-patch example, remaining EngineTest graphics/resource cases, shared font resource.
-  - [ ] Merge UI into UILab, transfer disabled styling examples to StyleDemo.
+  - [x] Merge UI into UILab, transfer disabled styling examples to StyleDemo (verified Win64 FPC).
   - [ ] Input demo merges keyboard/mouse + gamepad (ControllerDemo)
   - [ ] WindowLab combines MultiWindow, UIScaleDPI and WindowFrame.
   - [ ] MeshStress (VertexBuffer), cascaded shadows in ShadowMap and render-target examples in AdvTex.
@@ -599,7 +599,7 @@ Two tiers, not a version ladder:
 - Status: in-progress (~60%) | Priority: P2 | Area: UI / Input
 - Goal: one action object - execute, availability (enabled), checked, caption/icon, shortcut - shared by buttons, menu items and keys. Hotkeys bind to actions, each binding has an explicit scope: focused subtree, element, scene, window, application.
 - Value: editors (a 4X map editor, a texture editor) and game dialogs get one consistent command system: Undo keeps working when the toolbar is hidden, a button shows its action's shortcut and state, commands without a UI element use the same mechanism as element-bound ones.
-- Done (2026-11-22, `9b567f22`). Scene-owned `TUIAction` shares the handler and state across menu items, buttons and exact-match shortcuts. `UpdateActions` refreshes availability and check marks. See the [UI actions guide](manual/ui_actions.md), the Menu bar page in `demo/UI` and the action cases in `TestVirtualMouse`.
+- Done (2026-11-22, `9b567f22`). Scene-owned `TUIAction` shares the handler and state across menu items, buttons and exact-match shortcuts. `UpdateActions` refreshes availability and check marks. See the [UI actions guide](manual/ui_actions.md), the Menus / actions page in `demo/UILab` and the action cases in `TestVirtualMouse`.
 - The existing scene and element hotkey APIs are still available. Element hotkeys use a synchronized registry filtered by window and modal root. Scene shortcuts and element hotkeys both use exact modifier matching.
 - Remaining work includes action bindings for focused subtrees, elements, windows and the application, plus dispatch and conflict rules across those scopes. The keyboard routing design covers text focus, key ownership, release and cancellation. Robot action inspection is also pending.
 - Design references: `Work/R-36_actions_step1.md` documents what shipped. `Work/R-36_actions_menus_design.md` covers the proposed input routing and scopes. `Work/R-36_ui_actions.md` records the initial use cases.

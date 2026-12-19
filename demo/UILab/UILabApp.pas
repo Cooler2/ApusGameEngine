@@ -3,7 +3,7 @@
 // Focus: behaviour of widgets and layouters (NOT visual styling).
 // The theme switch applies the engine palette to the existing widgets.
 //
-// Copyright (C) 2026 Ivan Polyacov, Apus Software (ivan@apus-software.com)
+// Copyright (C) 2021-2026 Ivan Polyacov, Apus Software (ivan@apus-software.com)
 // This file is licensed under the terms of BSD-3 license (see license.txt)
 // This file is a part of the Apus Game Engine (https://github.com/Cooler2/ApusGameEngine)
 
@@ -23,7 +23,8 @@ interface
 implementation
  uses SysUtils, Apus.Core, Apus.Geom2D, Apus.EventMan, Apus.Colors, Apus.Strings, Apus.Files,
    Apus.Engine.Types, Apus.Engine.UI, Apus.Engine.UIShapes, Apus.Engine.Style,
-   Apus.Engine.UITable, Apus.Engine.UIFileDialog, Apus.Engine.MessageScene, Apus.Engine.SceneEffects;
+   Apus.Engine.UITable, Apus.Engine.UIFileDialog, Apus.Engine.MessageScene, Apus.Engine.SceneEffects,
+   Apus.Conv, Apus.Publics, Apus.Engine.UIColorPicker, Apus.Engine.UIMenu, Apus.Engine.Actions;
 
  type
   TUILabScene=class(TUIScene)
@@ -31,14 +32,41 @@ implementation
    procedure Render; override;
    procedure FileDone(dialog:TUIFileDialog;const value:TFileDialogResult);
    procedure CompleteEdited;
+   procedure ColorPreview(sender:TUIColorButton;oldColor,newColor:cardinal);
+   procedure ColorChanged(sender:TUIColorButton;oldColor,newColor:cardinal);
+   procedure ColorCancelled(sender:TUIColorButton;oldColor,newColor:cardinal);
+   procedure SaveColors;
+   procedure ToggleColorAlpha;
+   procedure SliderChanging(sender:TUISlider);
+   procedure SliderChanged(sender:TUISlider);
+   procedure CreateActions;
+   procedure UpdateActions; override;
+   procedure BarCommand;
+   procedure BarUndo;
+   procedure TogglePanel;
+   procedure SelectSize;
+  end;
+
+  // An application-owned editor, supplied through the color button's factory.
+  // It uses child keyboard focus and exact input instead of the default H/SV fields.
+  THexColorEditor=class(TUIColorEditor)
+   constructor Create(parent:TUIElement;const name:String8); override;
+   procedure SetColor(value:cardinal); override;
+   function CanAccept:boolean; override;
+   function PreferredSize:TVec2; override;
+   function InitialFocus:TUIElement; override;
+   procedure Refresh; override;
+  private
+   input:TUIEditBox;
+   procedure EditChanged;
   end;
 
  const
-  sideBarWidth=140;
+  sideBarWidth=160;
 
  var
   scene:TUILabScene;
-  content:TUIElement;       // page area below the top bar; rebuilt per tab
+  content:TUIElement;       // page area to the right of the sidebar; rebuilt per tab
   btnTarget:TUIButton;      // States page: button toggled on/off by a checkbox
   dynList:TUIListBox;       // Scroll page: list grown/shrunk by Add/Remove buttons
   dynCount:integer;         // Scroll page: current item count of dynList
@@ -46,7 +74,7 @@ implementation
   freeSlider:TUIScrollBar;  // Scroll page: standalone scrollbar used as a slider
   sliderValLabel:TUILabel;  // Scroll page: live readout of freeSlider.value
   completeEdit:TUIEditBox;  // Input page: the field with a completion
-  tabsPanel:TUIGroupBox;    // left sidebar tab stack; used as a geometry anchor
+  tabsPanel:TUIGroupBox;    // tab group in the scrollable sidebar
   themeBtn:TUIButton;       // bottom sidebar button; used as a geometry anchor
   darkTheme:boolean=true;
   themeBg:cardinal;         // single source of truth for the background color
@@ -57,6 +85,23 @@ implementation
   folderItems:TFolderItems; // Table page: the items of folderPath, a row tag is an index here
   fileScene:TFileDialogScene;
   fileInfo:TUILabel;
+  colorResult,saveResult:TUILabel;
+  colorA,colorB:TUIColorButton;
+  colorCommits,colorSaves:integer;
+  sliderResult,hitResult:TUILabel;
+  demoMenu:TUIPopupMenu;
+  menuResult,barResult:TUILabel;
+
+  // Commands and their shared state live for the lifetime of the scene.
+  acts:record
+   new,open,save,recent1,recent2,undo,cut,copy,paste,layers,colors,small,medium,large,
+   zoomIn,zoomOut,about:TUIAction;
+  end;
+  barActions:array of TUIAction;
+  barShortcuts:Strings8;
+  barCommands:integer;
+  showLayers,showColors:boolean;
+  iconSize:integer;
 
 // --- Theme -------------------------------------------------------------------
 
@@ -265,6 +310,53 @@ implementation
    combo.curItem:=-1;                       // refresh caption to the placeholder
   end;
 
+// --- Page: Labels and UI windows --------------------------------------------
+
+ procedure ShowLabWindow;
+  begin
+   FindElement('Lab\Window').Show;
+  end;
+
+ procedure HideLabWindow;
+  begin
+   FindElement('Lab\Window').Hide;
+  end;
+
+ procedure PageLabels;
+  var
+   col:TUIElement;
+   lab:TUILabel;
+   wnd:TUIWindow;
+  begin
+   AddTitle('Label alignment, padding and clipping; move or resize the window by its frame.',8);
+   col:=CreateVerticalContainer(250,content,0,6,false,'');
+   col.SetPos(16,42);
+   TUILabel.Create(230,20,col).Setup('TUILabel');
+   lab:=AddTile(col,230,30,'Left aligned');
+   lab.Setup('Left aligned');
+   AddTile(col,230,30,'Centered');
+   AddTile(col,230,30,'Right aligned').Right('Right aligned');
+   AddTile(col,230,30,'Padding (12, 4)').Setup('Padding (12, 4)').SetPaddings(12,4,12,4);
+   AddTile(col,150,30,'Long text is clipped at the border');
+   lab:=AddTile(col,230,30,'Shifted up');
+   lab.verticalOffset:=3;
+   lab:=AddTile(col,230,30,'Shifted down');
+   lab.verticalOffset:=-3;
+
+   TUIButton.Create(180,30,content,'Lab\OpenWindow').Setup('Show UI window').
+    SetPos(300,42);
+   UIButton('Lab\OpenWindow').onClick:=@ShowLabWindow;
+   wnd:=TUIWindow.Create(300,164,true,content,'Lab\Window','Moveable UI window');
+   wnd.SetPos(300,90);
+   wnd.styleInfo:='fill:&surface-alt; header-fill:&control; header-line-color:&border; '+
+    'color:&text; border-color:&border; border-width:1; text-shadow:none';
+   wnd.minW:=220; wnd.minH:=156;
+   TUILabel.Create(270,24,wnd).Setup('Drag the title or resize an edge.').SetPos(12,12);
+   TUIEditBox.Create(190,26,wnd,'Lab\WindowEdit').SetPos(12,50).SetAnchors(anchorTop);
+   TUIButton.Create(90,30,wnd,'Lab\WindowClose').Setup('Close').SetPos(12,100).SetAnchors(anchorBottomLeft);
+   UIButton('Lab\WindowClose').onClick:=@HideLabWindow;
+  end;
+
 // --- Page: Scroll & clipping -------------------------------------------------
 
  // Rebuild dynList from scratch with dynCount generated items (SetLines is the
@@ -290,6 +382,7 @@ implementation
    panel,inner:TUIElement;
    slider:TUIScrollBar;
    btn:TUIButton;
+   valueSlider:TUISlider;
   begin
    AddTitle('Add/remove items to watch the built-in scrollbar appear and hide.',8);
 
@@ -313,9 +406,9 @@ implementation
 
    // Clipping demonstration: a panel that clips its overflowing child,
    // plus a sibling marked noParentClip that escapes the clip rect.
-   AddCaption('Clipping (gray clipped, orange escapes):',470,34,260);
+   AddCaption('Clipping (gray clipped, orange escapes):',410,34,320);
    panel:=TUIElement.Create(240,150,content,'Lab\ClipPanel');
-   panel.SetPos(470,56);
+   panel.SetPos(410,56);
    panel.style.SetAttr('fill','$FF405068');
    panel.style.SetAttr('border-color','$FFFFFFFF');
    panel.shape:=TUIShape.shapeFull;
@@ -346,17 +439,67 @@ implementation
    freeSlider:=slider;
    sliderValLabel:=TUILabel.Create(120,18,content);
    sliderValLabel.Setup('Value: 30').SetPos(386,276);
+
+   AddTitle('TUISlider: drag, move with arrow keys, or hold Shift for fine adjustment.',318);
+   AddCaption('Linear (0..10, step 0.5)',16,354,240);
+   valueSlider:=TUISlider.Create(320,22,content,'Linear').Setup(0,10,0.5);
+   valueSlider.SetPos(260,350); valueSlider.value:=5;
+   valueSlider.onChanging:=scene.SliderChanging; valueSlider.onChange:=scene.SliderChanged;
+   TUILabel.Create(120,22,content,'Lab\LinearValue').Setup('5').SetPos(596,350);
+   AddCaption('Logarithmic (0.01..100)',16,394,240);
+   valueSlider:=TUISlider.Create(320,22,content,'Log').Setup(0.01,100,0,TVarScale.Log);
+   valueSlider.SetPos(260,390); valueSlider.value:=1;
+   valueSlider.onChanging:=scene.SliderChanging; valueSlider.onChange:=scene.SliderChanged;
+   TUILabel.Create(120,22,content,'Lab\LogValue').Setup('1').SetPos(596,390);
+   AddCaption('Cubic (-8..8)',16,434,240);
+   valueSlider:=TUISlider.Create(320,22,content,'Cubic').Setup(-8,8,0,TVarScale.Cubic);
+   valueSlider.SetPos(260,430); valueSlider.value:=0;
+   valueSlider.onChanging:=scene.SliderChanging; valueSlider.onChange:=scene.SliderChanged;
+   TUILabel.Create(120,22,content,'Lab\CubicValue').Setup('0').SetPos(596,430);
+   sliderResult:=TUILabel.Create(content.clientWidth-32,22,content,'Lab\SliderResult').Setup('Drag a value slider.');
+   sliderResult.SetPos(16,478).SetAnchors(anchorTop);
+
+   AddTitle('Scrollbars with signed and non-zero minimum ranges:',516);
+   AddCaption('-10..10 (page size 0)',16,550,240);
+   slider:=TUIScrollBar.CreateH(320,18,content,'Lab\SignedScroll');
+   slider.SetPos(260,550); slider.SetRange(-10,10,0); slider.MoveTo(0);
+   AddCaption('100..300 (page size 50)',16,586,240);
+   slider:=TUIScrollBar.CreateH(320,18,content,'Lab\OffsetScroll');
+   slider.SetPos(260,586); slider.SetRange(100,300,50); slider.MoveTo(150);
+  end;
+
+ procedure TUILabScene.SliderChanging(sender:TUISlider);
+  var
+   valueText:String8;
+  begin
+   if sliderResult=nil then exit;
+   valueText:=FloatToStrF(sender.value,ffGeneral,6,0);
+   TUILabel(FindElement('Lab\'+sender.name+'Value')).caption:=valueText;
+   sliderResult.caption:='Changing '+sender.name+' = '+valueText;
+  end;
+
+ procedure TUILabScene.SliderChanged(sender:TUISlider);
+  begin
+   if sliderResult=nil then exit;
+   SliderChanging(sender);
+   sliderResult.caption:='Committed '+sender.name+' = '+FloatToStrF(sender.value,ffGeneral,6,0);
   end;
 
 // --- Page: Out-of-order elements ---------------------------------------------
 
+ procedure HitClick;
+  begin
+   if hitResult<>nil then hitResult.caption:='Clicked: '+TUIButton.Sender.name;
+  end;
+
  procedure PageOutOfOrder;
   var
-   panel,pinned:TUIElement;
+   panel,pinned,mid:TUIElement;
+   btn:TUIButton;
    i:integer;
   begin
-   AddTitle('An out-of-order element ignores the layouter and parent clipping.',8);
-   AddTitle('Below: 5 tiles are arranged by TRowLayout; "Pinned" is pulled out.',30);
+   AddTitle('Out-of-order layout and clipping / hit testing.',8);
+   AddTitle('Five tiles follow TRowLayout; the pinned tile is positioned manually.',30);
 
    // Managed children: laid out vertically by the panel's row layout.
    // Explicit height (8+8 padding + 5*28 + 4*6 spacing = 180) so clientHeight is
@@ -377,8 +520,27 @@ implementation
    pinned.order:=$10000;             // stay-on-top + excluded from layout
    pinned.flags.noParentClip:=true;  // not clipped by the panel
 
-   AddTitle('The "Pinned" tile keeps its manual position and overhangs the panel.',
-     content.clientHeight-30).SetAnchors(anchorBottom);
+   AddCaption('Direct and deep noParentClip',360,60,360);
+   panel:=TUIElement.Create(180,116,content,'HT\Panel');
+   panel.SetPos(360,88);
+   panel.styleInfo:='fill:#405068; border-color:#90A0C0; border-width:1';
+   panel.shape:=shapeFull;
+   btn:=TUIButton.Create(150,30,panel,'HT\Popup').Setup('Escapes clipping');
+   btn.SetPos(194,14); btn.flags.noParentClip:=true; btn.onClick:=@HitClick;
+   btn:=TUIButton.Create(150,30,panel,'HT\Clipped').Setup('Clipped button');
+   btn.SetPos(120,62); btn.onClick:=@HitClick;
+
+   panel:=TUIElement.Create(180,116,content,'HT\Panel2');
+   panel.SetPos(360,230);
+   panel.styleInfo:='fill:#405068; border-color:#90A0C0; border-width:1';
+   panel.shape:=shapeFull;
+   mid:=TUIElement.Create(140,90,panel,'HT\Mid');
+   mid.SetPos(12,12); mid.shape:=shapeFull; mid.styleInfo:='fill:#304058';
+   btn:=TUIButton.Create(150,30,mid,'HT\Deep').Setup('Deep escape');
+   btn.SetPos(182,20); btn.flags.noParentClip:=true; btn.onClick:=@HitClick;
+   AddTitle('Click escaped buttons; the hidden part of the clipped button cannot be hit.',366);
+   hitResult:=TUILabel.Create(content.clientWidth-32,22,content,'HT\Result').Setup('Clicked: (none)');
+   hitResult.SetPos(16,396).SetAnchors(anchorTop);
   end;
 
 // --- Page: Hints -------------------------------------------------------------
@@ -587,11 +749,305 @@ implementation
   fileInfo.SetPos(12,116).SetAnchors(anchorTop);
  end;
 
+// --- Page: Color picker ------------------------------------------------------
+
+constructor THexColorEditor.Create(parent:TUIElement;const name:String8);
+ begin
+  inherited;
+  TUILabel.Create(240,22,self,name+'\Title').Setup('Application HEX editor');
+  input:=TUIEditBox.Create(240,26,self,name+'\Hex'); input.SetPos(0,26);
+  input.maxLength:=8; input.onChange:=EditChanged;
+ end;
+
+procedure THexColorEditor.SetColor(value:cardinal);
+ begin
+  inherited;
+  if alphaEnabled then input.text:=Conv.ToHex(color,8)
+   else input.text:=Conv.ToHex(color and $FFFFFF,6);
+ end;
+
+function THexColorEditor.CanAccept:boolean;
+ var
+  n:int64;
+  digits:integer;
+ begin
+  if alphaEnabled then digits:=8 else digits:=6;
+  result:=(length(input.text)=digits) and TryStrToInt64('$'+string(input.text),n) and (n>=0) and (n<=High(cardinal));
+ end;
+function THexColorEditor.PreferredSize:TVec2;
+ begin result:=Vec2(240,58); end;
+function THexColorEditor.InitialFocus:TUIElement;
+ begin result:=input; end;
+procedure THexColorEditor.EditChanged;
+ var n:int64;
+ begin
+  if CanAccept and TryStrToInt64('$'+string(input.text),n) then ChooseColor(cardinal(n));
+ end;
+procedure THexColorEditor.Refresh;
+ begin
+  if alphaEnabled then input.maxLength:=8 else input.maxLength:=6;
+ end;
+
+procedure TUILabScene.ColorPreview(sender:TUIColorButton;oldColor,newColor:cardinal);
+ begin if colorResult<>nil then colorResult.caption:='Preview ARGB $'+Conv.ToHex(newColor,8); end;
+procedure TUILabScene.ColorChanged(sender:TUIColorButton;oldColor,newColor:cardinal);
+ begin
+  if colorResult=nil then exit;
+  inc(colorCommits);
+  colorResult.caption:='Commit '+Conv.ToStr(colorCommits)+' ARGB $'+Conv.ToHex(newColor,8);
+ end;
+procedure TUILabScene.ColorCancelled(sender:TUIColorButton;oldColor,newColor:cardinal);
+ begin if colorResult<>nil then colorResult.caption:='Cancel ARGB $'+Conv.ToHex(oldColor,8); end;
+procedure TUILabScene.SaveColors;
+ begin
+  inc(colorSaves);
+  saveResult.caption:='Save '+Conv.ToStr(colorSaves)+' ARGB $'+Conv.ToHex(colorA.color,8)+
+   ' $'+Conv.ToHex(colorB.color,8);
+ end;
+
+procedure TUILabScene.ToggleColorAlpha;
+ begin colorA.alphaEnabled:=TUIToggleButton(TUIButton.Sender).toggled; end;
+
+procedure PageColors;
+ var
+  custom:TUIColorButton;
+ begin
+
+  colorCommits:=0; colorSaves:=0;
+  AddTitle('Choose a color, then click Save or another swatch. Escape cancels.',8);
+  AddCaption('RGBA',20,40,120);
+  AddCaption('RGB only',150,40,120);
+  AddCaption('HEX editor',280,40,180);
+  colorA:=TUIColorButton.Create(100,36,content,'Colors\A');
+  colorA.SetPos(20,64); colorA.color:=$FF40A0D0;
+  colorA.onPreview:=scene.ColorPreview; colorA.onChange:=scene.ColorChanged; colorA.onCancel:=scene.ColorCancelled;
+  colorB:=TUIColorButton.Create(100,36,content,'Colors\B');
+  colorB.SetPos(150,64); colorB.color:=$FFD09040;
+  colorB.alphaEnabled:=false;
+  colorB.onPreview:=scene.ColorPreview; colorB.onChange:=scene.ColorChanged; colorB.onCancel:=scene.ColorCancelled;
+  custom:=TUIColorButton.Create(100,36,content,'Colors\Custom');
+  custom.SetPos(280,64); custom.color:=$FF406040; custom.editorClass:=THexColorEditor;
+  custom.onPreview:=scene.ColorPreview; custom.onChange:=scene.ColorChanged; custom.onCancel:=scene.ColorCancelled;
+  TUILabel.Create(240,22,content,'Colors\CustomLabel').Setup('Custom ARGB HEX editor').SetPos(280,104);
+  TUICheckBox.Create(230,24,content,'Colors\AlphaEnabled').Setup('Alpha for first picker',true).SetPos(20,112);
+  UIButton('Colors\AlphaEnabled').onClickMethod:=scene.ToggleColorAlpha;
+  TUIButton.Create(100,32,content,'Colors\Save').Setup('Save').SetPos(460,64);
+  UIButton('Colors\Save').onClickMethod:=scene.SaveColors;
+  colorResult:=TUILabel.Create(content.clientWidth-40,26,content,'Colors\Result').Setup('Preview / commit / cancel'); colorResult.SetPos(20,150).SetAnchors(anchorTop);
+  saveResult:=TUILabel.Create(content.clientWidth-40,26,content,'Colors\Saved').Setup('Saved colors: (none)'); saveResult.SetPos(20,182).SetAnchors(anchorTop);
+  // Edge placement uses the same editor and shared recent colors.
+  custom:=TUIColorButton.Create(80,30,content,'Colors\Edge');
+  custom.SetPos(content.clientWidth-90,content.clientHeight-45).SetAnchors(1,1,1,1);
+  custom.color:=$80A060C0;
+  custom.onPreview:=scene.ColorPreview; custom.onChange:=scene.ColorChanged; custom.onCancel:=scene.ColorCancelled;
+  AddCaption('Edge placement and shared recent colors',16,content.clientHeight-38,420).SetAnchors(anchorBottomLeft);
+ end;
+
+// --- Page: Menus and actions -------------------------------------------------
+
+procedure CmdNew;
+ begin
+  menuResult.caption:='Menu: New';
+ end;
+
+procedure CmdOpen;
+ begin
+  menuResult.caption:='Menu: Open';
+ end;
+
+procedure CmdSave;
+ begin
+  menuResult.caption:='Menu: Save';
+ end;
+
+procedure CmdRecent;
+ begin
+  menuResult.caption:='Menu: '+TUIButton.Sender.caption;
+ end;
+
+// The Menu button owns the menu: the menu opens below it, the next press closes it.
+// A tool button takes no focus, so closing the menu returns the focus where it was
+procedure ShowDemoMenu;
+ begin
+  demoMenu.OpenBelow(UIButton('MenuBtn'));
+ end;
+
+// Popup menu: lines with shortcut texts (display only), separators, disabled lines, submenus.
+// A line is a button: its command is onClick, onClickAsync, onClickEvent or a method in 'handler'.
+// A submenu opens on hover (after a delay), a click or Right/Enter; Left/Esc close one level
+procedure CreateDemoMenu;
+ var
+  recent,older:TUIPopupMenu;
+ begin
+  demoMenu:=TUIPopupMenu.Create(content,'DemoMenu');
+  demoMenu.Add('New','Ctrl+N').onClick:=@CmdNew;
+  demoMenu.Add('Open...','Ctrl+O').onClick:=@CmdOpen;
+  recent:=demoMenu.AddSubmenu('Recent files');
+  recent.Add('notes.txt').onClick:=@CmdRecent;
+  recent.Add('picture.png').onClick:=@CmdRecent;
+  older:=recent.AddSubmenu('Older');
+  older.Add('draft.txt').onClick:=@CmdRecent;
+  older.Add('old.png').onClick:=@CmdRecent;
+  demoMenu.Add('Save','Ctrl+S').onClick:=@CmdSave;
+  demoMenu.AddSeparator;
+  demoMenu.Add('Undo','Ctrl+Z').Disable;
+  demoMenu.Add('Redo','Ctrl+Y').Disable;
+ end;
+
+procedure TUILabScene.CreateActions;
+ function Act(const id,caption:String8;handler:TObjProcedure;const shortcuts:String8=''):TUIAction;
+  begin
+   result:=AddAction(id,caption,handler);
+   barActions:=barActions+[result];
+   barShortcuts:=barShortcuts+[shortcuts];
+  end;
+ begin
+  acts.new:=Act('file.new','&New',BarCommand,'Ctrl+N');
+  acts.open:=Act('file.open','&Open...',BarCommand,'Ctrl+O');
+  acts.recent1:=Act('file.recent1','&notes.txt',BarCommand);
+  acts.recent2:=Act('file.recent2','&picture.png',BarCommand);
+  acts.save:=Act('file.save','&Save',BarCommand,'Ctrl+S');
+  acts.undo:=Act('edit.undo','&Undo',BarUndo,'Ctrl+Z');
+  acts.cut:=Act('edit.cut','Cu&t',BarCommand,'Ctrl+X');
+  acts.copy:=Act('edit.copy','&Copy',BarCommand,'Ctrl+C');
+  acts.paste:=Act('edit.paste','&Paste',BarCommand,'Ctrl+V');
+  acts.layers:=Act('view.layers','&Layers',TogglePanel,'F7');
+  acts.layers.mark:=TActionMark.Check;
+  acts.colors:=Act('view.colors','&Colors',TogglePanel,'F8');
+  acts.colors.mark:=TActionMark.Check;
+  acts.small:=Act('view.small','&Small',SelectSize);
+  acts.medium:=Act('view.medium','&Medium',SelectSize);
+  acts.large:=Act('view.large','&Large',SelectSize);
+  acts.small.tag:=1; acts.medium.tag:=2; acts.large.tag:=3;
+  acts.small.mark:=TActionMark.Radio;
+  acts.medium.mark:=TActionMark.Radio;
+  acts.large.mark:=TActionMark.Radio;
+  iconSize:=2;
+  acts.zoomIn:=Act('view.zoomIn','Zoom &in',BarCommand,'Ctrl+=, Ctrl+NumAdd');
+  acts.zoomOut:=Act('view.zoomOut','Zoom &out',BarCommand,'Ctrl+-, Ctrl+NumSub');
+  acts.about:=Act('help.about','&About',BarCommand);
+  acts.undo.hint:='Undo the last command';
+ end;
+
+// One place for the state of all the actions: the engine calls it each frame
+procedure TUILabScene.UpdateActions;
+ var
+  a:TUIAction;
+  onPage:boolean;
+ begin
+  if acts.undo=nil then exit;
+  onPage:=barResult<>nil;
+  for a in barActions do a.enabled:=onPage;
+  acts.undo.enabled:=onPage and (barCommands>0);
+  acts.layers.checked:=showLayers;
+  acts.colors.checked:=showColors;
+  acts.small.checked:=iconSize=1;
+  acts.medium.checked:=iconSize=2;
+  acts.large.checked:=iconSize=3;
+ end;
+
+procedure ShowBarResult(const text:String8);
+ begin
+  if barResult<>nil then barResult.caption:='Menu bar: '+text;
+ end;
+
+// A handler of several actions: TUIAction.executing tells which one runs
+procedure TUILabScene.BarCommand;
+ begin
+  inc(barCommands);
+  ShowBarResult(MenuCaptionText(TUIAction.executing.caption));
+ end;
+
+procedure TUILabScene.BarUndo;
+ begin
+  dec(barCommands);
+  ShowBarResult('Undo ('+Conv.ToStr(barCommands)+' left)');
+ end;
+
+procedure TUILabScene.TogglePanel;
+ begin
+  if TUIAction.executing=acts.layers then showLayers:=not showLayers
+   else showColors:=not showColors;
+  ShowBarResult(MenuCaptionText(TUIAction.executing.caption));
+ end;
+
+procedure TUILabScene.SelectSize;
+ begin
+  iconSize:=TUIAction.executing.tag;
+  ShowBarResult('Size '+MenuCaptionText(TUIAction.executing.caption));
+ end;
+
+procedure PageMenus;
+ var
+  bar:TUIMenuBar;
+  m,s:TUIPopupMenu;
+  tools:TUIElement;
+ begin
+  AddTitle('F10 or Alt + letter opens the menu. The toolbar shares action state and shortcuts.',8);
+  bar:=TUIMenuBar.Create(content,'MenuBar');
+  bar.SetPos(0,36).SetAnchors(0,0,1,0);
+  m:=bar.AddSubmenu('&File');
+  m.Add(acts.new);
+  m.Add(acts.open);
+  s:=m.AddSubmenu('&Recent files');
+  s.Add(acts.recent1);
+  s.Add(acts.recent2);
+  m.Add(acts.save);
+  m:=bar.AddSubmenu('&Edit');
+  m.Add(acts.undo);
+  m.AddSeparator;
+  m.Add(acts.cut);
+  m.Add(acts.copy);
+  m.Add(acts.paste);
+  m:=bar.AddSubmenu('&View');
+  s:=m.AddSubmenu('&Panels');
+  s.Add(acts.layers);
+  s.Add(acts.colors);
+  s:=m.AddSubmenu('&Size');
+  s.Add(acts.small);
+  s.Add(acts.medium);
+  s.Add(acts.large);
+  m.AddSeparator;
+  m.Add(acts.zoomIn);
+  m.Add(acts.zoomOut);
+  bar.AddSubmenu('&Tools').ownerItem.Disable; // a disabled heading is skipped
+  bar.AddSubmenu('&Help').Add(acts.about);
+  TUIEditBox.Create(200,24,content,'MenuBarEdit').SetPos(20,80);
+  barResult:=TUILabel.Create(content.clientWidth-40,22,content,'MenuBarResult');
+  barResult.SetPos(20,122);
+  barResult.caption:='Menu bar: -';
+  // the toolbar: the same actions, the hints show their shortcuts
+  tools:=TUIElement.Create(400,30,content,'MenuBarTools');
+  tools.SetPos(20,156);
+  tools.layout:=TRowLayout.CreateHorizontal(6);
+  TUIToolButton.Create(70,28,tools,'MenuBarTools\Undo').Setup('Undo').action:=acts.undo;
+  TUIToolButton.Create(70,28,tools,'MenuBarTools\Save').Setup('Save').action:=acts.save;
+  TUIToggleButton.Create(70,28,tools,'MenuBarTools\Layers').Setup('Layers').action:=acts.layers;
+  TUIToggleButton.Create(70,28,tools,'MenuBarTools\Colors').Setup('Colors').action:=acts.colors;
+  AddTitle('Standalone popup menu: nested submenus, disabled commands and shortcut labels.',226);
+  TUIToolButton.Create(160,30,content,'MenuBtn').Setup('Open popup').SetPos(20,262);
+  UIButton('MenuBtn').onClick:=@ShowDemoMenu;
+  menuResult:=TUILabel.Create(400,24,content,'MenuResult').Setup('Menu: -');
+  menuResult.SetPos(20,306);
+  CreateDemoMenu;
+ end;
+
 // --- Navigation --------------------------------------------------------------
 
  procedure ShowPage(index:integer);
+  var
+   i:integer;
   begin
-   content.DeleteChildren;          // frees page widgets; clear dangling globals below
+   // Disabled actions still consume their shortcuts: remove the bindings while
+   // away from the menu page so they cannot interfere with other examples.
+   for i:=0 to high(barActions) do barActions[i].shortcuts:='';
+   // Clear page references before deleting the widgets (a color popup may cancel on removal).
+   colorResult:=nil;
+   saveResult:=nil;
+   colorA:=nil; colorB:=nil;
+   menuResult:=nil; barResult:=nil; demoMenu:=nil;
+   sliderResult:=nil; hitResult:=nil;
+   completeEdit:=nil;
    btnTarget:=nil;
    dynList:=nil;
    dynCountLabel:=nil;
@@ -600,6 +1056,7 @@ implementation
    folderTable:=nil;
    folderInfo:=nil;
    fileInfo:=nil;
+   content.DeleteChildren;
    case index of
     0: PageLayouts;
     1: PageStates;
@@ -609,7 +1066,13 @@ implementation
     5: PageHints;
     6: PageTable;
     7: PageFiles;
+    8: PageLabels;
+    9: PageColors;
+    10: PageMenus;
    end;
+   scene.UpdateActions;
+   if index=10 then
+    for i:=0 to high(barActions) do barActions[i].shortcuts:=barShortcuts[i];
   end;
 
  procedure TabLayouts;  begin ShowPage(0); end;
@@ -620,6 +1083,9 @@ implementation
  procedure TabHints;    begin ShowPage(5); end;
  procedure TabTable;    begin ShowPage(6); end;
  procedure TabFiles;    begin ShowPage(7); end;
+ procedure TabLabels;   begin ShowPage(8); end;
+ procedure TabColors;   begin ShowPage(9); end;
+ procedure TabMenus;    begin ShowPage(10); end;
 
 // --- Application -------------------------------------------------------------
 
@@ -641,6 +1107,7 @@ procedure TUILabApp.CreateScenes;
  begin
   inherited;
   scene:=TUILabScene.Create('UILab');
+  scene.CreateActions;
   fileScene:=TFileDialogScene.Create('LabFile');
   fileScene.dialog.onDone:=scene.FileDone;
   game.SwitchToScene('UILab');
@@ -649,22 +1116,33 @@ procedure TUILabApp.CreateScenes;
 // --- Scene -------------------------------------------------------------------
 
 procedure TUILabScene.InitGfx;
+ var
+  tabViewport:TUIScrollable;
+  tabBar:TUIScrollBar;
  begin
   ApplyLabTheme;
 
   // Left sidebar: vertical tab stack. Scales to many tabs without crowding a top bar.
-  tabsPanel:=TUIGroupBox.Create(sideBarWidth-12,UI.clientHeight-48,UI,'Lab\Tabs');
-  tabsPanel.SetPos(12,6);
-  tabsPanel.SetAnchors(anchorLeft); // left/top fixed, bottom follows window height
+  tabViewport:=TUIScrollable.Create(sideBarWidth-18,UI.clientHeight-48,UI,'Lab\TabScroll');
+  tabViewport.SetPos(6,6).SetAnchors(anchorLeft);
+  tabsPanel:=TUIGroupBox.Create(sideBarWidth-18,11*36,tabViewport,'Lab\Tabs');
+  tabsPanel.SetPos(0,0);
+  tabBar:=TUIScrollBar.CreateV(10,UI.clientHeight-48,UI,'Lab\TabScrollbar');
+  tabBar.SetPos(sideBarWidth-11,6).SetAnchors(anchorLeft);
+  tabBar.autoHide:=true;
+  tabBar.Link(tabViewport);
   tabsPanel.layout:=TRowLayout.CreateVertical(6);
-  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'').Setup('Layouts',true).onClick:=@TabLayouts;
+  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\LayoutsTab').Setup('Layouts',true).onClick:=@TabLayouts;
   TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\StatesTab').Setup('States').onClick:=@TabStates;
   TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\InputTab').Setup('Input').onClick:=@TabInput;
-  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'').Setup('Scroll').onClick:=@TabScroll;
-  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'').Setup('Out-of-order').onClick:=@TabOutOfOrder;
+  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\ScrollTab').Setup('Scroll / sliders').onClick:=@TabScroll;
+  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\HitTab').Setup('Layout / hit test').onClick:=@TabOutOfOrder;
   TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\HintsTab').Setup('Hints').onClick:=@TabHints;
-  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'').Setup('Table').onClick:=@TabTable;
+  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\TableTab').Setup('Table').onClick:=@TabTable;
   TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\FilesTab').Setup('Files').onClick:=@TabFiles;
+  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\LabelsTab').Setup('Labels / window').onClick:=@TabLabels;
+  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\ColorsTab').Setup('Color picker').onClick:=@TabColors;
+  TUIToggleButton.Create(sideBarWidth-24,30,tabsPanel,'Lab\MenusTab').Setup('Menus / actions').onClick:=@TabMenus;
 
   // Theme toggle pinned to the bottom of the sidebar.
   themeBtn:=TUIButton.Create(sideBarWidth-12,30,UI,'Lab\Theme').Setup('Theme: Dark');

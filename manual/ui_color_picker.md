@@ -1,8 +1,8 @@
 ﻿# Color Picker (first implementation, API under review)
 
 `Apus.Engine.UIColorPicker` provides an ARGB color button, a replaceable popup
-editor and a shared five-color recent history. Build `demo/UI` with `build.cmd UI`,
-then open **Color Picker**. The page includes two standard buttons and an application
+editor and a shared five-color recent history. Build `demo/UILab` with `build.cmd UILab`,
+then open **Color picker**. The page includes standard RGBA and RGB buttons, an edge-placement example and an application
 HEX editor supplied through a factory. Color Combo is a separate follow-up.
 
 ## Using the color button
@@ -106,6 +106,6 @@ Enter accepts. The host routes other keys to the child and consumes unhandled
 application hotkeys. If `CanAccept=false`, Enter/OK leave the editor open, while
 an outside press cancels the invalid session and continues to its target.
 
-See `THexColorEditor` in `demo/UI/UIApp.pas` for a complete replacement example.
+See `THexColorEditor` in `demo/UILab/UILabApp.pas` for a complete replacement example.
 No new module-specific unit tests are included before API review; existing smoke
 checks and the documented Robot API demo scenarios are separate validation.

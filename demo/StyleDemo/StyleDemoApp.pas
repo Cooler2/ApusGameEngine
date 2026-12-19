@@ -1,6 +1,6 @@
 // R-05 Style System demo for the Apus Game Engine
 
-// Copyright (C) 2026 Ivan Polyacov, Apus Software (ivan@apus-software.com)
+// Copyright (C) 2021-2026 Ivan Polyacov, Apus Software (ivan@apus-software.com)
 // This file is licensed under the terms of BSD-3 license (see license.txt)
 // This file is a part of the Apus Game Engine (https://github.com/Cooler2/ApusGameEngine)
 
@@ -19,10 +19,10 @@ interface
   application:TStyleDemoApp;
 
 implementation
- uses SysUtils, Apus.Core, Apus.Strings, Apus.EventMan, Apus.Colors, Apus.Images,
+ uses SysUtils, Apus.Core, Apus.Strings, Apus.Conv, Apus.EventMan, Apus.Colors, Apus.Images,
    Apus.Engine.Types, Apus.Engine.Scene, Apus.Engine.SceneEffects,
    Apus.Engine.UI, Apus.Engine.UITypes, Apus.Engine.UIWidgets, Apus.Engine.Style,
-   Apus.Engine.TextFXStyle,
+   Apus.Engine.TextFXStyle, Apus.Engine.DefaultStyle,
    StyleThemeEditorScene;
 
  type
@@ -36,6 +36,7 @@ implementation
  var
   mainScene:TStyleDemoScene;
   editorScene:TStyleThemeEditorScene;
+  overviewPage,disabledPage,sketchPage:TUIElement;
   styleRefToggle:boolean; // for the @ref update button demo
 
 { TStyleDemoApp }
@@ -57,15 +58,19 @@ procedure TStyleDemoApp.SetupApplication;
   {$IFDEF SDL}
   requestBackend.platform:=spSDL;
   {$ENDIF}
-  appSetup.title:='R-05 Style System Demo';
+  appSetup.title:='Apus Game Engine: Style Demo';
   requestBackend.graphicsAPI:=gaOpenGL2;
-  windowSetup.size:=MakeSize(1520,860); // logical units: scaled by DPI (scaleForDPI default)
+  windowSetup.size:=MakeSize(1320,800);
+  windowSetup.resizable:=true;
+  // A fixed design canvas keeps the style comparisons and the editor on screen
+  // together; the engine scales the rendered result to the window and display.
+  SetupFixedCanvas(1320,800);
  end;
 
 procedure TStyleDemoApp.SetupGameSettings(var settings:TGameSettings);
  begin
   inherited;
-  settings.mode:=dmFixedWindow;
+  settings.mode:=dmWindow;
  end;
 
 procedure RegisterDemoStyles;
@@ -191,12 +196,12 @@ procedure RegisterDemoStyles;
 procedure TStyleDemoApp.CreateScenes;
  begin
   inherited;
+  ApplyTheme('dark');
   RegisterDemoStyles;
 
   mainScene:=TStyleDemoScene.Create('StyleDemo');
   mainScene.CreateUI;
 
-  Sleep(250);
   TTransitionEffect.Create(mainScene,250);
 
   editorScene:=TStyleThemeEditorScene.Create;
@@ -267,13 +272,16 @@ function ButtonSketchStyle(index:integer):String8;
   result:='@demo-button-'+IntToStr(index+1)+';';
  end;
 
+procedure DrawSketchImage(img:TUIImage); forward;
+
 // The sketches are toggle buttons: a toggled one shows ':checked' (its pressed look)
 procedure AddButtonSketch(parent:TUIElement;index:integer;x,y:single);
  var
   lbl:TUILabel;
   btn:TUIToggleButton;
+  raw:TUIImage;
  begin
-  lbl:=TUILabel.Create(112,16,parent,'StyleDemo\SketchLabel'+IntToStr(index+1));
+  lbl:=TUILabel.Create(132,16,parent,'StyleDemo\SketchLabel'+IntToStr(index+1));
   lbl.Setup(BUTTON_SKETCH_TITLES[index]);
   lbl.SetPos(x,y,pivotTopLeft);
   lbl.style.Assign('@demo-muted-label; font-size:8;');
@@ -282,6 +290,11 @@ procedure AddButtonSketch(parent:TUIElement;index:integer;x,y:single);
   btn.Setup('Button',index in [10..14]);
   btn.SetPos(x,y+17,pivotTopLeft);
   StyleButton(btn,ButtonSketchStyle(index));
+  // A custom-drawn reference beneath each live widget, using the image's position.
+  raw:=TUIImage.Create(112,26,parent,'StyleDemo\SketchReference'+IntToStr(index+1));
+  raw.attributes.Item['sketchIndex']:=Conv.ToStr(index);
+  raw.SetPos(x,y+54);
+  raw.SetRenderProc(@DrawSketchImage);
  end;
 
 procedure AddButtonSketches(parent:TUIElement);
@@ -289,11 +302,12 @@ procedure AddButtonSketches(parent:TUIElement);
   i:integer;
   col,row:integer;
  begin
-  MakeLabel(parent,12,40,690,'Twenty parameterized directions. Hover and press them live; selected ideas start toggled.',true);
+  MakeLabel(parent,12,38,690,'Each pair shows a live toggle button above its custom-drawn reference.',true);
+  MakeLabel(parent,12,56,690,'Hover and press the live buttons to compare their states.',true);
   for i:=0 to high(BUTTON_SKETCH_TITLES) do begin
-   col:=i mod 10;
-   row:=i div 10;
-   AddButtonSketch(parent,i,12+col*119,66+row*55);
+   col:=i mod 5;
+   row:=i div 5;
+   AddButtonSketch(parent,i,12+col*145,86+row*140);
   end;
  end;
 
@@ -428,15 +442,12 @@ procedure DrawButtonSketch(index:integer;x,y:integer);
   DrawSketchText(x,y,x2,y2,'Button',textC);
  end;
 
-procedure DrawButtonSketchOverlay;
+procedure DrawSketchImage(img:TUIImage);
  var
-  i,col,row:integer;
+  r:TRect;
  begin
-  for i:=0 to high(BUTTON_SKETCH_TITLES) do begin
-   col:=i mod 10;
-   row:=i div 10;
-   DrawButtonSketch(i,30+col*119,709+row*55);
-  end;
+  r:=img.GetPosOnScreen;
+  DrawButtonSketch(Conv.ToInt(img.attributes.Item['sketchIndex']),r.Left,r.Top);
  end;
 
 // Procedural button skin: rounded box with a vertical gradient and a dark edge,
@@ -488,19 +499,103 @@ procedure DrawContentIcon(img:TUIImage);
   draw.FillRect(x-2,y-6,x+2,y+6,$FF80D8FF);
  end;
 
+procedure AddDisabledExamples(parent:TUIElement);
+ var
+  panel:TUIElement;
+  check:TUICheckBox;
+  radio:TUIRadioButton;
+  button:TUIButton;
+  i,j:integer;
+  id,disabledStyle,shadowOffset:String8;
+  emboss:TUIEmbossStyle;
+ begin
+  MakeLabel(parent,12,20,740,'Disabled emboss on three surfaces',false);
+  MakeLabel(parent,12,42,740,'Each group inherits disabled-effect: emboss, with optional highlight overrides.',true);
+  for i:=0 to 2 do begin
+   id:='Disabled'+Conv.ToStr(i);
+   panel:=TUIElement.Create(246,490,parent,id);
+   panel.SetPos(10+i*256,72);
+   panel.shape:=TUIShape.shapeFull;
+   case i of
+    0:panel.styleInfo:='fill:$FFE0E0E0; color:$FF303030';
+    1:panel.styleInfo:='fill:$FF282C34; color:$FFE0E0E0';
+    else panel.styleInfo:='fill:$FF607C70; color:$FF183028';
+   end;
+   panel.style.SetAttr('disabled-effect','emboss'); // inherited by all controls below
+   emboss:=ResolveEmboss(panel.GetStyleColor('color'));
+   shadowOffset:=Conv.ToStr(emboss.highlightX/panel.globalScale)+' '+Conv.ToStr(emboss.highlightY/panel.globalScale);
+   TUILabel.Create(230,24,panel,id+'Title').Setup('Enabled / disabled').SetPos(10,8);
+   TUICheckBox.Create(230,26,panel,id+'EnabledOn').Setup('Enabled checked',true).SetPos(10,40);
+   TUICheckBox.Create(230,26,panel,id+'EnabledOff').Setup('Enabled unchecked').SetPos(10,70);
+   for j:=0 to 2 do begin
+    case j of
+     0:disabledStyle:=''; // derive both dimming and highlight from the inherited text color
+     1:disabledStyle:=':disabled { border-light:$FFFFFFFF; text-shadow:$FFFFFFFF '+shadowOffset+'; }';
+     else disabledStyle:=':disabled { border-light:$30FFFFFF; text-shadow:$30FFFFFF '+shadowOffset+'; }';
+    end;
+    case j of
+     0:TUILabel.Create(230,20,panel,id+'White').Setup('Automatic emboss').SetPos(10,110);
+     1:TUILabel.Create(230,20,panel,id+'Tinted').Setup('Override: opaque white').SetPos(10,200);
+     2:TUILabel.Create(230,20,panel,id+'Flat').Setup('Override: weak white').SetPos(10,290);
+    end;
+    check:=TUICheckBox.Create(230,26,panel,id+'On'+Conv.ToStr(j));
+    check.Setup('Disabled checked',true).SetPos(10,132+j*90);
+    check.styleInfo:=disabledStyle; check.Disable;
+    check:=TUICheckBox.Create(230,26,panel,id+'Off'+Conv.ToStr(j));
+    check.Setup('Disabled unchecked').SetPos(10,158+j*90);
+    check.styleInfo:=disabledStyle; check.Disable;
+   end;
+   radio:=TUIRadioButton.Create(230,26,panel,id+'Radio');
+   radio.Setup('Disabled radio',true).SetPos(10,370); radio.Disable;
+   button:=TUIButton.Create(230,30,panel,id+'Button').Setup('Disabled button');
+   button.SetPos(10,408); button.styleInfo:='fill:none; fill-shade:none; border-light:0; border-dark:0';
+   button.Disable;
+   button:=TUIButton.Create(230,30,panel,id+'TextFX').Setup('Disabled TextFX');
+   button.SetPos(10,448); button.styleInfo:='fill:none; fill-shade:none; border-light:0; border-dark:0';
+   button.drawer:=@DrawTextFXStyle; button.Disable;
+  end;
+ end;
+
+// Pages retain their controls and state while the editor stays available.
+procedure ShowStylePage(index:integer);
+ begin
+  if index=0 then overviewPage.Show else overviewPage.Hide;
+  if index=1 then disabledPage.Show else disabledPage.Hide;
+  if index=2 then sketchPage.Show else sketchPage.Hide;
+  if editorScene<>nil then editorScene.BindElement(nil);
+ end;
+
+procedure ShowOverview; begin ShowStylePage(0); end;
+procedure ShowDisabled; begin ShowStylePage(1); end;
+procedure ShowSketches; begin ShowStylePage(2); end;
+
 procedure TStyleDemoScene.CreateUI;
  var
-  panel1,panel2,panel3,panel4,panel5:TUIElement;
+  panel1,panel2,panel3,panel4,panel5,tabs:TUIElement;
   captionImage,iconImage:TUIImage;
   group:TUIGroupBox;
   btn:TUIButton;
   chk:TUICheckBox;
   edit:TUIEditBox;
+  lbl:TUILabel;
   list:TUIListBox;
   scroll:TUIScrollBar;
  begin
-  panel1:=Panel(UI,18,18,370,250,'Buttons','Buttons and states');
-  MakeLabel(panel1,12,40,320,'Buttons demonstrate @refs, hover, pressed and disabled states.',true);
+  tabs:=TUIGroupBox.Create(770,40,UI,'StyleDemo\Tabs');
+  tabs.SetPos(18,12);
+  tabs.layout:=TRowLayout.CreateHorizontal(8);
+  TUIToggleButton.Create(176,32,tabs,'StyleDemo\OverviewTab').Setup('Styles',true).onClick:=@ShowOverview;
+  TUIToggleButton.Create(176,32,tabs,'StyleDemo\DisabledTab').Setup('Disabled effects').onClick:=@ShowDisabled;
+  TUIToggleButton.Create(176,32,tabs,'StyleDemo\SketchesTab').Setup('Button sketches').onClick:=@ShowSketches;
+  overviewPage:=TUIElement.Create(780,730,UI,'StyleDemo\Overview');
+  overviewPage.SetPos(0,54);
+  disabledPage:=TUIElement.Create(780,730,UI,'StyleDemo\DisabledPage');
+  disabledPage.SetPos(0,54);
+  sketchPage:=TUIElement.Create(780,730,UI,'StyleDemo\SketchPage');
+  sketchPage.SetPos(0,54);
+
+  panel1:=Panel(overviewPage,18,18,370,250,'Buttons','Buttons and states');
+  MakeLabel(panel1,12,40,320,'Named styles and interactive control states.',true);
 
   btn:=TUIButton.Create(150,32,panel1,'StyleDemo\BtnDefault').Setup('TextFX wrapper');
   btn.SetPos(12,74,pivotTopLeft);
@@ -525,7 +620,7 @@ procedure TStyleDemoScene.CreateUI;
   btn:=TUIButton.Create(170,32,panel1,'StyleDemo\BtnToggleRef').Setup('Toggle @demo-btn');
   btn.SetPos(190,118,pivotTopLeft);
   StyleButton(btn);
-  btn.onClickAsync:=@StyleDemoUpdateRef;
+  btn.onClick:=@StyleDemoUpdateRef;
 
   btn:=TUIButton.Create(150,32,panel1,'StyleDemo\BtnDisabled').Setup('Disabled');
   btn.SetPos(12,162,pivotTopLeft);
@@ -557,7 +652,7 @@ procedure TStyleDemoScene.CreateUI;
     ':hover { background-tint:$FFA0A0A0; color:$FFFFFFFF; }'+
     ':pressed { background-tint:$FF505050; }');
 
-  panel2:=Panel(UI,18,286,370,226,'Inputs','Inputs and selection');
+  panel2:=Panel(overviewPage,18,286,370,226,'Inputs','Inputs and selection');
   MakeLabel(panel2,12,40,330,'These widgets use editable named style blocks.',true);
 
   edit:=TUIEditBox.Create(210,26,panel2,'StyleDemo\SampleEdit');
@@ -582,9 +677,12 @@ procedure TStyleDemoScene.CreateUI;
   list.AddLine('ListBox item: accent');
   list.AddLine('ListBox item: warning');
   list.SelectLine(1);
+  chk:=TUICheckBox.Create(130,24,panel2,'StyleDemo\CustomTick').Setup('Custom tick',true);
+  chk.SetPos(228,178);
+  chk.style.Assign('@demo-check; tick-color:#B44;');
 
-  panel3:=Panel(UI,410,286,330,226,'Metrics','Non-color style parameters');
-  MakeLabel(panel3,12,40,290,'Try radius, border-width, font-size and slider metrics.',true);
+  panel3:=Panel(overviewPage,410,286,330,226,'Metrics','Non-color style parameters');
+  MakeLabel(panel3,12,40,290,'Edit size, radius, border and font settings.',true);
   MakeLabel(panel3,12,78,80,'Scrollbar');
   scroll:=TUIScrollBar.CreateH(230,20,panel3,'StyleDemo\SampleScroll');
   scroll.SetPos(86,78,pivotTopLeft);
@@ -592,12 +690,17 @@ procedure TStyleDemoScene.CreateUI;
   scroll.value:=45;
   scroll.style.Assign('@demo-slider;');
 
-  MakeLabel(panel3,12,118,295,'The editor window is a separate scene layered above this one.',true);
-  MakeLabel(panel3,12,142,290,'Later it can become an engine module for runtime UI tuning.',true);
+  MakeLabel(panel3,12,118,295,'The editor is a separate window scene.',true);
+  MakeLabel(panel3,12,142,290,'Right-click a control to inspect its style.',true);
+  lbl:=TUILabel.Create(286,30,panel3,'StyleDemo\HoverLabel').Centered('Hover transition (1 s)');
+  lbl.SetPos(12,178);
+  lbl.shape:=TUIShape.shapeFull;
+  lbl.style.Assign('@demo-label; fill:&surface-alt; radius:4; hover-time:1000; '+
+    ':hover { fill:&accent; color:&accent-text; radius:9; }');
 
-  panel4:=Panel(UI,410,18,330,250,'ThemeCoverage','Styled containers');
-  MakeLabel(panel4,12,40,286,'Panels, labels, inputs, lists, toggles and sliders all bind to tokens.',true);
-  MakeLabel(panel4,12,72,286,'Content keys: shadow, decoration and alignment come from the style.',true);
+  panel4:=Panel(overviewPage,410,18,330,250,'ThemeCoverage','Styled containers');
+  MakeLabel(panel4,12,40,286,'Widgets share palette tokens.',true);
+  MakeLabel(panel4,12,72,286,'Text effects and alignment are style keys.',true);
   StyledLabel(panel4,12,100,286,'Shadowed caption','text-shadow:$C0000000 1 1;');
   StyledLabel(panel4,12,126,286,'Underlined caption','text-decoration:underline;');
   StyledLabel(panel4,12,152,286,'Right-aligned by the style','text-align:right;');
@@ -607,8 +710,10 @@ procedure TStyleDemoScene.CreateUI;
   StyleButton(btn);
   Link('UI\StyleDemo\Exit\OnClick','Engine\Cmd\Exit');
 
-  panel5:=Panel(UI,18,626,1220,210,'ButtonSketches','Button visual sketches');
+  AddDisabledExamples(disabledPage);
+  panel5:=Panel(sketchPage,18,18,754,680,'ButtonSketches','Button visual sketches');
   AddButtonSketches(panel5);
+  ShowStylePage(0);
  end;
 
 procedure TStyleDemoScene.onMouseBtn(btn:byte;pressed:boolean);
@@ -624,9 +729,8 @@ procedure TStyleDemoScene.onMouseBtn(btn:byte;pressed:boolean);
 
 procedure TStyleDemoScene.Render;
  begin
-  gfx.target.Clear($FF101014);
+  gfx.target.Clear(ParseStyleColor(ExpandToken('&surface-alt')));
   inherited;
-  DrawButtonSketchOverlay;
  end;
 
 end.

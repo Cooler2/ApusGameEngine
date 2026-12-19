@@ -56,7 +56,7 @@ Each demo is a small Pascal project showing a part of the engine. With FPC, buil
 | Demo | What it shows |
 | --- | --- |
 | [Draw2D](demo/Draw2D), [TextDemo](demo/TextDemo) | 2D drawing, textures, gradients, blending, Unicode fonts and text effects |
-| [UILab](demo/UILab), [UI](demo/UI), [StyleDemo](demo/StyleDemo) | Widgets, layout, state-dependent styles and themes, menus and dialogs |
+| [UILab](demo/UILab), [StyleDemo](demo/StyleDemo) | Widgets, layout, color picker, menus, actions, dialogs and state-dependent styles |
 | [MeshLab](demo/MeshLab), [ModelMaterials](demo/ModelMaterials) | Procedural meshes, OBJ, static AEM models, PBR materials and normal mapping |
 | [ShadowMap](demo/ShadowMap) | Shadow mapping and the runtime variable tuner |
 | [Scenes](demo/Scenes), [Tweenings](demo/Tweenings) | Scene transitions, modal windows and smooth value interpolation |

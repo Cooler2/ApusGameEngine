@@ -125,7 +125,7 @@ higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintr
   `TestMeshShapes`, `TestObjMesh`, `TestAemLoader`, `TestHttpGameClient`, `TestUdpTransport`, `TestTextEffects`, `TestTextFXStyle`, `TestTextMetrics`, `TestBlendModes`, `TestFill`, `TestFillShapes`, `TestStyleFill`, `TestPixelGrid`, `TestBlitScaled`, `TestCulling`, `TestSceneEffectBuffers`, `TestWindowSceneShow`, `TestImageReload`, `TestTextureUnits`, `TestTextureNPOT`, `TestShaderCustomization`
   (needs a GL window), `TestCursorHandles` (needs an SDL window); `OpenGL`, `PlatformTest` - compile-only smoke; run by `tests/linux_smoke.sh`,
   `tests/windows_smoke.ps1`, `tests/macos_smoke.sh`. `tests/robot_mouse_smoke.sh` - local end-to-end
-  run of the Robot API virtual mouse on demo/UI (needs a GL display, e.g. Xvfb)
+  run of the Robot API virtual mouse on demo/UILab (needs a GL display, e.g. Xvfb)
 
 **Missing coverage:**
 - Scene lifecycle and transitions
@@ -150,7 +150,7 @@ higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintr
 ## Key Demos
 
 - `HelloEngine` - first interactive example
-- `UI` - comprehensive UI showcase
+- `UILab` - comprehensive UI showcase
 - `Simple3D` - 3D basics
 - `demo/legacy/CharAnimation` - skeletal animation (does not build yet, waits for R-03)
 - `ProjectTemplate` - starting point

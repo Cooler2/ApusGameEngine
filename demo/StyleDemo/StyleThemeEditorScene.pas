@@ -101,10 +101,11 @@ procedure TStyleThemeEditorScene.CreateUI;
   themeGroup:TUIGroupBox;
  begin
   wnd:=TUIWindow.Create(500,590,true,UI,'StyleDemo\EditorWindow','Runtime UI style editor');
-  wnd.SetPos(760,18,pivotTopLeft);
+  wnd.SetPos(800,54,pivotTopLeft);
   wnd.minW:=500;
   wnd.minH:=540;
-  wnd.style.Assign('@demo-panel; fill:&surface-alt;');
+  wnd.style.Assign('@demo-panel; fill:&surface-alt; header-fill:&control; '+
+    'header-line-color:&border; color:&text; text-shadow:none;');
   wnd.moveable:=true;
 
   LabelAt(wnd,14,16,160,'Palette tokens');
@@ -143,8 +144,8 @@ procedure TStyleThemeEditorScene.CreateUI;
   themeDark.SetPos(74,0,pivotTopLeft);
   themeDark.style.Assign('@demo-check;');
 
-  LabelAt(wnd,184,258,290,'Drag RGBA sliders to retune selected token live.');
-  LabelAt(wnd,184,280,290,'Theme buttons swap the whole palette.');
+  LabelAt(wnd,184,258,290,'Drag RGBA sliders to edit the token.');
+  LabelAt(wnd,184,280,290,'Theme switches all palette tokens.');
 
   LabelAt(wnd,14,314,130,'Style blocks');
   styleList:=TUIListBox.Create(145,118,wnd,'StyleDemo\StyleList',22);
@@ -175,9 +176,9 @@ procedure TStyleThemeEditorScene.CreateUI;
   attrValue.Setup('').SetPos(330,394,pivotTopLeft);
   attrValue.style.Assign('@demo-label;');
 
-  LabelAt(wnd,330,426,150,'&token, color, number, percent.');
+  LabelAt(wnd,330,426,150,'Token or value');
 
-  LabelAt(wnd,14,462,450,'RMB/MMB any visible element: inspect and edit its local style');
+  LabelAt(wnd,14,462,450,'Right/middle-click an element to edit its style.');
   elementValue:=TUILabel.Create(466,18,wnd);
   elementValue.Setup('selected: (none)').SetPos(14,484,pivotTopLeft);
   elementValue.style.Assign('@demo-label;');
@@ -187,7 +188,7 @@ procedure TStyleThemeEditorScene.CreateUI;
   elementStyleEdit.style.Assign('@demo-input;');
   elementStyleEdit.maxLength:=1200;
 
-  LabelAt(wnd,14,542,466,'This field replaces element.style.Text live; use @refs or key:value pairs.');
+  LabelAt(wnd,14,542,466,'Edit local style live: @refs or key:value pairs.');
 
   LoadToken(tokenList.selectedLine);
   LoadStyle(styleList.selectedLine);
@@ -218,8 +219,13 @@ procedure TStyleThemeEditorScene.ApplyStatus(st:TSceneStatus);
 
 procedure TStyleThemeEditorScene.BindElement(element:TUIElement);
  begin
-  if element=nil then exit;
   selectedElement:=element;
+  if element=nil then begin
+   lastElementStyle:='';
+   elementStyleEdit.text:='';
+   elementValue.caption:='selected: (none)';
+   exit;
+  end;
   lastElementStyle:=element.style.GetText;
   elementStyleEdit.text:=lastElementStyle;
   elementValue.caption:='selected: '+element.ClassName+' '+element.name;

@@ -30,8 +30,8 @@ for the projects currently available in the repository.
 | Tweenings | Tweenings | Easing curves and smooth interruptions using scalar and vector TTweening. Implemented. |
 | Draw2D | Draw2D | Retain the ten screens. Add a file-loaded nine-patch example and keep useful remaining EngineTest cases. |
 | TextDemo | TextDemo | Retain the ten screens and give the vector font a self-contained resource path. |
-| UILab, UI | UILab | Merge widget cases; include labels, sliders, UI windows, deep hit testing, color picker, menus and actions. |
-| StyleDemo, UI (disabled effects) | StyleDemo | Styles, themes, transitions, runtime editor and disabled-control styling. Fix overlapping controls. |
+| UILab (absorbed UI) | UILab | Eleven pages including labels, sliders, UI windows, deep hit testing, color picker, menus and actions. Implemented. |
+| StyleDemo (absorbed UI disabled effects) | StyleDemo | Styles, themes, transitions, runtime editor, disabled-control styling and paired live/reference sketches on separate pages. Implemented. |
 | MeshLab | MeshLab | Procedural shapes, layout and section binding, large index buffers and debug geometry. Improve camera framing. |
 | ModelMaterials | ModelMaterials | Static AEM, prepared materials and stock PBR with cutout shadows. |
 | InputDemo, legacy/ControllerDemo | InputDemo | Keyboard, mouse and input events, polling and diagnostics; add controller/gamepad and navigation examples. |

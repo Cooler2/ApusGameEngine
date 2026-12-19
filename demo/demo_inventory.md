@@ -4,7 +4,7 @@ Last reviewed 2026-12-19. The [Demo Plan](demo_plan.md) describes the agreed tar
 
 ## Active projects
 
-All 23 active projects were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. The first revision package replaced SimpleDemo with HelloEngine and reworked Scenes and Tweenings; all three were rebuilt and exercised on Win64 FPC. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
+The 23 projects active at the start of the review were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. The first revision package replaced SimpleDemo with HelloEngine and reworked Scenes and Tweenings; all three were rebuilt and exercised on Win64 FPC. The UI consolidation brought the active suite to 22 projects: UILab and StyleDemo were rebuilt and exercised on Win64 FPC. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
 
 Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh <Name>` on Linux and macOS. CI builds the active projects through these same scripts. To enable audio in HelloEngine, add `-dSDLMIX` to the build command (requires SDL2_mixer).
 
@@ -16,9 +16,8 @@ Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh
 | [Tweenings](Tweenings) | Easing curve comparison, scalar and vector tweens, smooth retargeting. |
 | [Draw2D](Draw2D) | Drawing primitives, fills and gradients, textures and image helpers, particles, nine-patch, clipping and blending. |
 | [TextDemo](TextDemo) | Text rendering and layout, bitmap/vector fonts, Unicode, SML, metrics, links, cache, effects and fit/wrap. |
-| [UILab](UILab) | Row/flexbox/grid layout, states, input, scroll, hints, table, file dialog and light/dark themes. |
-| [UI](UI) | Widgets, disabled styles, hit testing, color picker, sliders, menus and actions. |
-| [StyleDemo](StyleDemo) | Style states and tokens, themed boxes, runtime style editor and customization. |
+| [UILab](UILab) | Eleven pages of layouts, widget states, input, scrollbars/sliders, clipping and hit testing, hints, table, files, labels and UI windows, color picker and menus/actions, in two themes. |
+| [StyleDemo](StyleDemo) | Named styles and palette tokens, runtime editor, disabled effects and live versus custom-drawn button sketches. |
 | [UIScaleDPI](UIScaleDPI) | DPI-aware UI scaling and application zoom, reflow and dialogs. |
 | [MultiWindow](MultiWindow) | Main and tool windows, shared font-size diagnostics. |
 | [WindowFrame](WindowFrame) | System/custom frame policies, window controls, fullscreen and close confirmation. |
