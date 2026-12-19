@@ -108,6 +108,7 @@ type
   timerFrame:cardinal;
 
   customPoints,activeCustomPoints:array of TPoint; // custom navigation points
+  gamepadMousePressed:boolean; // A/B share one emulated left mouse button
 
   defaultFontsDPI:single; // canvas DPI the built-in font handles were built for
 
@@ -285,7 +286,22 @@ var
    end;
   end;
 begin
- if gamepadNavigationMode=gnmDisabled then exit;
+ if gamepadNavigationMode=gnmDisabled then begin
+  if gamepadMousePressed then begin
+   window.PlatformCancelGesture;
+   gamepadMousePressed:=false;
+  end;
+  if (length(customPoints)>0) or (length(activeCustomPoints)>0) then begin
+   Lock;
+   try
+    customPoints:=nil;
+    activeCustomPoints:=nil;
+   finally
+    Unlock;
+   end;
+  end;
+  exit;
+ end;
  window.LockState; // walks the UI tree (called after Present, which is outside the lock)
  Lock;
  try
@@ -1550,67 +1566,78 @@ procedure TGame.onGamepadEvent(event:String8;tag:NativeInt);
 var
  evt:TEventStr;
  btn:TConButtonType;
- conId:integer;
- btnDown:boolean;
+ conID,buttonID,i:integer;
+ down,pressed:boolean;
  procedure Navigate(dragMode:boolean;nx,ny:integer);
   var
    i,dx,dy,d,best:integer;
    bestPnt:TPoint;
   begin
-    if dragMode then begin
-      bestPnt.x:=window.mousePos.x+nx*20;
-      bestPnt.y:=window.mousePos.y+ny*20;
-      window.ClientToScreen(bestPnt);
-      systemPlatform.SetMousePos(bestPnt.x,bestPnt.y);
-      exit;
+   if dragMode then begin
+    bestPnt.x:=window.mousePos.x+nx*20;
+    bestPnt.y:=window.mousePos.y+ny*20;
+   end else begin
+    Lock;
+    try
+     if length(activeCustomPoints)=0 then exit;
+     best:=100000;
+     // A controller-only user can start with the mouse outside the window.
+     if not PtInRect(Types.Rect(0,0,window.canvasWidth,window.canvasHeight),window.mousePos) then begin
+      bestPnt:=activeCustomPoints[0];
+      best:=0;
+     end else
+      for i:=0 to high(activeCustomPoints) do
+       with activeCustomPoints[i] do begin
+        dx:=x-window.mousePos.x; dy:=y-window.mousePos.y;
+        d:=dx*nx+dy*ny; // distance along the vector (dot product)
+        if d<=1 then continue;
+        if d<abs(dx*ny+dy*nx) then
+         d:=5000+round(sqrt(dx*dx+dy*dy)) // nearest point, with a penalty
+        else
+         d:=d+abs(dx*ny+dy*nx);
+        if d<best then begin
+         best:=d; bestPnt:=activeCustomPoints[i];
+        end;
+       end;
+     if best=100000 then exit;
+    finally
+     Unlock;
+    end;
    end;
-   Lock;
-   try
-    best:=100000;
-    for i:=0 to high(activeCustomPoints) do
-     with activeCustomPoints[i] do begin
-      dx:=x-window.mousePos.x; dy:=y-window.mousePos.y;
-      d:=dx*nx+dy*ny; // distance along the vector (dot product)
-      if d<=1 then continue;
-      // is the perpendicular distance larger?
-      if d<abs(dx*ny+dy*nx) then
-        d:=5000+round(sqrt(dx*dx+dy*dy)) // then just the nearest point, but with a penalty
-      else
-        d:=d+abs(dx*ny+dy*nx);
-      if d<best then begin
-       best:=d; bestPnt:=activeCustomPoints[i];
-      end;
-     end;
-   finally
-    Unlock;
-   end;
-   if best<100000 then begin
-    bestPnt:=window.CanvasToClient(bestPnt);
-    window.ClientToScreen(bestPnt);
-    systemPlatform.SetMousePos(bestPnt.x,bestPnt.y);
-   end;
+   window.WarpPointer(bestPnt);
   end;
 begin
- if (gamepadNavigationMode<>gnmDisabled) then begin
-  if (EventOfClass(event,'GAMEPAD\BTNDOWN',evt)) then begin
-   btn:=TConButtonType(ByteFromTag(tag,0));
-   conID:=ByteFromTag(tag,1);
-   with controllers[conID] do
-    btnDown:=GetButton(btButtonA) or GetButton(btButtonB);
-   case btn of
-     btButtonDPadUp:Navigate(btnDown,0,-1);
-     btButtonDPadDown:Navigate(btnDown,0,1);
-     btButtonDPadLeft:Navigate(btnDown,-1,0);
-     btButtonDPadRight:Navigate(btnDown,1,0);
-     btButtonA,btButtonB:Signal('MOUSE\BTNDOWN',1);
-    else
-   end;
-  end else
-  if (EventOfClass(event,'GAMEPAD\BTNUP',evt)) then begin
-   btn:=TConButtonType(ByteFromTag(tag,0));
-   if btn in [btButtonA,btButtonB] then Signal('MOUSE\BTNUP',1);
-  end;
+ if (window=nil) or (gamepadNavigationMode=gnmDisabled) then exit;
+ if window.virtualInput.IsActive then begin
+  gamepadMousePressed:=false; // physical input cannot disturb Robot API virtual input
+  exit;
  end;
+ down:=EventOfClass(event,'GAMEPAD\BTNDOWN',evt);
+ if not down and not EventOfClass(event,'GAMEPAD\BTNUP',evt) then exit;
+ buttonID:=ByteFromTag(tag,0);
+ conID:=ByteFromTag(tag,1);
+ if (buttonID>ord(high(TConButtonType))) or (conID>high(controllers)) then exit;
+ btn:=TConButtonType(buttonID);
+ if btn in [btButtonA,btButtonB] then begin
+  pressed:=false;
+  for i:=0 to high(controllers) do
+   if controllers[i].GetButton(btButtonA) or controllers[i].GetButton(btButtonB) then begin
+    pressed:=true;
+    break;
+   end;
+  if pressed<>gamepadMousePressed then begin
+   gamepadMousePressed:=pressed;
+   // Use the ordinary pointer pipeline (state, polling edges, UI dispatch
+   // and notifications), just like mouse and touch input.
+   window.PlatformMouseButton(1,pressed);
+  end;
+ end else if down then
+  case btn of
+   btButtonDPadUp:Navigate(gamepadMousePressed,0,-1);
+   btButtonDPadDown:Navigate(gamepadMousePressed,0,1);
+   btButtonDPadLeft:Navigate(gamepadMousePressed,-1,0);
+   btButtonDPadRight:Navigate(gamepadMousePressed,1,0);
+  end;
 end;
 
 

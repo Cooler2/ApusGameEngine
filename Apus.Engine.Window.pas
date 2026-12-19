@@ -527,6 +527,8 @@ public
   // started inside never sticks. SetPointerOutside - the pointer is not over this window.
   procedure SetPointer(const clientPos:TPoint);
   procedure SetPointerOutside;
+  // Move the OS pointer to a canvas point (used by gamepad navigation).
+  procedure WarpPointer(const canvasPos:TPoint); virtual;
   // Mouse step of a frame, window's thread under the window lock. Virtual mode: applies
   // the next queued virtual mouse operation, otherwise samples the OS pointer (if
   // physicalPointer). Then dispatches the move (FlushMouseInput) - in the physical mode
@@ -1738,6 +1740,15 @@ procedure TWindow.SetPointer(const clientPos:TPoint);
  begin
   onCanvas:=TryClientToCanvas(clientPos,p);
   PlacePointer(p,onCanvas);
+ end;
+
+procedure TWindow.WarpPointer(const canvasPos:TPoint);
+ var
+  p:TPoint;
+ begin
+  p:=CanvasToClient(canvasPos);
+  ClientToScreen(p);
+  systemPlatform.SetMousePos(p.x,p.y);
  end;
 
 procedure TWindow.SetPointerOutside;

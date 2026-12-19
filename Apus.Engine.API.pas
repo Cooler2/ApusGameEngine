@@ -953,7 +953,7 @@ type
  TSceneSwitcher = Apus.Engine.Scene.TSceneSwitcher;
  TUIScene = Apus.Engine.UIScene.TUIScene;
 
- // Enable built-in gamepad navigation with DPad and X/Y buttons
+ // Enable built-in gamepad navigation with DPad and A/B buttons
  TGamepadNavigationMode=(
    gnmDisabled,  // no gamepad navigation
    gnmCustom,    // enable navigation over manually specified points

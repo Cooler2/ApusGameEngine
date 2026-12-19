@@ -6,6 +6,17 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## SDL controller state and gamepad navigation (2026-12-19)
+
+- Controller events are routed to stable slots in `controllers[0..3]` by SDL instance ID.
+  Unplugging a controller releases its buttons and clears its state; a newly connected
+  controller can occupy the free slot. Raw axes and button bits retain their existing indices.
+- SDL fills the mapped stick axes `atLeftX..atRightY` and the semantic shoulder buttons
+  for recognized gamepads. The raw joystick slots still expose the device's own mapping.
+- D-pad navigation uses a window-relative pointer warp, including on SDL. A/B clicks go
+  through the regular mouse input pipeline, and physical gamepad navigation respects
+  Robot API virtual input isolation.
+
 ## Shift keys at the time of a key event (2026-12-10)
 
 - `window.shiftState` follows the key events: the Windows and SDL platforms and the virtual

@@ -34,6 +34,7 @@ type
   procedure ScreenToClient(var p:TPoint); override;
   procedure ClientToScreen(var p:TPoint); override;
   procedure SampleOSPointer; override;
+  procedure WarpPointer(const canvasPos:TPoint); override;
   procedure InitGraph; override;
   procedure InitGraphShared(primary:TWindow;mainContextReleased:boolean=false); override;
   procedure DoneGraph; override;
@@ -99,6 +100,7 @@ type
  TSDLController=record
   joystick:PSDL_Joystick;
   controller:PSDL_GameController;
+  instanceID:TSDL_JoystickID;
 end;
 const
  glcsReady=0;
@@ -114,44 +116,92 @@ var
  sdlEvents:TLock;
  sdlWindows:array of TSDLGLWindow; // live windows, guarded by sdlEvents
 
-procedure InitJoystick(idx:integer);
+// SDL device indices change when a device is unplugged. Events other than
+// DEVICEADDED carry an instance ID, so keep our four public slots stable.
+function ControllerSlot(instanceID:TSDL_JoystickID):integer;
+ var
+  i:integer;
  begin
-   ASSERT(idx in [0..high(controllers)]);
-   if idx>high(controllers) then begin
-    Log.Msg('SDL joystick %d not supported',[idx]);
-    exit;
-   end;
-   Log.Msg('Init SDL joystick %d',[idx]);
-   Mem.Clear(controllers[idx],sizeof(controllers[idx]));
-   with SDLcontrollers[idx] do begin
-    joystick:=SDL_JoystickOpen(idx);
-    if joystick<>nil then with controllers[idx] do begin
-      controllerType:=gcJoystick;
-      numAxes:=SDL_JoystickNumAxes(joystick);
-      numButtons:=SDL_JoystickNumButtons(joystick);
-      name:=SDL_JoystickName(joystick);
-      Log.Msg('SDL joystick: "%s" axes:%d, buttons:%d',[name,numAxes,numButtons]);
-    end;
+  for i:=0 to high(SDLcontrollers) do
+   if (SDLcontrollers[i].joystick<>nil) and
+      (SDLcontrollers[i].instanceID=instanceID) then exit(i);
+  result:=-1;
+ end;
+
+function GamepadButton(button:integer):TConButtonType;
+ begin
+  case button of
+   SDL_CONTROLLER_BUTTON_A:result:=btButtonA;
+   SDL_CONTROLLER_BUTTON_B:result:=btButtonB;
+   SDL_CONTROLLER_BUTTON_X:result:=btButtonX;
+   SDL_CONTROLLER_BUTTON_Y:result:=btButtonY;
+   SDL_CONTROLLER_BUTTON_BACK:result:=btButtonBack;
+   SDL_CONTROLLER_BUTTON_GUIDE:result:=btButtonGuide;
+   SDL_CONTROLLER_BUTTON_START:result:=btButtonStart;
+   SDL_CONTROLLER_BUTTON_DPAD_UP:result:=btButtonDPadUp;
+   SDL_CONTROLLER_BUTTON_DPAD_DOWN:result:=btButtonDPadDown;
+   SDL_CONTROLLER_BUTTON_DPAD_LEFT:result:=btButtonDPadLeft;
+   SDL_CONTROLLER_BUTTON_DPAD_RIGHT:result:=btButtonDPadRight;
+   SDL_CONTROLLER_BUTTON_LEFTSHOULDER:result:=btButtonLeftShoulder;
+   SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:result:=btButtonRightShoulder;
+   else result:=btButton0;
+  end;
+ end;
+
+procedure InitJoystick(idx:integer);
+ var
+  slot,i:integer;
+  deviceID:TSDL_JoystickID;
+  btn:TConButtonType;
+ begin
+  deviceID:=SDL_JoystickGetDeviceInstanceID(idx);
+  if (deviceID<0) or (ControllerSlot(deviceID)>=0) then exit;
+  slot:=0;
+  while (slot<=high(SDLcontrollers)) and (SDLcontrollers[slot].joystick<>nil) do inc(slot);
+  if slot>high(SDLcontrollers) then begin
+   Log.Msg('SDL joystick %d: all controller slots in use',[idx]);
+   exit;
+  end;
+  with SDLcontrollers[slot] do begin
+   joystick:=SDL_JoystickOpen(idx);
+   if joystick=nil then exit;
+   instanceID:=SDL_JoystickInstanceID(joystick);
+   controllers[slot]:=Default(TGameController);
+   with controllers[slot] do begin
+    index:=slot;
+    controllerType:=gcJoystick;
+    if SDL_JoystickGetType(joystick)=SDL_JOYSTICK_TYPE_WHEEL then controllerType:=gcWheel;
+    numAxes:=SDL_JoystickNumAxes(joystick);
+    numButtons:=SDL_JoystickNumButtons(joystick);
+    name:=String8(SDL_JoystickName(joystick));
+    for i:=0 to Min(numAxes-1,ord(atAxis7)) do
+     axes[TConAxisType(i)]:=Clamp(SDL_JoystickGetAxis(joystick,i)/32767,-1,1);
+    for i:=0 to Min(numButtons-1,ord(btButton15)) do
+     Bits.SetBit(buttons,i,SDL_JoystickGetButton(joystick,i)<>0);
     if SDL_IsGameController(idx)=SDL_TRUE then begin
-      Log.Msg('SDL: joystick %d is controller',[idx]);
-      controller:=SDL_GameControllerOpen(idx);
-      if controller<>nil then begin
-        controllers[idx].controllerType:=gcGamepad;
+     controller:=SDL_GameControllerOpen(idx);
+     if controller<>nil then begin
+      controllerType:=gcGamepad;
+      for i:=SDL_CONTROLLER_AXIS_LEFTX to SDL_CONTROLLER_AXIS_RIGHTY do
+       axes[TConAxisType(ord(atLeftX)+i)]:=Clamp(SDL_GameControllerGetAxis(controller,TSDL_GameControllerAxis(i))/32767,-1,1);
+      for i:=0 to SDL_CONTROLLER_BUTTON_MAX-1 do begin
+       btn:=GamepadButton(i);
+       if btn>=btButtonA then
+        Bits.SetBit(buttons,ord(btn),SDL_GameControllerGetButton(controller,TSDL_GameControllerButton(i))<>0);
       end;
+     end;
     end;
+    Log.Msg('SDL controller slot %d, instance %d: "%s" axes:%d, buttons:%d',
+      [index,SDLcontrollers[slot].instanceID,name,numAxes,numButtons]);
    end;
-   controllers[idx].index:=idx;
+  end;
  end;
 
 procedure InitControllers;
  var
-  i,n:integer;
+  i:integer;
  begin
-  n:=SDL_NumJoysticks;
-  if n<=0 then exit;
-  for i:=0 to Clamp(n-1,0,3) do begin
-   InitJoystick(i);
-  end;
+  for i:=0 to SDL_NumJoysticks-1 do InitJoystick(i);
  end;
 
 { TSDLGLWindow }
@@ -196,6 +246,20 @@ procedure TSDLGLWindow.ScreenToClient(var p:TPoint);
   SDL_GetWindowPosition(wnd,@x,@y);
   dec(p.x,x);
   dec(p.y,y);
+ end;
+
+procedure TSDLGLWindow.WarpPointer(const canvasPos:TPoint);
+ var
+  p:TPoint;
+  logicalWidth,logicalHeight:integer;
+ begin
+  if (clientWidth<=0) or (clientHeight<=0) then exit;
+  p:=CanvasToClient(canvasPos);
+  SDL_GetWindowSize(wnd,@logicalWidth,@logicalHeight);
+  // SDL expects window coordinates in logical points. Warping within this
+  // window also updates SDL's mouse state, unlike a global warp on some backends.
+  SDL_WarpMouseInWindow(wnd,round(p.x*logicalWidth/clientWidth),
+    round(p.y*logicalHeight/clientHeight));
  end;
 
 procedure TSDLGLWindow.SampleOSPointer;
@@ -554,6 +618,12 @@ function FindEventWindow(const event:TSDL_Event;out target:TSDLGLWindow):boolean
     if mainWindow is TSDLGLWindow then target:=TSDLGLWindow(mainWindow);
     exit(true);
    end;
+   SDL_JOYAXISMOTION..SDL_JOYDEVICEREMOVED,
+   SDL_CONTROLLERAXISMOTION..SDL_CONTROLLERDEVICEREMAPPED:begin
+    // Controller state and gamepad navigation belong to the main window.
+    if mainWindow is TSDLGLWindow then target:=TSDLGLWindow(mainWindow);
+    exit(true);
+   end;
    else exit(true);
   end;
   if id=0 then exit(true); // e.g. a key without a focused window
@@ -570,42 +640,43 @@ procedure ProcessControllerEvent(event:TSDL_Event);
   n,axis,button:integer;
   cButton:TConButtonType;
   tag:TTag;
- function ValidN:boolean;
-  begin
-   result:=(n>=0) and (n<=high(controllers));
-  end;
+  oldButtons:cardinal;
  begin
   case event.type_ of
    SDL_JOYDEVICEADDED:InitJoystick(event.jdevice.which);
 
    SDL_JOYDEVICEREMOVED:begin
-    n:=event.jdevice.which;
-    if not ValidN then exit;
-    Log.Msg('SDL: delete controller %d',[n]);
-    controllers[n].controllerType:=gcUnplugged;
+    n:=ControllerSlot(event.jdevice.which);
+    if n<0 then exit;
+    Log.Msg('SDL: delete controller slot %d',[n]);
+    oldButtons:=controllers[n].buttons;
+    controllers[n]:=Default(TGameController);
+    controllers[n].index:=n;
     with SDLcontrollers[n] do begin
-     if controller<>nil then begin
-      SDL_GameControllerClose(controller);
-      controller:=nil;
-     end;
-     if joystick<>nil then begin
-      SDL_JoystickClose(joystick);
-      joystick:=nil;
-     end;
+     if controller<>nil then SDL_GameControllerClose(controller);
+     SDL_JoystickClose(joystick);
     end;
+    SDLcontrollers[n]:=Default(TSDLController);
+    // A disconnected controller cannot leave a pressed button or UI gesture behind.
+    for cButton:=low(TConButtonType) to high(TConButtonType) do
+     if Bits.Get(oldButtons,ord(cButton)) then begin
+      tag:=PackTag(ord(cButton),n,0,0);
+      if cButton>=btButtonA then Signal('GAMEPAD\BTNUP\'+GetButtonName(cButton),tag)
+       else Signal('JOY\BTNUP',tag);
+     end;
    end;
 
    SDL_JOYAXISMOTION:begin
-    n:=event.jaxis.which;
-    if not ValidN then exit;
+    n:=ControllerSlot(event.jaxis.which);
+    if n<0 then exit;
     axis:=event.jaxis.axis;
     if axis in [0..7] then
      controllers[n].axes[TConAxisType(axis)]:=Clamp(event.jaxis.value/32767,-1,1);
    end;
 
    SDL_JOYBUTTONDOWN,SDL_JOYBUTTONUP:begin
-    n:=event.jbutton.which;
-    if not ValidN then exit;
+    n:=ControllerSlot(event.jbutton.which);
+    if n<0 then exit;
     button:=event.jbutton.button;
     if button in [0..15] then begin
      tag:=PackTag(button,n,0,0);
@@ -620,35 +691,25 @@ procedure ProcessControllerEvent(event:TSDL_Event);
    end;
 
    SDL_CONTROLLERAXISMOTION:begin
-    //event.caxis.which
+    n:=ControllerSlot(event.caxis.which);
+    if n<0 then exit;
+    axis:=event.caxis.axis;
+    if axis in [SDL_CONTROLLER_AXIS_LEFTX..SDL_CONTROLLER_AXIS_RIGHTY] then
+     controllers[n].axes[TConAxisType(ord(atLeftX)+axis)]:=Clamp(event.caxis.value/32767,-1,1);
    end;
 
    SDL_CONTROLLERBUTTONDOWN,SDL_CONTROLLERBUTTONUP:begin
-    n:=event.cbutton.which;
-    if not ValidN then exit;
-    case event.cbutton.button of
-     SDL_CONTROLLER_BUTTON_A: cButton:=btButtonA;
-     SDL_CONTROLLER_BUTTON_B: cButton:=btButtonB;
-     SDL_CONTROLLER_BUTTON_X: cButton:=btButtonX;
-     SDL_CONTROLLER_BUTTON_Y: cButton:=btButtonY;
-     SDL_CONTROLLER_BUTTON_BACK: cButton:=btButtonBack;
-     SDL_CONTROLLER_BUTTON_GUIDE: cButton:=btButtonGuide;
-     SDL_CONTROLLER_BUTTON_START: cButton:=btButtonStart;
-     SDL_CONTROLLER_BUTTON_DPAD_UP: cButton:=btButtonDPadUp;
-     SDL_CONTROLLER_BUTTON_DPAD_DOWN: cButton:=btButtonDPadDown;
-     SDL_CONTROLLER_BUTTON_DPAD_LEFT: cButton:=btButtonDPadLeft;
-     SDL_CONTROLLER_BUTTON_DPAD_RIGHT: cButton:=btButtonDPadRight;
-     else cButton:=btButton0;
-    end;
+    n:=ControllerSlot(event.cbutton.which);
+    if n<0 then exit;
+    cButton:=GamepadButton(event.cbutton.button);
     if cButton<btButtonA then exit;
-    // Tag: byte0 = button, byte1 = controller
     tag:=PackTag(ord(cButton),n,0,0);
     if event.type_=SDL_CONTROLLERBUTTONDOWN then begin
      Bits.SetBit(controllers[n].buttons,ord(cButton),true);
-     Signal('GAMEPAD\BTNDOWN\'+Apus.Engine.Controller.GetButtonName(cButton),tag);
+     Signal('GAMEPAD\BTNDOWN\'+GetButtonName(cButton),tag);
     end else begin
      Bits.SetBit(controllers[n].buttons,ord(cButton),false);
-     Signal('GAMEPAD\BTNUP\'+Apus.Engine.Controller.GetButtonName(cButton),tag);
+     Signal('GAMEPAD\BTNUP\'+GetButtonName(cButton),tag);
     end;
    end;
   end;
