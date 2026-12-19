@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Build and run SimpleDemo on macOS, then verify its SDL/OpenGL lifecycle
+# Build and run HelloEngine on macOS, then verify its SDL/OpenGL lifecycle
 # through the file-based Robot API.
 
 set -u
@@ -8,14 +8,14 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUTDIR="${OUTDIR:-/tmp/engine5_macos_runtime_smoke}"
 FPC="${FPC:-fpc}"
-DEMO_DIR="$ROOT/demo/SimpleDemo"
-EXE="$ROOT/bin64/SimpleDemo_macos"
+DEMO_DIR="$ROOT/demo/HelloEngine"
+EXE="$ROOT/bin64/HelloEngine_macos"
 ROBOT_IN="$DEMO_DIR/robot_in.txt"
 ROBOT_OUT="$DEMO_DIR/robot_out.txt"
-SCREENSHOT="$OUTDIR/simpledemo.png"
+SCREENSHOT="$OUTDIR/helloengine.png"
 BUILD_LOG="$OUTDIR/build.log"
 RUN_LOG="$OUTDIR/run.log"
-GAME_LOG="$DEMO_DIR/game.log"
+GAME_LOG="$ROOT/bin64/Logs/game.log"
 pid=""
 
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -48,9 +48,9 @@ fi
 cd "$ROOT"
 if ! "$FPC" \
   -dSDL -dOPENGL -MDelphi -Sd -Sa \
-  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/SimpleDemo \
+  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/HelloEngine \
   "-Fl$sdl2LibDir" "-FU$OUTDIR/units" "-FE$ROOT/bin64" \
-  -oSimpleDemo_macos demo/SimpleDemo/SimpleDemo.dpr > "$BUILD_LOG" 2>&1; then
+  -oHelloEngine_macos demo/HelloEngine/HelloEngine.dpr > "$BUILD_LOG" 2>&1; then
   tail -n 80 "$BUILD_LOG"
   exit 1
 fi
@@ -66,7 +66,7 @@ for ((i=0;i<80;i++)); do
     break
   fi
   if ! kill -0 "$pid" 2>/dev/null; then
-    echo "SimpleDemo exited before loading scenes" >&2
+    echo "HelloEngine exited before loading scenes" >&2
     tail -n 80 "$GAME_LOG"
     exit 1
   fi
@@ -74,7 +74,7 @@ for ((i=0;i<80;i++)); do
 done
 if [ ! -f "$GAME_LOG" ] || [ "$(stat -f %m "$GAME_LOG")" -lt "$startEpoch" ] ||
   ! grep -q 'All scenes loaded!' "$GAME_LOG"; then
-  echo "Timed out waiting for SimpleDemo scenes" >&2
+  echo "Timed out waiting for HelloEngine scenes" >&2
   tail -n 80 "$GAME_LOG"
   exit 1
 fi
@@ -110,8 +110,8 @@ for ((i=0;i<60;i++)); do
     break
   fi
   if ! kill -0 "$pid" 2>/dev/null; then
-    echo "SimpleDemo exited before completing Robot API requests" >&2
-    tail -n 80 game.log
+    echo "HelloEngine exited before completing Robot API requests" >&2
+    tail -n 80 "$GAME_LOG"
     exit 1
   fi
   sleep 0.5
@@ -119,7 +119,7 @@ done
 
 if [ ! -f "$ROBOT_OUT" ] || ! grep -q 'ID: exit-check' "$ROBOT_OUT"; then
   echo "Timed out waiting for Robot API response" >&2
-  tail -n 80 game.log
+  tail -n 80 "$GAME_LOG"
   exit 1
 fi
 
@@ -138,15 +138,15 @@ fi
 # actual backing factor. Derive the scale from the response instead of assuming
 # 2x, so the smoke passes on Retina (scale 2), a plain display (scale 1) and a
 # headless/virtual CI display alike. Robot API responses use CRLF line endings.
-ww="$(awk -F': ' '/^windowWidth: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
-wh="$(awk -F': ' '/^windowHeight: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
-rw="$(awk -F': ' '/^renderWidth: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
-rh="$(awk -F': ' '/^renderHeight: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
+ww="$(awk -F': ' '/^clientWidth: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
+wh="$(awk -F': ' '/^clientHeight: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
+rw="$(awk -F': ' '/^canvasWidth: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
+rh="$(awk -F': ' '/^canvasHeight: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
 scale=$(( ww / 1280 ))
 if [ "$scale" -lt 1 ] || [ $(( 1280 * scale )) -ne "$ww" ] || [ $(( 720 * scale )) -ne "$wh" ] ||
   [ "$rw" != "$ww" ] || [ "$rh" != "$wh" ]; then
   echo "Drawable did not track the 1280x720 resize by an integer backing scale" >&2
-  echo "window=${ww}x${wh} render=${rw}x${rh} derived scale=${scale}" >&2
+  echo "window=${ww}x${wh} canvas=${rw}x${rh} derived scale=${scale}" >&2
   sed -n '1,240p' "$ROBOT_OUT"
   exit 1
 fi
@@ -162,8 +162,8 @@ for ((i=0;i<40;i++)); do
   sleep 0.25
 done
 if kill -0 "$pid" 2>/dev/null; then
-  echo "SimpleDemo did not shut down after Engine\\Cmd\\Exit" >&2
-  tail -n 80 game.log
+  echo "HelloEngine did not shut down after Engine\\Cmd\\Exit" >&2
+  tail -n 80 "$GAME_LOG"
   exit 1
 fi
 
@@ -171,11 +171,11 @@ wait "$pid"
 status=$?
 pid=""
 if [ "$status" -ne 0 ]; then
-  echo "SimpleDemo exited with status $status" >&2
-  tail -n 80 game.log
+  echo "HelloEngine exited with status $status" >&2
+  tail -n 80 "$GAME_LOG"
   exit 1
 fi
 
 echo "macOS runtime smoke passed"
 echo "Executable: $EXE"
-grep -E 'windowWidth:|windowHeight:|screenDPI:|screenScale:|fps:|SCENE:|width:|height:' "$ROBOT_OUT"
+grep -E 'clientWidth:|clientHeight:|screenDPI:|screenScale:|fps:|SCENE:|width:|height:' "$ROBOT_OUT"

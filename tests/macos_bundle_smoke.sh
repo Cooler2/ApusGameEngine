@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Build SimpleDemo, assemble a macOS .app bundle around it, then run the
+# Build HelloEngine, assemble a macOS .app bundle around it, then run the
 # file-based Robot API smoke FROM INSIDE the bundle. Verifies that resource
 # resolution, bundled SDL dylibs and the Retina path all work when launched as
 # a real .app (Stage 4 of R-29), not just from the build directory.
@@ -10,16 +10,16 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUTDIR="${OUTDIR:-/tmp/engine5_macos_bundle_smoke}"
 FPC="${FPC:-fpc}"
-APP="$ROOT/bin64/SimpleDemo.app"
-EXE="$APP/Contents/MacOS/SimpleDemo"
+APP="$ROOT/bin64/HelloEngine.app"
+EXE="$APP/Contents/MacOS/HelloEngine"
 RES="$APP/Contents/Resources"
 ROBOT_IN="$RES/robot_in.txt"
 ROBOT_OUT="$RES/robot_out.txt"
 # The engine writes logs to the per-platform writable dir, not into the
-# read-only bundle Resources. For SimpleDemo (appSetup.title "Simple Engine Demo")
+# read-only bundle Resources. For HelloEngine (appSetup.title "Hello Engine")
 # that is ~/Library/Logs/<title>/.
-GAME_LOG="$HOME/Library/Logs/Simple Engine Demo/game.log"
-SCREENSHOT="$OUTDIR/simpledemo_bundle.png"
+GAME_LOG="$HOME/Library/Logs/Hello Engine/game.log"
+SCREENSHOT="$OUTDIR/helloengine_bundle.png"
 BUILD_LOG="$OUTDIR/build.log"
 RUN_LOG="$OUTDIR/run.log"
 pid=""
@@ -54,9 +54,9 @@ fi
 cd "$ROOT"
 if ! "$FPC" \
   -dSDL -dOPENGL -MDelphi -Sd -Sa \
-  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/SimpleDemo \
+  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/HelloEngine \
   "-Fl$sdl2LibDir" "-FU$OUTDIR/units" "-FE$ROOT/bin64" \
-  -oSimpleDemo_macos demo/SimpleDemo/SimpleDemo.dpr > "$BUILD_LOG" 2>&1; then
+  -oHelloEngine_macos demo/HelloEngine/HelloEngine.dpr > "$BUILD_LOG" 2>&1; then
   echo "Build failed" >&2
   tail -n 80 "$BUILD_LOG"
   exit 1
@@ -87,7 +87,7 @@ for ((i=0;i<80;i++)); do
     break
   fi
   if ! kill -0 "$pid" 2>/dev/null; then
-    echo "Bundled SimpleDemo exited before loading scenes" >&2
+    echo "Bundled HelloEngine exited before loading scenes" >&2
     cat "$RUN_LOG"
     [ -f "$GAME_LOG" ] && tail -n 80 "$GAME_LOG"
     exit 1
@@ -95,7 +95,7 @@ for ((i=0;i<80;i++)); do
   sleep 0.25
 done
 if [ ! -f "$GAME_LOG" ] || ! grep -q 'All scenes loaded!' "$GAME_LOG"; then
-  echo "Timed out waiting for bundled SimpleDemo scenes" >&2
+  echo "Timed out waiting for bundled HelloEngine scenes" >&2
   [ -f "$GAME_LOG" ] && tail -n 80 "$GAME_LOG"
   exit 1
 fi
@@ -124,7 +124,7 @@ for ((i=0;i<60;i++)); do
     break
   fi
   if ! kill -0 "$pid" 2>/dev/null; then
-    echo "Bundled SimpleDemo exited before completing Robot API requests" >&2
+    echo "Bundled HelloEngine exited before completing Robot API requests" >&2
     tail -n 80 "$GAME_LOG"
     exit 1
   fi
@@ -154,15 +154,15 @@ fi
 # (scale 1) and any future integer scale, and NSHighResolutionCapable in
 # Info.plist must not make the bundle behave differently from the bare binary.
 # Robot API responses use CRLF line endings; strip non-digits from the value.
-ww="$(awk -F': ' '/^windowWidth: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
-wh="$(awk -F': ' '/^windowHeight: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
-rw="$(awk -F': ' '/^renderWidth: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
-rh="$(awk -F': ' '/^renderHeight: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
+ww="$(awk -F': ' '/^clientWidth: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
+wh="$(awk -F': ' '/^clientHeight: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
+rw="$(awk -F': ' '/^canvasWidth: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
+rh="$(awk -F': ' '/^canvasHeight: /{gsub(/[^0-9]/,"",$2); print $2; exit}' "$ROBOT_OUT")"
 scale=$(( ww / 1280 ))
 if [ "$scale" -lt 1 ] || [ $(( 1280 * scale )) -ne "$ww" ] || [ $(( 720 * scale )) -ne "$wh" ] ||
   [ "$rw" != "$ww" ] || [ "$rh" != "$wh" ]; then
   echo "Drawable did not track the 1280x720 resize by an integer backing scale in the bundle" >&2
-  echo "window=${ww}x${wh} render=${rw}x${rh} derived scale=${scale}" >&2
+  echo "window=${ww}x${wh} canvas=${rw}x${rh} derived scale=${scale}" >&2
   sed -n '1,240p' "$ROBOT_OUT"
   exit 1
 fi
@@ -179,7 +179,7 @@ for ((i=0;i<40;i++)); do
   sleep 0.25
 done
 if kill -0 "$pid" 2>/dev/null; then
-  echo "Bundled SimpleDemo did not shut down after Engine\\Cmd\\Exit" >&2
+  echo "Bundled HelloEngine did not shut down after Engine\\Cmd\\Exit" >&2
   tail -n 80 "$GAME_LOG"
   exit 1
 fi
@@ -188,13 +188,13 @@ wait "$pid"
 runStatus=$?
 pid=""
 if [ "$runStatus" -ne 0 ]; then
-  echo "Bundled SimpleDemo exited with status $runStatus" >&2
+  echo "Bundled HelloEngine exited with status $runStatus" >&2
   tail -n 80 "$GAME_LOG"
   exit 1
 fi
 
 # Capture the summary before removing the robot files below.
-summary="$(grep -E 'windowWidth:|windowHeight:|renderWidth:|renderHeight:|SCENE:' "$ROBOT_OUT")"
+summary="$(grep -E 'clientWidth:|clientHeight:|canvasWidth:|canvasHeight:|SCENE:' "$ROBOT_OUT")"
 
 # The whole point of the writable-path work: a normal run must not write into
 # the signed bundle. Drop the test-only robot files we placed in Resources, then

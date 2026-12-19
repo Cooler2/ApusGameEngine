@@ -4,7 +4,7 @@ rem INTERNAL TOOL of the engine repository: demos, tests and tools for developme
 rem and CI. It is not a build system for projects on the engine - such a project
 rem writes its own build script around build.cfg (see build.cfg).
 rem Usage: build.cmd <Name|path> [extra fpc options...]
-rem   <Name>  - a demo folder name, e.g. SimpleDemo (-> demo\SimpleDemo)
+rem   <Name>  - a demo folder name, e.g. HelloEngine (-> demo\HelloEngine)
 rem   <path>  - a program folder or .dpr in the repository, e.g. tools\upgrade5.dpr
 rem The program is <folder>\<folder>.dpr, or the only .dpr in the folder.
 rem Options come from build.cfg (engine-wide) and <folder>\build.cfg (if present).

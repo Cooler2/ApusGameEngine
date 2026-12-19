@@ -32,8 +32,8 @@ Use Free Pascal 3.2.2 or later. You can also use Delphi 12 or later.
 On Windows, with 64-bit FPC on your PATH, run the following commands from the repository root.
 
 ```bat
-build.cmd SimpleDemo
-bin64\SimpleDemo.exe
+build.cmd HelloEngine
+bin64\HelloEngine.exe
 ```
 
 With a 32-bit Windows compiler, the executable goes to `bin\`. The required Windows DLLs are included.
@@ -41,11 +41,11 @@ With a 32-bit Windows compiler, the executable goes to `bin\`. The required Wind
 On Linux, install SDL2 and FreeType development packages (on Debian or Ubuntu, `libsdl2-dev libfreetype-dev`). On macOS, install SDL2 and FreeType via Homebrew. Run the following commands.
 
 ```sh
-./build.sh SimpleDemo
-./demo/SimpleDemo/SimpleDemo
+./build.sh HelloEngine
+./demo/HelloEngine/HelloEngine
 ```
 
-In Delphi, open [SimpleDemo.dproj](demo/SimpleDemo/SimpleDemo.dproj). In Lazarus, open [SimpleDemo.lpi](demo/SimpleDemo/SimpleDemo.lpi).
+In Delphi, open [HelloEngine.dproj](demo/HelloEngine/HelloEngine.dproj). In Lazarus, open [HelloEngine.lpi](demo/HelloEngine/HelloEngine.lpi).
 
 To start your own project, copy [ProjectTemplate](demo/ProjectTemplate/README.md). Compiler settings are collected in [build.cfg](build.cfg). The template explains how to set up a project outside the engine repository.
 
@@ -59,7 +59,7 @@ Each demo is a small Pascal project showing a part of the engine. With FPC, buil
 | [UILab](demo/UILab), [UI](demo/UI), [StyleDemo](demo/StyleDemo) | Widgets, layout, state-dependent styles and themes, menus and dialogs |
 | [MeshLab](demo/MeshLab), [ModelMaterials](demo/ModelMaterials) | Procedural meshes, OBJ, static AEM models, PBR materials and normal mapping |
 | [ShadowMap](demo/ShadowMap) | Shadow mapping and the runtime variable tuner |
-| [01-Scenes](demo/01-Scenes) | Scenes, asynchronous loading and transitions |
+| [Scenes](demo/Scenes), [Tweenings](demo/Tweenings) | Scene transitions, modal windows and smooth value interpolation |
 | [MultiWindow](demo/MultiWindow), [UIScaleDPI](demo/UIScaleDPI) | Multiple windows and DPI-aware layouts |
 | [SoundDemo](demo/SoundDemo), [Networking](demo/Networking) | SDL_mixer audio and HTTP-based game client/server |
 

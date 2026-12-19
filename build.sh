@@ -4,7 +4,7 @@
 # and CI. It is not a build system for projects on the engine - such a project
 # writes its own build script around build.cfg (see build.cfg).
 # Usage: ./build.sh <Name|path> [extra fpc options...]
-#   <Name>  - a demo folder name, e.g. SimpleDemo (-> demo/SimpleDemo)
+#   <Name>  - a demo folder name, e.g. HelloEngine (-> demo/HelloEngine)
 #   <path>  - a program folder or .dpr in the repository, e.g. tools/upgrade5.dpr
 # The program is <folder>/<folder>.dpr, or the only .dpr in the folder.
 # Options come from build.cfg (engine-wide) and <folder>/build.cfg (if present).

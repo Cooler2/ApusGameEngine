@@ -4,16 +4,16 @@ Last reviewed 2026-12-19. The [Demo Plan](demo_plan.md) describes the agreed tar
 
 ## Active projects
 
-All 23 active projects were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
+All 23 active projects were rebuilt from source at `4636e6ef` with FPC 3.2.2 (Win64). The 22 graphical demos produced a frame through Robot API and exited with code 0. SoundDemo passed its scripted SDL_mixer check with the dummy audio driver. Selected interaction scenarios were exercised during the review. The first revision package replaced SimpleDemo with HelloEngine and reworked Scenes and Tweenings; all three were rebuilt and exercised on Win64 FPC. Delphi, the other desktop platforms, mobile devices and exhaustive interaction coverage remain part of release acceptance.
 
-Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh <Name>` on Linux and macOS. CI builds the active projects through these same scripts.
+Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh <Name>` on Linux and macOS. CI builds the active projects through these same scripts. To enable audio in HelloEngine, add `-dSDLMIX` to the build command (requires SDL2_mixer).
 
 | Demo | What it demonstrates |
 |---|---|
 | [ProjectTemplate](ProjectTemplate) | Minimal application skeleton with an Exit button; starting point for a new project. |
-| [SimpleDemo](SimpleDemo) | App and scene setup, simple drawing, particles, text and UI. |
-| [01-Scenes](01-Scenes) | Scene switching, transitions, window scenes, shadow/blur and signals. |
-| [Tweenings](Tweenings) | Smooth animated movement with interrupted transitions. |
+| [HelloEngine](HelloEngine) | First interactive example: scene setup, sprite, drawing, text, buttons and optional audio. |
+| [Scenes](Scenes) | Signal-driven scene transitions, modal window scenes with shadow and blur. |
+| [Tweenings](Tweenings) | Easing curve comparison, scalar and vector tweens, smooth retargeting. |
 | [Draw2D](Draw2D) | Drawing primitives, fills and gradients, textures and image helpers, particles, nine-patch, clipping and blending. |
 | [TextDemo](TextDemo) | Text rendering and layout, bitmap/vector fonts, Unicode, SML, metrics, links, cache, effects and fit/wrap. |
 | [UILab](UILab) | Row/flexbox/grid layout, states, input, scroll, hints, table, file dialog and light/dark themes. |

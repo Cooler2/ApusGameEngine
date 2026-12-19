@@ -1,12 +1,12 @@
-program SimpleDemo;
+program HelloEngine;
  uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
-  SimpleDemoApp in 'SimpleDemoApp.pas';
+  HelloEngineApp in 'HelloEngineApp.pas';
 
 {$IFDEF DELPHI}{$R *.res}{$ENDIF}
 
 begin
- application:=TSimpleDemoApp.Create;
+ application:=THelloEngineApp.Create;
  application.Prepare;
  application.Run;
  application.Free;

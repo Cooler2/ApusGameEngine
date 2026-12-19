@@ -22,5 +22,5 @@ see [`../../legacy/README.md`](../../legacy/README.md)).
 When a demo is migrated and builds again, move it back to `demo/` and add it to the CI demo
 lists (see `demo_inventory.md`).
 
-For working examples use the demos in [`demo/`](../) - start with `SimpleDemo` or
+For working examples use the demos in [`demo/`](../) - start with `HelloEngine` or
 [`ProjectTemplate`](../ProjectTemplate/README.md).

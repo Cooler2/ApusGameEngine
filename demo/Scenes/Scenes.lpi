@@ -11,7 +11,7 @@
       </Flags>
       <SessionStorage Value="InProjectDir"/>
       <MainUnit Value="0"/>
-      <Title Value="scenes"/>
+      <Title Value="Scenes"/>
       <UseAppBundle Value="False"/>
       <ResourceType Value="res"/>
     </General>
@@ -28,7 +28,7 @@
     </RunParams>
     <Units Count="1">
       <Unit0>
-        <Filename Value="scenes.dpr"/>
+        <Filename Value="Scenes.dpr"/>
         <IsPartOfProject Value="True"/>
       </Unit0>
     </Units>

@@ -6,7 +6,7 @@ and relinked, and a signature. This document covers those platforms. Where a
 plain **Build** in Delphi/Lazarus (or the FPC scripts) already yields something
 you can ship, that is noted and there is nothing else to do here.
 
-The examples below use the `SimpleDemo` demo; substitute your own executable and
+The examples below use the `HelloEngine` demo; substitute your own executable and
 resources.
 
 ---
@@ -29,16 +29,16 @@ absolute paths to Homebrew libraries that only exist on the build machine. The
 
 ### 1. Build the executable
 
-Either build in Lazarus (`demo/SimpleDemo/SimpleDemo.lpi`) or with FPC directly:
+Either build in Lazarus (`demo/HelloEngine/HelloEngine.lpi`) or with FPC directly:
 
 ```sh
 fpc -dSDL -dOPENGL -MDelphi -Sd \
-  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/SimpleDemo \
+  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/HelloEngine \
   "-Fl$(brew --prefix sdl2)/lib" -FEbin64 \
-  -oSimpleDemo_macos demo/SimpleDemo/SimpleDemo.dpr
+  -oHelloEngine_macos demo/HelloEngine/HelloEngine.dpr
 ```
 
-This produces `bin64/SimpleDemo_macos`.
+This produces `bin64/HelloEngine_macos`.
 
 ### 2. Assemble the bundle
 
@@ -47,10 +47,9 @@ platform/macos/make_bundle.sh
 ```
 
 Options: `--exe PATH`, `--name NAME`, `--out DIR`, `--resdir DIR`, `--id
-BUNDLE_ID`, and trailing resource file names (default: `particles.png
-game.ctl`). The script:
+BUNDLE_ID`, and trailing resource file names (default: `orb.png click.wav hello.ctl sounds.ctl`). The script:
 
-- builds `SimpleDemo.app/Contents/{MacOS,Resources,Frameworks}` + `Info.plist`
+- builds `HelloEngine.app/Contents/{MacOS,Resources,Frameworks}` + `Info.plist`
   (with `NSHighResolutionCapable` — **required**, or the Retina path stays off
   when launched from the bundle);
 - copies resources into `Contents/Resources`, and **walks the executable's
@@ -64,12 +63,12 @@ game.ctl`). The script:
 - **ad-hoc** signs nested-first (each dylib, then the app) and verifies with
   `codesign --verify --deep --strict`.
 
-Result: `bin64/SimpleDemo.app`, self-contained against the bundled SDL.
+Result: `bin64/HelloEngine.app`, self-contained against the bundled SDL.
 
 ### 3. Run
 
 ```sh
-open bin64/SimpleDemo.app
+open bin64/HelloEngine.app
 ```
 
 An automated build → bundle → run-from-inside-bundle smoke test lives in
@@ -79,8 +78,8 @@ An automated build → bundle → run-from-inside-bundle smoke test lives in
 
 Inside a bundle the executable is at `Contents/MacOS/` and its resources at
 `Contents/Resources/`. Demos that `SetCurrentDir` to their asset folder must
-handle this — `SimpleDemo` falls back to `../Resources` under `{$IFDEF DARWIN}`
-when its dev-layout asset folder is absent. Apply the same pattern to your app.
+handle this using the engine-resolved BaseDir. HelloEngine uses BaseDir and
+then checks for its source-tree resource directory when running from the repository.
 
 ### SDL on macOS
 

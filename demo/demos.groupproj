@@ -3,7 +3,7 @@
         <ProjectGuid>{0A44A2B6-B2C3-43C4-83A4-4487D821B7C3}</ProjectGuid>
     </PropertyGroup>
     <ItemGroup>
-        <Projects Include="SimpleDemo\SimpleDemo.dproj">
+        <Projects Include="HelloEngine\HelloEngine.dproj">
             <Dependencies/>
         </Projects>
         <Projects Include="Simple3D\Simple3D.dproj">
@@ -50,14 +50,14 @@
             <Default.Personality/>
         </BorlandProject>
     </ProjectExtensions>
-    <Target Name="SimpleDemo">
-        <MSBuild Projects="SimpleDemo\SimpleDemo.dproj"/>
+    <Target Name="HelloEngine">
+        <MSBuild Projects="HelloEngine\HelloEngine.dproj"/>
     </Target>
-    <Target Name="SimpleDemo:Clean">
-        <MSBuild Projects="SimpleDemo\SimpleDemo.dproj" Targets="Clean"/>
+    <Target Name="HelloEngine:Clean">
+        <MSBuild Projects="HelloEngine\HelloEngine.dproj" Targets="Clean"/>
     </Target>
-    <Target Name="SimpleDemo:Make">
-        <MSBuild Projects="SimpleDemo\SimpleDemo.dproj" Targets="Make"/>
+    <Target Name="HelloEngine:Make">
+        <MSBuild Projects="HelloEngine\HelloEngine.dproj" Targets="Make"/>
     </Target>
     <Target Name="Simple3D">
         <MSBuild Projects="Simple3D\Simple3D.dproj"/>
@@ -168,13 +168,13 @@
         <MSBuild Projects="Networking\Networking.dproj" Targets="Make"/>
     </Target>
     <Target Name="Build">
-        <CallTarget Targets="SimpleDemo;Simple3D;NormalMap;ShadowMap;VertexBuffer;MultiWindow;Draw2D;InputDemo;TextDemo;MeshLab;UILab;StyleDemo;Networking"/>
+        <CallTarget Targets="HelloEngine;Simple3D;NormalMap;ShadowMap;VertexBuffer;MultiWindow;Draw2D;InputDemo;TextDemo;MeshLab;UILab;StyleDemo;Networking"/>
     </Target>
     <Target Name="Clean">
-        <CallTarget Targets="SimpleDemo:Clean;Simple3D:Clean;NormalMap:Clean;ShadowMap:Clean;VertexBuffer:Clean;MultiWindow:Clean;Draw2D:Clean;InputDemo:Clean;TextDemo:Clean;MeshLab:Clean;UILab:Clean;StyleDemo:Clean;Networking:Clean"/>
+        <CallTarget Targets="HelloEngine:Clean;Simple3D:Clean;NormalMap:Clean;ShadowMap:Clean;VertexBuffer:Clean;MultiWindow:Clean;Draw2D:Clean;InputDemo:Clean;TextDemo:Clean;MeshLab:Clean;UILab:Clean;StyleDemo:Clean;Networking:Clean"/>
     </Target>
     <Target Name="Make">
-        <CallTarget Targets="SimpleDemo:Make;Simple3D:Make;NormalMap:Make;ShadowMap:Make;VertexBuffer:Make;MultiWindow:Make;Draw2D:Make;InputDemo:Make;TextDemo:Make;MeshLab:Make;UILab:Make;StyleDemo:Make;Networking:Make"/>
+        <CallTarget Targets="HelloEngine:Make;Simple3D:Make;NormalMap:Make;ShadowMap:Make;VertexBuffer:Make;MultiWindow:Make;Draw2D:Make;InputDemo:Make;TextDemo:Make;MeshLab:Make;UILab:Make;StyleDemo:Make;Networking:Make"/>
     </Target>
     <Import Project="$(BDS)\Bin\CodeGear.Group.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Group.Targets')"/>
 </Project>

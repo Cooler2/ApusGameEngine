@@ -38,7 +38,7 @@ The engine5 manual is being written; only these chapters are published so far:
 Until the rest is written, these are the best places to learn the engine:
 
 - [`demo/`](../demo/) and [`demo/demo_inventory.md`](../demo/demo_inventory.md) - working
-  demos with a short description of each; start with `SimpleDemo` and
+  demos with a short description of each; start with `HelloEngine` and
   [`ProjectTemplate`](../demo/ProjectTemplate/README.md).
 - [`engine_changes.md`](../engine_changes.md) and [`Base/engine5_changes.md`](../Base/engine5_changes.md) -
   what changed compared to engine4 in the engine and in the Base library (migration guides).

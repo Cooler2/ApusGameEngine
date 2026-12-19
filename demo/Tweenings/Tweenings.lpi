@@ -11,7 +11,7 @@
         <CompatibilityMode Value="True"/>
       </Flags>
       <SessionStorage Value="InProjectDir"/>
-      <Title Value="SimpleDemo"/>
+      <Title Value="Tweenings"/>
       <UseAppBundle Value="False"/>
       <ResourceType Value="res"/>
     </General>
@@ -22,7 +22,7 @@
           <Version Value="11"/>
           <PathDelim Value="\"/>
           <Target>
-            <Filename Value="..\..\bin\SimpleDemo_fpc"/>
+            <Filename Value="..\..\bin\Tweenings_fpc"/>
           </Target>
           <SearchPaths>
             <IncludeFiles Value="$(ProjOutDir)"/>
@@ -76,7 +76,7 @@
           <Version Value="11"/>
           <PathDelim Value="\"/>
           <Target>
-            <Filename Value="..\..\bin64\SimpleDemo_fpc"/>
+            <Filename Value="..\..\bin64\Tweenings_fpc"/>
           </Target>
           <SearchPaths>
             <IncludeFiles Value="$(ProjOutDir)"/>
@@ -129,7 +129,7 @@
         <CompilerOptions>
           <Version Value="11"/>
           <Target>
-            <Filename Value="../../bin64/SimpleDemo_macos"/>
+            <Filename Value="../../bin64/Tweenings_macos"/>
           </Target>
           <SearchPaths>
             <IncludeFiles Value="$(ProjOutDir)"/>
@@ -185,11 +185,11 @@
     </RunParams>
     <Units Count="2">
       <Unit0>
-        <Filename Value="SimpleDemo.dpr"/>
+        <Filename Value="Tweenings.dpr"/>
         <IsPartOfProject Value="True"/>
       </Unit0>
       <Unit1>
-        <Filename Value="SimpleDemoApp.pas"/>
+        <Filename Value="TweeningsApp.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit1>
     </Units>
@@ -198,7 +198,7 @@
     <Version Value="11"/>
     <PathDelim Value="\"/>
     <Target>
-      <Filename Value="..\..\bin64\SimpleDemo_fpc"/>
+      <Filename Value="..\..\bin64\Tweenings_fpc"/>
     </Target>
     <SearchPaths>
       <IncludeFiles Value="$(ProjOutDir)"/>

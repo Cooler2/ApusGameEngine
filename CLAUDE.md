@@ -149,7 +149,7 @@ higher-level ones; `Apus.Common`/`Apus.CrossPlatform` are retired - never reintr
 
 ## Key Demos
 
-- `SimpleDemo` - minimal example
+- `HelloEngine` - first interactive example
 - `UI` - comprehensive UI showcase
 - `Simple3D` - 3D basics
 - `demo/legacy/CharAnimation` - skeletal animation (does not build yet, waits for R-03)

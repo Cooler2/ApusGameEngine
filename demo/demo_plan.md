@@ -24,10 +24,10 @@ for the projects currently available in the repository.
 | Current project | Target project | Work |
 |---|---|---|
 | ProjectTemplate | ProjectTemplate | Minimal copy-and-go skeleton, one scene and an Exit button. |
-| SimpleDemo | HelloEngine | Short first example with sprite, text, drawing, simple interaction and sound when available. |
+| HelloEngine (replaced SimpleDemo) | HelloEngine | First example with sprite, text, drawing, simple interaction and optional sound. Implemented. |
 | Simple3D | Simple3D | Camera, transforms, OBJ mesh, texture loading. |
-| 01-Scenes | Scenes | Transitions, windowed/modal scenes and signals. Modernize the presentation. |
-| Tweenings | Tweenings | Compare easing curves and interrupted movement using TTweening. |
+| Scenes (formerly 01-Scenes) | Scenes | Transitions, modal scenes with shadow and blur, and signals. Presentation updated. |
+| Tweenings | Tweenings | Easing curves and smooth interruptions using scalar and vector TTweening. Implemented. |
 | Draw2D | Draw2D | Retain the ten screens. Add a file-loaded nine-patch example and keep useful remaining EngineTest cases. |
 | TextDemo | TextDemo | Retain the ten screens and give the vector font a self-contained resource path. |
 | UILab, UI | UILab | Merge widget cases; include labels, sliders, UI windows, deep hit testing, color picker, menus and actions. |

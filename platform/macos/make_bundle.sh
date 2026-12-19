@@ -16,18 +16,18 @@
 # Usage:
 #   platform/macos/make_bundle.sh [--exe PATH] [--name NAME] [--out DIR]
 #                                 [--resdir DIR] [RESOURCE ...]
-# Defaults target SimpleDemo. RESOURCE arguments are files copied into
-# Contents/Resources (default: particles.png game.ctl from --resdir).
+# Defaults target HelloEngine. RESOURCE arguments are files copied into
+# Contents/Resources (default: orb.png click.wav hello.ctl sounds.ctl from --resdir).
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
-APP_NAME="SimpleDemo"
-EXE="$ROOT/bin64/SimpleDemo_macos"
+APP_NAME="HelloEngine"
+EXE="$ROOT/bin64/HelloEngine_macos"
 OUTDIR="$ROOT/bin64"
-RESDIR="$ROOT/demo/SimpleDemo"
-BUNDLE_ID="com.apus-software.simpledemo"
+RESDIR="$ROOT/demo/HelloEngine"
+BUNDLE_ID="com.apus-software.helloengine"
 MIN_MACOS="${MIN_MACOS:-11.0}"
 VERSION="${VERSION:-1.0.0}"
 declare -a RESOURCES=()
@@ -47,7 +47,7 @@ done
 # Trailing positional args (after --) are additional resources.
 while [ $# -gt 0 ]; do RESOURCES+=("$1"); shift; done
 if [ "${#RESOURCES[@]}" -eq 0 ]; then
-  RESOURCES=(particles.png game.ctl)
+  RESOURCES=(orb.png click.wav hello.ctl sounds.ctl)
 fi
 
 if [ "$(uname -s)" != "Darwin" ]; then
