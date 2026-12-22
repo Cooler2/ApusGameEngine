@@ -41,8 +41,8 @@ interface
   defaultHintFont:cardinal=0; // font used to show hints
 
  threadvar
-  // render target is (probably) transparent so blMove should be used to fill it;
-  // per render thread: windows draw in their own threads
+  // Window effect capture requires a background with explicit alpha. The target starts
+  // opaque violet. Use BackgroundRenderBegin/End for the base layer on this render thread.
   transpBgnd:boolean;
 
 implementation

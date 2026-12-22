@@ -1027,6 +1027,8 @@ type
 
   procedure SwitchToScene(name:string); virtual; abstract; // switch to a fullscreen scene
   // Show a windowed scene. Returns at once, the show takes the time of the switcher's effect.
+  // Violet during show/hide signals an incomplete RGBA background. For custom drawing
+  // see TUIScene.BackgroundRenderBegin and BackgroundRenderEnd.
   // A scene that still hides is shown when the hide ends: its state (activation, modal stack,
   // focus) is not there right after the call
   procedure ShowWindowScene(name:string;modal:boolean=true); virtual; abstract;

@@ -32,8 +32,10 @@ type
   procedure WriteChar(ch:cardinal); override;
   function GetUIRoot:TObject; override;
 
-  // These are markers for drawing scenes background to properly handle alpha channel of the render target to avoid wrong alpha blending
-  // This is important ONLY if you are drawing semi-transparent pixels over the undefined (previous) content
+  // For a custom window background, bracket only the base layer with these calls.
+  // During show/hide they select blMove then restore blAlpha. Otherwise both are no-ops.
+  // Write RGBA across the entire window, including zero alpha in transparent corners.
+  // Violet during the effect means pixels were skipped or blended with the diagnostic fill.
   procedure BackgroundRenderBegin; virtual;
   procedure BackgroundRenderEnd; virtual;
 

@@ -595,9 +595,10 @@ begin
   if buffer=nil then  raise EError.Create('WndEffect failure: buffer not allocated!');
   gfx.BeginPaint(buffer);
   try
-   // Background is set to opaque for debug purpose: in transpBgnd mode scene MUST overwrite
-   // alpha channel, not blend into it! If the background is transparent it's very easy to miss this mistake
-   gfx.target.Clear($FF808080,-1,-1);
+   // Keep this diagnostic clear opaque. Clearing to transparent hides incorrect alpha
+   // blending in the scene. Visible violet means the background missed pixels or blended
+   // with the buffer. Fix the scene via TUIScene.BackgroundRenderBegin/End.
+   gfx.target.Clear($FFAA00FF,-1,-1);
    target.Process;
    oldTranspBgnd:=transpBgnd;
    transpBgnd:=true;

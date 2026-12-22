@@ -6,6 +6,38 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Violet background during window scene effects (2026-12-22)
+
+If a dialog flashes violet during show or hide, check its custom background in
+`TUIScene.Render`. The diagnostic fill in `TShowWindowEffect.DrawScene` changed from
+opaque grey to opaque violet (`$FFAA00FF`). The rendering contract is unchanged.
+
+The effect renders the window to a texture, then composites it over the scene.
+A solid violet patch marks pixels the background skipped. A violet tint means
+the background blended with the fill. Clearing the effect buffer to transparent
+can hide the mistake while still applying alpha twice and darkening soft edges.
+
+For a custom background, copy the base layer once, including its alpha channel.
+The image must cover the whole window rectangle, even where its alpha is zero.
+
+```pascal
+procedure TDialog.Render;
+begin
+  BackgroundRenderBegin;
+  try
+    DrawBackgroundImage; // application code, including transparent corners
+  finally
+    BackgroundRenderEnd;
+  end;
+  inherited Render; // draw controls with normal blending
+end;
+```
+
+During effect capture (`transpBgnd=true`), the calls select `blMove` and then
+`blAlpha`. Outside capture both calls do nothing. Keep overlays and controls
+outside the pair. If a custom shader discards transparent fragments, those
+pixels still retain the fill even in `blMove`.
+
 ## SDL controller state and gamepad navigation (2026-12-19)
 
 - Controller events are routed to stable slots in `controllers[0..3]` by SDL instance ID.
