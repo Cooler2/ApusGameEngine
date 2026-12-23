@@ -1836,7 +1836,7 @@ begin
   on e:Exception do begin
    if tex<>nil then tex.Free;
    result:=nil;
-   Log.Msg('AllocImage error: '+ExceptionMsg(e));
+   Log.Error('AllocImage error: '+ExceptionMsg(e));
    raise;
   end;
  end;
@@ -1912,7 +1912,7 @@ begin
   on e:Exception do begin
    if tex<>nil then tex.Free;
    result:=nil;
-   Log.Msg('AllocImage error: '+ExceptionMsg(e));
+   Log.Error('AllocImage error: '+ExceptionMsg(e));
    raise;
   end;
  end;

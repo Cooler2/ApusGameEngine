@@ -1323,7 +1323,7 @@ end;
 // Mirror generic debug/error signals to the log (was Apus.Engine.Console)
 procedure DebugSignalEvent(event:TEventStr;tag:TTag);
 begin
- Log.Msg('Evt: %s - %d',[event,tag]);
+ Log.Debug('Evt: %s - %d',[event,tag]);
 end;
 
 procedure ErrorSignalEvent(event:TEventStr;tag:TTag);
@@ -1836,7 +1836,7 @@ begin
    inc(j);
   end;
   if threads[i].IsRunning then
-   Log.Msg('Warning: extra window thread did not stop in time: %s',[names[i]]);
+   Log.Warn('Warning: extra window thread did not stop in time: %s',[names[i]]);
  end;
 end;
 
@@ -2055,7 +2055,7 @@ procedure TGame.RenderAndPresentFrame;
    window.timings.frameTimerReady:=true;
 
    if window.frameDeltaUs>500000 then
-    Log.Msg('Warning: main loop stall for %d ms',[window.frameDeltaMs]);
+    Log.Warn('Warning: main loop stall for %d ms',[window.frameDeltaMs]);
 
    // Frame logic: scenes and the UI change here - under the window lock
    window.LockState;

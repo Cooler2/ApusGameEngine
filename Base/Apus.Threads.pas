@@ -1875,7 +1875,7 @@ begin
           TerminateThread(threads[i]^.handle,0);
           {$ELSE}
           // POSIX: no safe way to force kill, just log warning
-          Log.Msg('Cannot force kill thread: '+threads[i]^.uniqueName);
+          Log.Warn('Cannot force kill thread: '+threads[i]^.uniqueName);
           {$ENDIF}
         end;
       end;
@@ -2044,7 +2044,7 @@ begin
     joinRes:=pthread_join(threadID,nil);
     {$ENDIF}
     if joinRes<>0 then
-      Log.Msg('WARNING: pthread_join failed for %s (%d)',[name,joinRes]);
+      Log.Warn('WARNING: pthread_join failed for %s (%d)',[name,joinRes]);
   end;
 end;
 {$ELSE}
@@ -2158,7 +2158,7 @@ end;
 procedure TThreadImpl.IntSetResult(const data:TBytes);
 begin
   if resultWritten then begin
-    Log.Msg('WARNING: thread %s tried to write result twice',[name]);
+    Log.Warn('WARNING: thread %s tried to write result twice',[name]);
     exit;
   end;
   resultData:=data;

@@ -609,7 +609,7 @@ implementation
        BuildSimpleHint(control as TUIHint);
       except
        on e:exception do begin
-        Log.Msg('Failed to build simple hint - deleted');
+        Log.Warn('Failed to build simple hint - deleted');
         control.flags.visible:=false;
         exit;
        end;

@@ -239,7 +239,7 @@ begin
   UpdateBuffer;
  except
   on e:exception do begin
-   Log.Msg('ERROR: eff allocation - '+ExceptionMsg(e));
+   Log.Error('ERROR: eff allocation - '+ExceptionMsg(e));
    dontPlay:=true;
    duration:=1;
   end;
@@ -334,7 +334,7 @@ begin
   gfx.EndPaint;
  except
   on e:exception do begin
-   Log.Msg('ERROR: RSE initialization - '+ExceptionMsg(e));
+   Log.Error('ERROR: RSE initialization - '+ExceptionMsg(e));
    dontPlay:=true;
    duration:=1;
   end;
@@ -806,7 +806,7 @@ end;
 constructor TBlurEffect.Create(scene: TGameScene; strength: single;time:integer;colorAdd,colorMult:cardinal);
 begin
  if scene.effect<>nil then begin
-  Log.Msg('WARN! BlurEff skipped - scene already has effect: '+scene.name);
+  Log.Warn('WARN! BlurEff skipped - scene already has effect: '+scene.name);
   exit;
  end;
  Log.Msg('BlurEff for '+scene.name);
@@ -885,7 +885,7 @@ begin
  except
   on e:exception do begin
    dontPlay:=true;
-   Log.Msg('Erorr in BlurEff init: '+ExceptionMsg(e));
+   Log.Error('Error in BlurEff init: '+ExceptionMsg(e));
   end;
  end;
 end;

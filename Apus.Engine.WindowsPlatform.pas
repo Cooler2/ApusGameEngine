@@ -1457,7 +1457,7 @@ procedure TWinGLWindow.PresentFrame;
     end;
    DC:=getDC(window);
    if not SwapBuffers(DC) then
-    Log.Msg('Swap error: %d',[GetLastError]);
+    Log.Error('Swap error: %d',[GetLastError]);
    ReleaseDC(window,DC);
  end;
 

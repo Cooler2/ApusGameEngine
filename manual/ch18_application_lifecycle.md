@@ -278,6 +278,42 @@ asks the project for the settings (`SetupGameSettings`), installs the `ENGINE\` 
 `MOUSE\` event handlers, installs the surface configuration hook, and starts the
 threads. It returns only when the application is finished.
 
+#### Logging
+
+The application writes `appSetup.logFile` (`game.log` by default) under `Logs/`
+next to the executable, falling back to the platform's writable log directory
+when necessary. The previous log is renamed to `.old` at startup.
+
+Messages in `Apus.Log` have increasing severity: `Debug`, `Info`, `Normal`,
+`Forced`, `Warn`, `Error`, `Fatal`. A threshold includes all levels at or
+above it. `Log.Msg` without an explicit severity uses `Normal`.
+
+| Output | Default threshold |
+| --- | --- |
+| Application log file | `Info` |
+| In-game console (capture and display) | `Normal` |
+| Platform debug output | `Error` |
+| Android logcat | `Forced` |
+| Daily log files via `Apus.Logging.InitLogging` (when used) | `Normal` |
+
+Start an application with `-LOGDEBUG` (case-insensitive) to include `Debug`
+messages in its file log from startup:
+
+```text
+MyGame.exe -LOGDEBUG
+```
+
+This switch is independent of `-DEBUG`, which requests an OpenGL debug context
+and enables critical-section checks. The console's `loglevel debug` command
+changes its capture and display thresholds independently of the file log.
+Lowering the console threshold captures future messages at the new level.
+
+File logging is buffered with a background flush thread. Messages at `Forced`
+and above flush the buffer and are written immediately. Numeric categories are
+included in log lines. Filtering is by severity. After `Prepare`, applications
+can call `Logger.SetVerbosity` to change the file threshold and
+`Logger.SetDebugMirror` to configure the platform debug output.
+
 ### 4.2 Main window bring-up (main window render thread)
 
 `MainThreadLoop` performs, in order:

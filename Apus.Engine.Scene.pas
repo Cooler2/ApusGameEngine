@@ -595,7 +595,7 @@ class procedure TGameScene.LoadAllScenes;
    wasActive:=status=ssActive;
    if changed and (st=ssActive) then begin
     if not loaded then
-     Log.Msg('WARN! Activating scene "%s" which was not loaded',[name]);
+     Log.Warn('WARN! Activating scene "%s" which was not loaded',[name]);
     onBeforeShow;
    end;
    ApplyStatus(st);

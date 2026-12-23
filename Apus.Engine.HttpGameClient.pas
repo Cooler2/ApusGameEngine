@@ -322,14 +322,14 @@ procedure EventHandler(event:TEventStr;tag:TTag);
       if tag=activePollRequest then begin
        if length(response)>0 then begin
         if copy(response,1,5)='WTF!?' then begin
-         Log.Msg('HGC: Error! Bad serial in request #'+inttostr(tag));
+         Log.Error('HGC: Error! Bad serial in request #'+inttostr(tag));
          state:=csDisconnected;
          Signal('NET\Conn3\ConnectionBroken',2);
          exit;
         end;
         // messages received
         sa:=response.SplitLines;
-        Log.Msg('HGC: '+IntToStr(length(sa))+' messages received from request #'+inttostr(tag));
+        Log.Debug('HGC: '+IntToStr(length(sa))+' messages received from request #'+inttostr(tag));
         for i:=0 to length(sa)-1 do begin
          sa[i]:=sa[i].Unescape;
 {         sa[i]:=StringReplace(sa[i],'\n',#13#10,[rfReplaceAll]);
@@ -342,7 +342,7 @@ procedure EventHandler(event:TEventStr;tag:TTag);
          lastTag:=(lastTag+1) and $FFFF;
         end;
        end else
-        Log.Msg('HGC: empty poll #'+inttostr(tag));
+        Log.Debug('HGC: empty poll #'+inttostr(tag));
        Sleep(20);
        activePollRequest:=0;
       end;
@@ -350,10 +350,10 @@ procedure EventHandler(event:TEventStr;tag:TTag);
        // Either reset activePostRequest (to allow sending more data)
        // or resend the request
        if (response<>'OK') and (response<>'IGNORED') then begin
-        Log.Msg('HGC: bad response to request '+inttostr(tag)+': '+response);
+        Log.Warn('HGC: bad response to request '+inttostr(tag)+': '+response);
         if (Now>lastPostSent+120/86400) or    // consider the connection broken if the packet could not be delivered within 120 seconds
            (httpStatus>400) then begin // delivery is impossible
-         Log.Msg('HGC: delivery timeout');
+         Log.Warn('HGC: delivery timeout');
          activePostRequest:=0;
          state:=csDisconnected;
          Signal('NET\Conn3\ConnectionBroken',3);
@@ -581,7 +581,7 @@ procedure EventHandler2(event:TEventStr;tag:TTag);
     HGCErrorMessage:=copy(response,8,length(response));
     Signal('NET\Conn3\AccountFailed');
    end else
-    Log.Msg('HGC: unrecognized response - '+response);
+    Log.Warn('HGC: unrecognized response - '+response);
   end; // Success
  end;
 
@@ -640,7 +640,7 @@ procedure SendData(data:array of const);
    SetLength(sa,length(data));
    for i:=0 to length(data)-1 do
     sa[i]:=VarRecToStr(data[i]);
-   Log.Msg('Send: '+copy(sa.Join('|'),1,200));
+   Log.Debug('Send: '+copy(sa.Join('|'),1,200));
    outQueue[outFree]:=sa.JoinEscaped('~','_');
    outFree:=(outFree+1) and 255;
   finally

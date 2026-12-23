@@ -263,7 +263,7 @@ procedure TRulesSet.AddRule(sour, dest: MyString);
     if rules[i].dest=dest then
      Log.Msg('Duplicated translation rule ignored for: '+sour)
     else
-     Log.Msg('WARNING! Translation rule conflict for: '+sour+' only 1-st rule will be used');
+     Log.Warn('WARNING! Translation rule conflict for: '+sour+' only 1-st rule will be used');
     dec(rCount);
     break;
    end;

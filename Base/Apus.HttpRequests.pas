@@ -175,7 +175,7 @@ type
      r:=FindRequest(connection);
      if requests[r].status<10 then begin
       requests[r].status:=httpStatusCompleted;
-      Log.Msg('HTTP request '+Conv.ToStr(requests[r].id)+' completed: '+requests[r].url);
+      Log.Debug('HTTP request '+Conv.ToStr(requests[r].id)+' completed: '+requests[r].url);
       Signal(requests[r].event,requests[r].id);
      end;
     end;
@@ -216,9 +216,9 @@ type
      if r.postdata<>'' then begin
       request.setHTTPMethod(NSSTR('POST'));
       request.setHTTPBody(NSData.DataWithBytes_length(@r.postdata[1],length(r.postdata)));
-      Log.Msg(Conv.ToStr(r.id)+' POST '+st+' size: '+Conv.ToStr(length(r.postdata)));
+      Log.Debug(Conv.ToStr(r.id)+' POST '+st+' size: '+Conv.ToStr(length(r.postdata)));
      end else
-      Log.Msg(Conv.ToStr(r.id)+' GET '+st);
+      Log.Debug(Conv.ToStr(r.id)+' GET '+st);
      connection:=NSURLConnection.connectionWithRequest_delegate(request,delegate);
      r.status:=httpStatusSent;
      r.timeSent:=CoreTime.Ticks;
@@ -243,11 +243,11 @@ type
   begin
    if client.ResponseStatusCode div 100=2 then begin
     req.status:=httpStatusCompleted;
-    Log.Msg(Format('HTTP request %d done, %d bytes received: %s',
+    Log.Debug(Format('HTTP request %d done, %d bytes received: %s',
      [req.id,length(req.response),copy(req.response,1,80)]));
    end else begin
     req.status:=httpStatusFailed;
-    Log.Msg(Format('HTTP request %d failed, code %d: %s',
+    Log.Warn(Format('HTTP request %d failed, code %d: %s',
      [req.id,client.ResponseStatusCode,copy(req.response,1,100)]));
    end;
   end;
@@ -257,7 +257,7 @@ type
    client:TFPHTTPClient;
    ss:TStringStream;
   begin
-   Log.Msg('GET '+Conv.ToStr(req.ID)+': '+req.url);
+   Log.Debug('GET '+Conv.ToStr(req.ID)+': '+req.url);
    critSect.Enter;
    try
     client:=nil;
@@ -294,7 +294,7 @@ type
    SaveRequestResult(req^,client);
    except
     on e:exception do begin
-      Log.Msg('HTTP request '+Conv.ToStr(req.id)+' failure: '+ExceptionMsg(e));
+      Log.Warn('HTTP request '+Conv.ToStr(req.id)+' failure: '+ExceptionMsg(e));
       req.response:=ExceptionMsg(e);
       req.status:=httpStatusFailed;
     end;
@@ -316,7 +316,7 @@ type
     boundary:string;
     ss:TStringStream;
   begin
-   Log.Msg('POST '+Conv.ToStr(req.ID)+': '+req.url+' :: '+StringReplace(copy(req.postdata,1,70),#13#10,'\n',[rfReplaceAll]));
+   Log.Debug('POST '+Conv.ToStr(req.ID)+': '+req.url+' :: '+StringReplace(copy(req.postdata,1,70),#13#10,'\n',[rfReplaceAll]));
    // Parse URL
    i:=pos('//',req.url);
    request:=Copy(req.url,i+2,length(req.url));
@@ -403,7 +403,7 @@ type
    SaveRequestResult(req^,client);
    except
     on e:exception do begin
-      Log.Msg('HTTP request '+Conv.ToStr(req.id)+' failure: '+ExceptionMsg(e));
+      Log.Warn('HTTP request '+Conv.ToStr(req.id)+' failure: '+ExceptionMsg(e));
       req.response:=ExceptionMsg(e);
       req.status:=httpStatusFailed;
     end;
@@ -580,7 +580,7 @@ procedure THTTPWorker.ExecuteGetRequest;
   deflate:boolean;
  begin
   // 1. Send request
-  Log.Msg('GET '+Conv.ToStr(req.ID)+': '+req.url);
+  Log.Debug('GET '+Conv.ToStr(req.ID)+': '+req.url);
   handle:=InternetOpenUrlA(HMain,PAnsiChar(req.url),nil,0,
     INTERNET_FLAG_RELOAD+
     INTERNET_FLAG_KEEP_CONNECTION+
@@ -700,7 +700,7 @@ procedure THTTPWorker.ExecutePostRequest;
   multipart:boolean;
   HConnect:HInternet;
  begin
-  Log.Msg('POST '+Conv.ToStr(req.ID)+': '+req.url+' :: '+StringReplace(copy(req.postdata,1,70),#13#10,'\n',[rfReplaceAll]));
+  Log.Debug('POST '+Conv.ToStr(req.ID)+': '+req.url+' :: '+StringReplace(copy(req.postdata,1,70),#13#10,'\n',[rfReplaceAll]));
   // Parse URL
   i:=pos('//',req.url);
   request:=Copy(req.url,i+2,length(req.url));
@@ -732,7 +732,7 @@ procedure THTTPWorker.ExecutePostRequest;
       conIdx:=i;
       HConnect:=connections[i].HCon;
       connections[conIdx].free:=false;
-      Log.Msg(Format('HTTP: using connection [%d]=%s ',[i,Conv.ToStr(HConnect)]));
+      Log.Debug(Format('HTTP: using connection [%d]=%s ',[i,Conv.ToStr(HConnect)]));
       break;
      end;
 
@@ -885,7 +885,7 @@ procedure THTTPWorker.Execute;
    if req.status=httpStatusCompleted then begin
     inc(requestsSucceed);
     if (req.timeout>0) and (time>maxResponseTime) then maxResponseTime:=time;
-    Log.Msg(Format('Request %d status %d, %.3f s, %d bytes: %s',
+    Log.Debug(Format('Request %d status %d, %.3f s, %d bytes: %s',
       [req.ID,req.httpStatus,time/1000,req.receivedBytes,copy(req.response,1,60)]));
     if (req.timeout>0) then begin
      inc(requestsTime,time);

@@ -379,7 +379,7 @@ begin
      st:=mysql_error(ms);
      lastError:=st;
      lastErrorCode:=dbePingFailed;
-     Log.Msg('ERROR! Failed to ping MySQL: '+st);
+     Log.Error('ERROR! Failed to ping MySQL: '+st);
     end;
     exit;
    end;
@@ -392,7 +392,7 @@ begin
     st:=mysql_error(ms);
     lastError:=st;
     lastErrorCode:=dbeServerError;
-    Log.Msg('SQL_ERROR: '+st);
+    Log.Error('SQL_ERROR: '+st);
     setLength(result,1);
     result[0]:='ERROR: '+st;
     exit;
@@ -407,7 +407,7 @@ begin
     if st<>'' then begin
      lastError:=st;
      lastErrorCode:=dbeQueryFailed;
-     Log.Msg('SQL_ERROR: '+st);
+     Log.Error('SQL_ERROR: '+st);
      setLength(result,1);
      result[0]:='ERROR: '+st;
     end else

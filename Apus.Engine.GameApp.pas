@@ -747,9 +747,11 @@ procedure TGameApplication.Prepare;
     if Files.Exists(oldName) then Files.Delete(oldName); // a rename doesn't replace it on Windows
     Files.Rename(logName,oldName);
    end;
+   // Set the file threshold before opening the log and loading the config.
+   if HasParam('-LOGDEBUG') then Logger.SetVerbosity(TSeverity.Debug)
+    else Logger.SetVerbosity(TSeverity.Info);
    Logger.UseLogFile(logName,true);
    Logger.LogCacheMode(true);
-   Logger.SetVerbosity(TSeverity.Debug);
 
    if appSetup.configFile<>'' then begin
     appSetup.configFile:=Files.FixName(appSetup.configFile);

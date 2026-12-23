@@ -513,12 +513,12 @@ function LoadSample(s:TSample):boolean;
     end;
    end;
   except
-   on e:exception do Log.Msg('[Sound] '+ExceptionMsg(e));
+   on e:exception do Log.Error('[Sound] '+ExceptionMsg(e));
   end;
   {$IFEND}
 
   if s.handle=0 then
-   Log.Msg('[Sound] Warning: cannot load sample '+s.fname)
+   Log.Warn('[Sound] Warning: cannot load sample '+s.fname)
   else begin
    result:=true;
    Log.Msg('[Sound] Sample loaded: '+s.fname+' = '+inttostr(s.handle))
@@ -605,7 +605,7 @@ procedure LoadConfig;
      Log.Msg('[SOUND] Music loaded: %s = %d '[fname,item.handle]);
     except
      on e:Exception do begin
-       Log.Msg('[SOUND] Music loading failed: '+ExceptionMsg(e));
+       Log.Error('[SOUND] Music loading failed: '+ExceptionMsg(e));
      end;
     end;
     {$IFEND}
@@ -751,7 +751,7 @@ procedure PlaySound(event:TEventStr;tag:TTag);
   newVolume,newSpeed,newPan:single;
   i,p:integer;
  begin
-   Log.Msg('[SOUND] '+event+' '+IntToHex(tag,6));
+   Log.Debug('[SOUND] '+event+' '+IntToHex(tag,6));
    if soundvolume=0 then exit;
    delete(event,1,5);
    sa:=event.Split(',','"');
@@ -863,7 +863,7 @@ procedure StartMusic(name:string8;fadeOut,startAfter,fadeIn:single;fromPos:doubl
 
    // a track that waits for its start is replaced too
    needMusic:=mus;
-   if (name<>'') and (mus=nil) then Log.Msg('[SOUND] Music not found: '+name);
+   if (name<>'') and (mus=nil) then Log.Warn('[SOUND] Music not found: '+name);
  end;
 
 // Sound\PlayMusic\Name: the low 7 bits of the tag select a transition, bit 7 restarts
@@ -884,7 +884,7 @@ procedure PlayMusicEvent(const name:string8;tag:TTag);
  begin
   mode:=tag and $7F;
   if mode>high(TRANSITIONS) then begin
-   Log.Msg('[SOUND] PlayMusic: unknown tag %d',[mode]);
+   Log.Warn('[SOUND] PlayMusic: unknown tag %d',[mode]);
    exit;
   end;
   StartMusic(name,TRANSITIONS[mode,0],TRANSITIONS[mode,1],TRANSITIONS[mode,2],
@@ -998,7 +998,7 @@ function StartFile(const path:string8;volume:single;group:TFileGroup):TChannel;
   if path='' then exit;
   settings:=DefaultSettings;
   settings.volume:=volume;
-  Log.Msg('[SOUND] Play file '+path);
+  Log.Debug('[SOUND] Play file '+path);
   media:=soundLib.OpenMediaFile(Files.FixName(path),mlmLoadUnpack);
   if media=nil then exit; // the backend has logged the reason
   if group.exclusive then StopFiles('',group);
@@ -1053,7 +1053,7 @@ procedure UpdateFilePlaybacks;
    pb:=filePlaybacks[i];
    if not soundLib.IsPlaying(pb.channel) then begin
     if not pb.stopped then begin
-     Log.Msg('[SOUND] File played: '+pb.path);
+     Log.Debug('[SOUND] File played: '+pb.path);
      Signal('Sound\FilePlayed\'+pb.path);
     end;
     pb.Free;
@@ -1066,7 +1066,7 @@ procedure UpdateFilePlaybacks;
   end;
 
   if duck<>musicDuck.FinalValue then begin
-   Log.Msg('[SOUND] Music ducking: %d%%',[round(duck*100)]);
+   Log.Debug('[SOUND] Music ducking: %d%%',[round(duck*100)]);
    if duck<musicDuck.FinalValue then musicDuck.Animate(duck,DUCK_DOWN_TIME)
     else musicDuck.Animate(duck,DUCK_RESTORE_TIME);
   end;
@@ -1782,7 +1782,7 @@ begin
      HandleSignals;
     except
      on e:Exception do
-      Log.Msg('Error '+ExceptionMsg(e));
+      Log.Error('Error '+ExceptionMsg(e));
     end;
 
     RunCommands;

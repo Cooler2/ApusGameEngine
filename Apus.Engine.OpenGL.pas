@@ -359,7 +359,7 @@ procedure TOpenGL.Init(window:TWindow);
   glGetIntegerv(GL_NUM_EXTENSIONS,@cnt);
   for i:=0 to cnt-1 do
    exList:=exList+#13#10+PAnsiChar(glGetStringi(GL_EXTENSIONS,i));
-  Log.Info('OpenGL extensions: '+exList);
+  Log.Debug('OpenGL extensions: '+exList);
   CheckForGLError(012);
 
   glVersionNum:=GetVersion;

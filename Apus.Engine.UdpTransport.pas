@@ -337,7 +337,7 @@ function GetNetStat(ind:integer):int64;
     end else
      ip:=$FFFFFFFF;
    except
-    on e:Exception do Log.Msg('NET: bad address "'+adr+'": '+ExceptionMsg(e));
+    on e:Exception do Log.Warn('NET: bad address "'+adr+'": '+ExceptionMsg(e));
    end;
   end;
 
@@ -557,7 +557,7 @@ begin
  critSect.Enter;
  try
   try
-  Log.Msg('NET: outgoing message, conn '+inttostr(sessID and $FFF)+' size '+inttostr(size)+
+  Log.Debug('NET: outgoing message, conn '+inttostr(sessID and $FFF)+' size '+inttostr(size)+
    #13#10+Conv.HexDump(buf,Min(size,32)),6);
   // put the message into the connection outgoing buffer
   if firstSend=nil then begin // create the first packet if the queue is empty
@@ -565,7 +565,7 @@ begin
    inc(d.created,maxlatency div 10);
    firstSend:=d;
    lastSend:=d;
-   Log.Msg('NET: new packet created '+inttostr(d.num)+', time: '+inttostr(d.created),6);
+   Log.Debug('NET: new packet created '+inttostr(d.num)+', time: '+inttostr(d.created),6);
   end;
   if length(history)>0 then PutToHistory(buf,size,1);
   except
@@ -580,7 +580,7 @@ begin
    i:=j+4+size; // new packet size
    if i>MAX_PACKET then i:=MAX_PACKET;
    setLength(lastSend.data,i);
-   Log.Msg('NET: appending to packet '+inttostr(lastsend.num),6);
+   Log.Debug('NET: appending to packet '+inttostr(lastsend.num),6);
   end else begin
    d:=TDataPacket.Create; // create a new packet and append it to the queue
    inc(d.created,maxlatency div 10);
@@ -589,7 +589,7 @@ begin
    lastSend.next:=d;
    lastSend:=d;
    j:=0; // write position in the new packet
-   Log.Msg('NET: new packet created(2) '+inttostr(d.num)+', time '+inttostr(d.created),6);
+   Log.Debug('NET: new packet created(2) '+inttostr(d.num)+', time '+inttostr(d.created),6);
   end;
   except
    on e:exception do Log.Force('SendData E2');
@@ -608,7 +608,7 @@ begin
    if size>0 then begin
     // need another packet
     d:=TDataPacket.Create;
-    Log.Msg('NET: creating additional packet for data: '+inttostr(d.num),6);
+    Log.Debug('NET: creating additional packet for data: '+inttostr(d.num),6);
     if size>MAX_PACKET then i:=MAX_PACKET else i:=size;
     setLength(d.data,i);
     lastSend.next:=d;
@@ -756,7 +756,7 @@ begin
       con:=connections[SID and $FFF];
      if (con<>nil) and (con.sessID<>SID) then con:=nil;
      if (cmd in [2,3,5,6]) and (con=nil) then begin
-      Log.Msg('NET: no connection '+inttostr(SID and $FFF)+' for packet '+
+      Log.Debug('NET: no connection '+inttostr(SID and $FFF)+' for packet '+
        inttostr(pnum)+' size '+inttostr(size)+' from '+Conv.FormatIp(rem_adr)+':'+inttostr(rem_port)
        +#13#10+Conv.HexDump(@recvbuf,Min(size,32)));
       size:=16500;
@@ -785,7 +785,7 @@ begin
         end;
        if fl then begin
         if connections[i].status=csConnected then begin
-         Log.Msg('NET: Already connected, repeat confirmation '+inttostr(SID and $FFF));
+         Log.Debug('NET: Already connected, repeat confirmation '+inttostr(SID and $FFF));
          move(connections[i].sessID,recvbuf[8],4);
          recvbuf[6]:=2; // accepted
          try
@@ -854,9 +854,9 @@ begin
        Log.Msg('Acceptance');
        if (size<>12) or (con.connected) then begin
         if con.connected then
-         Log.Msg('NET: already connected (duplicated acceptance?)')
+         Log.Debug('NET: already connected (duplicated acceptance?)')
         else
-         Log.Msg('NET: Incorrect acceptance');
+         Log.Warn('NET: Incorrect acceptance');
         size:=16500;
         continue;
        end;
@@ -902,7 +902,7 @@ begin
 
       5:begin
        if not con.connected then begin // closed, broken or not yet connected
-        Log.Msg('NET: packet '+inttostr(pnum)+' for a disconnected conn '+inttostr(con.sessID and $FFF)+' ignored',6);
+        Log.Debug('NET: packet '+inttostr(pnum)+' for a disconnected conn '+inttostr(con.sessID and $FFF)+' ignored',6);
         size:=16500;
         continue;
        end;
@@ -911,7 +911,7 @@ begin
         move(con.remID,recvbuf[0],4);
         recvbuf[6]:=6;
         SendPacket(rem_adr,rem_port,recvBuf,8);
-        Log.Msg('NET: packet '+inttostr(pnum)+' received from conn: '+
+        Log.Debug('NET: packet '+inttostr(pnum)+' received from conn: '+
          inttostr(con.sessID and $FFF)+' size '+inttostr(size-8)+#13#10+
          Conv.HexDump(@recvbuf[8],Min(size-8,64)),6);
        except
@@ -921,7 +921,7 @@ begin
        j:=pnum-con.lastRecvID;
        if j<-50000 then j:=j+65536;
        if (size<=8) or (j<=0) then begin
-        Log.Msg('NET: packet ignored: '+inttostr(pnum)+' last: '+inttostr(con.lastRecvID)+
+        Log.Debug('NET: packet ignored: '+inttostr(pnum)+' last: '+inttostr(con.lastRecvID)+
         ', j='+inttostr(j)+' size: '+inttostr(size),6);
         size:=16500;
         continue;
@@ -993,7 +993,7 @@ begin
           inc(con.fetchPos,j);
          end;
 
-         Log.Msg('NET: message received from conn '+inttostr(con.sessID and $FFF)+', '+
+         Log.Debug('NET: message received from conn '+inttostr(con.sessID and $FFF)+', '+
            Conv.FormatIp(con.remIP)+':'+inttostr(con.remPort)+' size '+inttostr(length(d.data))+#13#10+
            Conv.HexDump(@d.data[0],Min(length(d.data),32)),6);
          if length(con.history)>0 then con.PutToHistory(d.data,length(d.data),2);
@@ -1023,7 +1023,7 @@ begin
         d.Free; // free memory
        end;
        if con.firstSend=nil then con.lastSend:=nil;
-       Log.Msg('NET: conn: '+inttostr(con.sessID and $FFF)+', packet '+
+       Log.Debug('NET: conn: '+inttostr(con.sessID and $FFF)+', packet '+
         inttostr(pnum)+' confirmed, avg ping: '+inttostr(round(con.avgping*1000)),6);
       end;
 
@@ -1059,7 +1059,7 @@ begin
      // if there were 8 failed delivery attempts
      // or more than 30 seconds have passed
      if (firstSend.counter=11) or (c>firstsend.ticks+30000) then begin
-      Log.Msg('NET: cannot deliver pkt '+inttostr(firstsend.num)+' to '+
+      Log.Warn('NET: cannot deliver pkt '+inttostr(firstsend.num)+' to '+
         Conv.FormatIp(remIP)+':'+inttostr(remPort)+' ('+inttostr(firstSend.counter)+
         '), connection broken: '+inttostr(sessID and $FFF));
       FreeAll;
@@ -1087,7 +1087,7 @@ begin
         round(avgping*75)+
         (60+j) div 40);
       lastSentTime:=MainTimer;
-      Log.Msg('NET: Sending with conn: '+inttostr(i)+' ('+Conv.FormatIp(remIP)+':'+
+      Log.Debug('NET: Sending with conn: '+inttostr(i)+' ('+Conv.FormatIp(remIP)+':'+
         inttostr(remPort)+') size: '+inttostr(j)+', pkt: '+inttostr(firstsend.num)+
         ' timer: '+inttostr(MainTimer)+#13#10+
         Conv.HexDump(@sendbuf[8],Min(j,32)),6);
@@ -1137,7 +1137,7 @@ begin
      d:=TDataPacket.Create;
      connections[i].firstSend:=d;
      connections[i].lastSend:=d;
-     Log.Msg('NET: ping packet '+inttostr(d.num)+' created for conn '+inttostr(i),6);
+     Log.Debug('NET: ping packet '+inttostr(d.num)+' created for conn '+inttostr(i),6);
     end;
 
    if processingFlag then begin

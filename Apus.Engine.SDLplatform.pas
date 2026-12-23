@@ -406,7 +406,7 @@ function TSDLPlatform.GetSystemCursor(cursorId: integer): TCursorHandle;
   end;
   result:=TCursorHandle(SDL_CreateSystemCursor(cur));
   if result=0 then
-   Log.Msg('Error - SDL_CSC failed: '+SDL_GetError);
+   Log.Error('Error - SDL_CSC failed: '+SDL_GetError);
  end;
 
 function TSDLPlatform.LoadCursor(fname:string):TCursorHandle;
