@@ -26,6 +26,7 @@ const
  aiTexture3D      = $0200; // allocate a 3D texture instead of 2D texture array
  aiThreadLocal    = $0400; // texture is owned by a single thread/window, never shared across threads
  aiPixelated      = $2000; // disable tri/bilinear filtering for this image
+ aiClampV         = $8000; // standalone 2D texture: repeat U, clamp V
  aiSRGB           = $4000; // decode RGB on sampling. Requires a standalone ipfARGB texture.
 
  // Buffer allocation policy flags
@@ -61,6 +62,7 @@ const
  liffTexture = aiTexture; // Image will be allocated as a whole texture (wrap UV enabled, otherwise - disabled!)
  liffPow2    = aiPow2; // Image dimensions will be increased to the nearest pow2
  liffMipMaps = aiAutoMipmap; // Image will be loaded with mip-maps (auto-generated if no mips in the file)
+ liffClampV  = aiClampV; // standalone panorama, repeat U and clamp V
  liffSRGB    = aiSRGB; // Load an uncompressed image as a standalone sRGB RGBA texture
  liffAllowChange = $100;    // Ensure that image won't be read-only
  liffNoAtlas = $200;        // Load the file itself even if it is registered in an atlas

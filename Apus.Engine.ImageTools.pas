@@ -529,7 +529,8 @@ function TPreparedFileImage.CreateTexture(flags:cardinal;forceFormat:TImagePixel
 
   // 2. STORAGE
   if Bits.HasAll(flags,liffSysMem) then aFlags:=aiSysMem else aFlags:=0;
-  if Bits.HasAll(flags,liffTexture) then aFlags:=aFlags or aiTexture
+  if Bits.HasAll(flags,liffClampV) then aFlags:=aFlags or aiTexture or aiClampV
+  else if Bits.HasAll(flags,liffTexture) then aFlags:=aFlags or aiTexture
    else aFlags:=aFlags or aiClampUV;
   if Bits.HasAll(flags,liffSRGB) then aFlags:=aFlags or aiTexture or aiSRGB;
   if Bits.HasAll(flags,liffPow2) then aFlags:=aFlags or aiTexture or aiPow2;
@@ -590,9 +591,10 @@ function ShareableImage(tex:TTexture;flags:cardinal;forceFormat:TImagePixelForma
   if Bits.HasAll(flags,liffAllowChange) then exit(false);
   if (forceFormat<>ipfNone) and (tex.loadRequest.format<>forceFormat) and
     (tex.pixelFormat<>forceFormat) then exit(false);
-  wantClamp:=not Bits.HasAll(flags,liffTexture); // as CreateTexture chooses aiClampUV
+  wantClamp:=not Bits.HasAny(flags,liffTexture or liffClampV); // as CreateTexture chooses aiClampUV
   wantMips:=Bits.HasAll(flags,liffMipMaps);
-  result:=(wantClamp=tex.HasFlag(tfClamped)) and ((tex.mipmaps>0) or not wantMips) and
+  result:=(wantClamp=tex.HasFlag(tfClamped)) and
+    (Bits.HasAll(flags,liffClampV)=tex.HasFlag(tfClampV)) and ((tex.mipmaps>0) or not wantMips) and
     (Bits.HasAll(flags,liffSRGB)=tex.HasFlag(tfSRGB)) and
     ((flags and (liffPow2 or liffSysMem))=(tex.loadRequest.flags and (liffPow2 or liffSysMem)));
  end;
@@ -607,7 +609,7 @@ function FindLoadedImage(const ref:String8;flags:cardinal;forceFormat:TImagePixe
  begin
   tex:=TTexture.FindByFile(ref);
   if (tex<>nil) and ShareableImage(tex,flags,forceFormat) then exit(tex.AddRef);
-  if not Bits.HasAny(flags,liffSRGB or liffNoAtlas) then begin
+  if not Bits.HasAny(flags,liffSRGB or liffClampV or liffNoAtlas) then begin
    i:=FindFileInAtlas(ref);
    if i>0 then exit(aImages[i].Clone);
   end;

@@ -61,6 +61,7 @@ for the projects currently available in the repository.
 
 ## Future advanced examples
 
+- **Panorama sky** — compare ClearDay, sRGB and RGBA16F panoramas. Adjust exposure, yaw and sun visibility. Switch between infinite and finite skies, cross the sphere boundary and inspect the seam and poles from front and rear cameras. See [Sky](../manual/Sky.md).
 - **Particles and billboards** — 3D world-space and screen-space sprites, soft particles, and adjustable particle workload.
 - **CharAnimation** — skeletal AEM, animation playback and blending, once R-03 includes the runtime.
 - **Shaders** — small fragment customization examples, full custom shaders and stock PBR hooks; demonstrate uniforms and shader state restoration.

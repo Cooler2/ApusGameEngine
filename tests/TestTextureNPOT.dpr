@@ -5,7 +5,7 @@ program TestTextureNPOT;
 uses
  {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
  SysUtils,Types,Apus.Core,Apus.Types,Apus.Images,Apus.Files,Apus.GfxFormats,Apus.EventMan,
- Apus.Engine.API,Apus.Engine.Types,Apus.Engine.Resources,Apus.Engine.ImageTools,Apus.Engine.GameApp,
+ Apus.Geom3D,Apus.Engine.Sky,Apus.Engine.API,Apus.Engine.Types,Apus.Engine.Resources,Apus.Engine.ImageTools,Apus.Engine.GameApp,
  Apus.Engine.Scene,Apus.Engine.ResManGL;
 {$I ..\Base\tests\Test.inc}
 type
@@ -90,7 +90,7 @@ begin
  try
   Check((TGLTexture(tex).realWidth=208) and (TGLTexture(tex).realHeight=64),'storage keeps the image size');
   Check((tex.u2=1) and (tex.v2=1),'the image covers the whole storage');
-  Check(tex.HasFlag(tfAutoMipMap) and (tex.mipmaps=TGLTexture.MAX_LEVEL),'mip levels: '+IntToStr(tex.mipmaps));
+  Check(tex.HasFlag(tfAutoMipMap) and (tex.mipmaps=7),'mip levels: '+IntToStr(tex.mipmaps));
   // 64 px cells drawn in 16 px: sampled from the mip levels
   Check(DrawnCell(tex,0)=RED,'cell 0');
   Check(DrawnCell(tex,1)=GREEN,'cell 1');
@@ -190,6 +190,191 @@ begin
  EndTest;
 end;
 
+procedure TestHalf;
+var
+ tex:TTexture;
+ values:array[0..3] of single;
+ buf:array[0..255,0..3] of word;
+ level:integer;
+begin
+ StartTest('RGBA16F conversion and authored levels');
+ Mem.Clear(buf,sizeof(buf));
+ values[0]:=0; values[1]:=0.5; values[2]:=1; values[3]:=1024;
+ ConvertLine(values,buf,ipfQuad32f,ipfQuad16f,1);
+ Check((buf[0,0]=0) and (buf[0,1]=$3800) and (buf[0,2]=$3C00) and (buf[0,3]=$6400),'RGBA words');
+ Check((FloatToHalf(4)=$4400) and (FloatToHalf(-70000)=$FBFF),'HDR and saturation');
+ if gfx.config.QueryMaxTextureSize>=8192 then begin
+  tex:=AllocImage(8192,1,13,ipfQuad16f,aiTexture,'HalfTail');
+  try
+   tex.Lock(13,lmWriteOnly);
+   try
+    for level:=1 to 17 do tex.AddDirtyRect(Rect(0,0,0,0),13);
+    Move(buf[0],tex.data^,8);
+   finally
+    tex.Unlock;
+   end;
+   gfx.resman.MakeOnline(tex);
+   Check(tex.mipmaps=13,'8192 tail with repeated edits');
+  finally
+   FreeImage(tex);
+  end;
+ end;
+ Check((FloatToHalf(1/16777216)=1) and (FloatToHalf(1+1/2048)=$3C00),'subnormal and ties');
+ if glFeatures.rgba16fTarget then begin
+  tex:=AllocImage(256,1,ipfQuad16f,aiTexture or aiAutoMipmap,'HalfAuto');
+  try
+   for level:=1 to 255 do buf[level]:=buf[0];
+   tex.Upload(@buf,sizeof(buf),ipfQuad16f);
+   tex.Lock(8,lmReadOnly);
+   try
+    Check((tex.pitch=8) and (PWord(UIntPtr(tex.data)+6)^=$6400),'generated HDR tail');
+   finally
+    tex.Unlock;
+   end;
+  finally
+   FreeImage(tex);
+  end;
+  tex:=AllocImage(16,16,ipfQuad16f,aiTexture or aiRenderTarget,'HalfTarget');
+  try
+   gfx.BeginPaint(tex);
+   try
+    gfx.target.Clear(clRed,-1,-1);
+   finally
+    gfx.EndPaint;
+   end;
+   Check(Drawn(tex)=clRed,'HDR render target');
+  finally
+   FreeImage(tex);
+  end;
+ end;
+ tex:=AllocImage(256,1,8,ipfQuad16f,aiTexture,'HalfLevels');
+ try
+  for level:=0 to 8 do begin
+   buf[0,0]:=FloatToHalf(4+level);
+   tex.Upload(level,@buf[0],sizeof(buf),ipfQuad16f);
+  end;
+  if glFeatures.rgba16fTarget then
+   for level:=0 to 8 do begin
+    tex.Lock(level,lmReadOnly);
+    try
+     Check(tex.pitch=(256 shr level)*8,'half pitch');
+     Check((PWord(tex.data)^=FloatToHalf(4+level)) and
+       (PWord(UIntPtr(tex.data)+6)^=$6400),'authored mip '+IntToStr(level));
+    finally
+     tex.Unlock;
+    end;
+   end;
+ finally
+  FreeImage(tex);
+ end;
+ EndTest;
+end;
+
+procedure TestPanorama;
+var
+ sky:TSky;
+ tex:TTexture;
+ x,y:integer;
+ c,clearDay:cardinal;
+ eye:TVec3;
+ hdr:array[0..1,0..3] of word;
+ function Sample(dir:TVec3):cardinal;
+  var up:TVec3;
+  begin
+   gfx.BeginPaint(rt);
+   try
+    gfx.target.Clear($FF000000,-1,-1);
+    up:=Vec3(0,0,1);
+    if abs(dir.z)>0.9 then up:=Vec3(1,0,0);
+    transform.SetCamera(eye,eye+dir,eye+up);
+    transform.Perspective(0.35,0.1,100);
+    sky.Draw;
+    gfx.CopyFromBackbuffer(0,0,img);
+    result:=PCardinal(UIntPtr(img.ScanLine(RT_SIZE div 2))+UIntPtr((RT_SIZE div 2)*4))^;
+   finally
+    gfx.EndPaint;
+   end;
+  end;
+ procedure Expect(dir:TVec3;expected:cardinal;const labelText:string);
+  var actual:cardinal;
+  begin
+   actual:=Sample(dir);
+   Check(actual=expected,labelText+' got '+IntToHex(actual,8));
+  end;
+begin
+ StartTest('Sky panorama axes, yaw, seam, sphere, HDR and fallback');
+ sky:=TSky.Create;
+ tex:=nil;
+ try
+  eye:=Vec3(0,0,0);
+  clearDay:=Sample(Vec3(1,0,0));
+  tex:=AllocImage(128,64,ipfARGB,aiTexture or aiClampV or aiSRGB or aiAutoMipmap,'SkyAxes');
+  tex.Lock;
+  try
+   for y:=0 to 63 do
+    for x:=0 to 127 do begin
+     if y<16 then c:=clWhite
+     else if y>=48 then c:=clBlack
+     else if (x<16) or (x>=112) then c:=clBlue
+     else if x>=80 then c:=clGreen
+     else if x<48 then c:=$FFFFFF00
+     else c:=clRed;
+     PCardinal(UIntPtr(tex.data)+UIntPtr(y*tex.pitch+x*4))^:=c;
+    end;
+  finally
+   tex.Unlock;
+  end;
+  sky.panorama:=tex;
+  sky.parameters.sunDirection:=Vec3(1,0,0);
+  sky.parameters.sunRadius:=0.1;
+  sky.parameters.sunColor:=clWhite;
+  Expect(Vec3(1,0,0),clWhite,'procedural sun');
+  sky.hidePanoramaSun:=true;
+  Expect(Vec3(1,0,0),clRed,'+X');
+  Expect(Vec3(0,1,0),clGreen,'+Y');
+  Expect(Vec3(-1,0,0),clBlue,'seam');
+  Expect(Vec3(-1,0.015,0),clBlue,'seam east');
+  Expect(Vec3(-1,-0.015,0),clBlue,'seam west');
+  Expect(Vec3(0,-1,0),$FFFFFF00,'-Y');
+  Expect(Vec3(0,0,1),clWhite,'zenith');
+  Expect(Vec3(0,0,-1),clBlack,'nadir');
+  sky.panoramaYaw:=pi/2;
+  Expect(Vec3(0,1,0),clRed,'yaw');
+  sky.panoramaYaw:=2*pi;
+  eye:=Vec3(0,9,0);
+  Expect(Vec3(1,0,0),clRed,'infinite');
+  sky.sphereRadius:=10;
+  Expect(Vec3(1,0,0),clGreen,'inside');
+  sky.hidePanoramaSun:=false;
+  Expect(Vec3(1,0,0),clWhite,'sun ignores sphere');
+  sky.hidePanoramaSun:=true;
+  eye:=Vec3(0,11,0);
+  Expect(Vec3(1,0,0),clRed,'outside');
+  sky.panorama:=nil;
+  FreeImage(tex);
+  eye:=Vec3(0,0,0);
+  sky.parameters:=TSkyParameters.ClearDay;
+  Expect(Vec3(1,0,0),clearDay,'ClearDay');
+  tex:=LoadImageFromFile(dir+'atlas.png',liffSRGB or liffClampV or liffMipMaps);
+  Check(tex.HasFlag(tfClampV) and not tex.HasFlag(tfClamped) and tex.HasFlag(tfSRGB),'panorama loader flags');
+  FreeImage(tex);
+  tex:=AllocImage(2,1,ipfQuad16f,aiTexture or aiClampV,'SkyHDR');
+  for x:=0 to 1 do begin
+   hdr[x,0]:=FloatToHalf(4); hdr[x,1]:=FloatToHalf(1024);
+   hdr[x,2]:=0; hdr[x,3]:=FloatToHalf(1);
+  end;
+  tex.Upload(@hdr,16,ipfQuad16f);
+  sky.panorama:=tex;
+  sky.exposureEV:=-3;
+  c:=Sample(Vec3(1,0,0));
+  Check((abs(integer((c shr 16) and 255)-188)<=1) and (c and $FFFF=$FF00),'linear EV '+IntToHex(c,8));
+ finally
+  sky.Free;
+  FreeImage(tex);
+ end;
+ EndTest;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
  inherited;appSetup.title:='TestTextureNPOT';requestBackend.graphicsAPI:=gaOpenGL2;
@@ -215,6 +400,8 @@ begin
    TestPadded;
    TestPaddedReadBack;
    TestOddLevel;
+   TestHalf;
+   TestPanorama;
   finally
    FreeImage(rt);img.Free;
   end;

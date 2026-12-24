@@ -46,7 +46,8 @@ type
                    ipfDuo32f,   // 2-channel 32 bit floating point image
                    ipfQuad32f,  // 4-channel 32 bit floating point vectors
                    ipfDepth32f, // 32bit float depth
-                   ipf32bpp);   // generic 32bpp: XRGB or ARGB
+                   ipf32bpp,    // generic 32bpp: XRGB or ARGB
+                   ipfQuad16f); // RGBA, four native-endian IEEE binary16 words
 
  // Palette representation formats
  ImagePaletteFormat=(palNone,   // no palette
@@ -159,7 +160,7 @@ type
 
  const
   // Pixel size in bits
-  pixelSize:array[TImagePixelFormat] of byte=(0,1,4,8,16,16,16,16,24,24,32,32,64,128,128,128,4,4,8,8,16,32,32,8,8,16,16,16,16,32,64,128,32,32);
+  pixelSize:array[TImagePixelFormat] of byte=(0,1,4,8,16,16,16,16,24,24,32,32,64,128,128,128,4,4,8,8,16,32,32,8,8,16,16,16,16,32,64,128,32,32,64);
   palEntrySize:array[ImagePaletteFormat] of byte=(0,24,32,32);
 
  procedure ConvertLine(var sour,dest;sourformat,destformat:TImagePixelFormat;count:integer;
@@ -168,10 +169,41 @@ type
  // Swap red<->blue channels for xRGB<->xBGR conversion
  procedure SwapRB(var data;count:integer);
 
+ // Round to nearest, ties to even. Finite overflow saturates at +/-65504.
+ function FloatToHalf(value:single):word;
  function PixFmt2Str(ipf:TImagePixelFormat):string;
 
 implementation
 uses SysUtils, Apus.Core, Apus.Conv, Apus.Colors;
+
+function FloatToHalf(value:single):word;
+ var
+  bits,mantissa,rounded,shift:cardinal;
+  exponent:integer;
+ begin
+  Move(value,bits,4);
+  result:=(bits shr 16) and $8000;
+  exponent:=integer((bits shr 23) and $FF)-127;
+  mantissa:=bits and $7FFFFF;
+  if exponent=128 then begin
+   result:=result or $7C00;
+   if mantissa<>0 then result:=result or $0200; // quiet NaN
+   exit;
+  end;
+  if exponent>15 then exit(result or $7BFF);
+  if exponent< -25 then exit;
+  if exponent< -14 then begin
+   // Subnormal: include the implicit leading bit before shifting.
+   mantissa:=mantissa or $800000;
+   shift:=-1-exponent;
+  end else begin
+   mantissa:=mantissa or (cardinal(exponent+15) shl 23);
+   shift:=13;
+  end;
+  rounded:=(mantissa+(cardinal(1) shl (shift-1))-1+((mantissa shr shift) and 1)) shr shift;
+  if rounded>$7BFF then rounded:=$7BFF;
+  result:=result or word(rounded);
+ end;
 
 function PixFmt2Str(ipf:TImagePixelFormat):string;
 begin
@@ -207,6 +239,7 @@ begin
    ipfMono32f:result:='Mono32f';
    ipfDuo8:result:='Duo8';
    ipfDuo32f:result:='Duo32f';
+   ipfQuad16f:result:='Quad16f';
    ipfQuad32f:result:='Quad32f';
    ipfDepth32f:result:='Depth32f';
    ipfL4A4:result:='L4A4';
@@ -234,6 +267,16 @@ procedure ConvertLine(var sour,dest;sourformat,destformat:TImagePixelFormat;coun
   sp,dp:PByte;
   n:integer;
 begin
+  if (sourformat=ipfQuad32f) and (destformat=ipfQuad16f) then begin
+   sp:=@sour;
+   dp:=@dest;
+   for n:=1 to count*4 do begin
+    PWord(dp)^:=FloatToHalf(PSingle(sp)^);
+    inc(sp,4);
+    inc(dp,2);
+   end;
+   exit;
+  end;
   // Is conversion needed at all?
   if (sourformat=destformat) or
      (pixelSize[sourFormat]=32) and (pixelSize[destFormat]=32) then begin

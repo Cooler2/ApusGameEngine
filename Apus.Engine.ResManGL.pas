@@ -18,12 +18,13 @@ const
  TEX_UNIT_MODEL_COLOR = 21;
  TEX_UNIT_SCRATCH   = 31; // uploads, texture parameters, readback: never sampled
 type
+ TDirtyRects=array of TRect;
  // OpenGL texture object with CPU-side storage and upload/sync helpers.
  // Managed by TGLResourceManager, can also represent RT/depth/array layers.
  // OpenGL texture
  TGLTexture=class(TTexture)
  const
-  MAX_LEVEL = 5;  // maximal number of supported mip level [0..MAX_LEVEL]
+  MAX_LEVEL = 15;  // maximal number of supported mip level [0..MAX_LEVEL]
  var
   texname:cardinal;
   realWidth,realHeight:integer; // real dimensions of underlying texture object (can be larger than requested)
@@ -75,7 +76,7 @@ type
   fbo:cardinal; // framebuffer object (for a render target texture)
   rbo:cardinal; // renderbuffer object - for a render target texture with a depth buffer attached (but not for depth buffer textures)
   // Define area of the internal storage which is recently updated and need to be uploaded
-  dirty:array[0..MAX_LEVEL,0..15] of TRect;
+  dirty:array[0..MAX_LEVEL] of TDirtyRects; // allocated only for CPU edits
   dCount:array[0..MAX_LEVEL] of integer; // per each mip level
   // Which levels of internal storage are obsolete
   realDataObsolete:array[0..MAX_LEVEL] of boolean;
@@ -97,6 +98,7 @@ type
   function IsBound(stage:integer):boolean; virtual;
   function GetTextureTarget:integer; virtual;
   procedure InvalidateInternalLevel(mipLevel:integer); virtual;
+  procedure InvalidateGeneratedLevels;
   // Download texture data into the internal storage
   procedure DownloadLevel(mipLevel:integer); virtual;
   procedure ProcessUploadRequest; virtual;
@@ -220,6 +222,7 @@ type
   // Optional features above the GL 3.3 / ES 3.0 baseline, each with a baseline fallback.
   // Detected by the context version first, by the extension second
   TGLFeatures=record
+   rgba16fTarget:boolean; // also required for automatic mip generation on ES
    dsa:boolean;          // direct state access (GL 4.5, ARB_direct_state_access)
    clearTexture:boolean; // glClearTexImage/glClearTexSubImage (GL 4.4, ARB_clear_texture)
   end;
@@ -352,8 +355,22 @@ procedure InvalidateTextureCaches;
  end;
 
 procedure DetectGLFeatures(baseline:boolean);
+ {$IFDEF GLES}
+ var i,count:GLint;
+     ext:AnsiString;
+ {$ENDIF}
  begin
   Mem.Clear(glFeatures,sizeof(glFeatures));
+  {$IFDEF GLES}
+  glGetIntegerv(GL_NUM_EXTENSIONS,@count);
+  for i:=0 to count-1 do begin
+   ext:=PAnsiChar(glGetStringi(GL_EXTENSIONS,i));
+   if (ext='GL_EXT_color_buffer_float') or (ext='GL_EXT_color_buffer_half_float') then
+    glFeatures.rgba16fTarget:=true;
+  end;
+  {$ELSE}
+  glFeatures.rgba16fTarget:=true;
+  {$ENDIF}
   {$IFDEF GLDESKTOP}
   if not baseline then begin
    glFeatures.dsa:=(GL_VERSION_4_5 or GL_ARB_direct_state_access) and (@glTextureSubImage2D<>nil);
@@ -390,18 +407,34 @@ procedure GLESReadTexImage(target:cardinal;texName:cardinal;level:integer;width,
    format,dataType:cardinal;dest:pointer;layer:integer=0);
  var
   fbo:cardinal;
-  prevFBO:integer;
+  prevFBO,y:integer;
+  row:array of single;
  begin
-  glGetIntegerv(GL_FRAMEBUFFER_BINDING,@prevFBO); // don't disturb the render-target state tracking
+  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,@prevFBO);
   glGenFramebuffers(1,@fbo);
-  glBindFramebuffer(GL_FRAMEBUFFER,fbo);
-  if (target=GL_TEXTURE_2D_ARRAY) or (target=GL_TEXTURE_3D) then
-   glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,texName,level,layer)
-  else
-   glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,target,texName,level);
-  glReadPixels(0,0,width,height,format,dataType,dest);
-  glBindFramebuffer(GL_FRAMEBUFFER,cardinal(prevFBO));
-  glDeleteFramebuffers(1,@fbo);
+  try
+   glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo);
+   if (target=GL_TEXTURE_2D_ARRAY) or (target=GL_TEXTURE_3D) then
+    glFramebufferTextureLayer(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,texName,level,layer)
+   else
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,target,texName,level);
+   if glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)<>GL_FRAMEBUFFER_COMPLETE then
+    raise EWarning.Create('Texture format unavailable for GLES readback');
+   if dataType=GL_HALF_FLOAT then begin
+    // ES floating point attachments allow RGBA/FLOAT readback. Convert one row at a time.
+    SetLength(row,width*4);
+    for y:=0 to height-1 do begin
+     glReadPixels(0,y,width,1,GL_RGBA,GL_FLOAT,@row[0]);
+     ConvertLine(row[0],PByte(dest)^,ipfQuad32f,ipfQuad16f,width);
+     dest:=pointer(UIntPtr(dest)+UIntPtr(width*8));
+    end;
+   end else
+    glReadPixels(0,0,width,height,format,dataType,dest);
+   CheckForGLError('texture readback');
+  finally
+   glBindFramebuffer(GL_READ_FRAMEBUFFER,cardinal(prevFBO));
+   glDeleteFramebuffers(1,@fbo);
+  end;
  end;
 
 // GLES has no reliable BGRA readback format: read as RGBA then swap R/B on CPU.
@@ -460,6 +493,11 @@ function CompressedFormatSupported(ipf:TImagePixelFormat):boolean;
 procedure GetGLformat(ipf:TImagePixelFormat;out format,dataType,internalFormat:cardinal);
 begin
  case ipf of
+  ipfQuad16f:begin
+   internalFormat:=GL_RGBA16F;
+   format:=GL_RGBA;
+   dataType:=GL_HALF_FLOAT;
+  end;
   {$IFNDEF GLES}
   ipf8Bit:begin
    internalFormat:=4;
@@ -828,6 +866,22 @@ begin
  Bind;
 end;
 
+// Match the normalized byte clear used by glClearTexImage on the CPU path.
+procedure FillHalfRGBA(dest:PWord;count:integer;color:cardinal);
+ var
+  rgba:array[0..3] of word;
+  i:integer;
+ begin
+  rgba[0]:=FloatToHalf(((color shr 16) and 255)/255);
+  rgba[1]:=FloatToHalf(((color shr 8) and 255)/255);
+  rgba[2]:=FloatToHalf((color and 255)/255);
+  rgba[3]:=FloatToHalf((color shr 24)/255);
+  for i:=1 to count do begin
+   Move(rgba,dest^,8);
+   inc(dest,4);
+  end;
+ end;
+
 procedure TGLTexture.Clear(color:cardinal);
  var
   level:integer;
@@ -841,10 +895,11 @@ procedure TGLTexture.Clear(color:cardinal);
    try
     InitStorage;
     // Clear directly
-    for level:=0 to mipmaps do
+    for level:=0 to mipmaps do begin
      glClearTexImage(texName,level,GL_BGRA,GL_UNSIGNED_BYTE,@color);
+     InvalidateInternalLevel(level);
+    end;
     CheckForGLError('191');
-    InvalidateInternalLevel(0);
    finally
      cs.Leave;
    end;
@@ -853,7 +908,8 @@ procedure TGLTexture.Clear(color:cardinal);
   begin
    // Clear in the internal storage
    Lock;
-   Mem.FillD(realData[0][0],length(realData[0]) div 4,color);
+   if pixelFormat=ipfQuad16f then FillHalfRGBA(PWord(data),width*height,color)
+   else Mem.FillD(realData[0][0],length(realData[0]) div 4,color);
    Unlock;
   end;
  end;
@@ -888,7 +944,8 @@ begin
   Lock(mipLevel,lmReadWrite,@r);
   pb:=data; // partial Lock already points at the rectangle origin
   for yy:=y to y+height-1 do begin
-   Mem.FillD(pb^,width,color);
+   if pixelFormat=ipfQuad16f then FillHalfRGBA(PWord(pb),width,color)
+   else Mem.FillD(pb^,width,color);
    inc(pb,pitch);
   end;
   Unlock;
@@ -922,9 +979,9 @@ end;
 procedure TGLTexture.ExchangeContent(donor:TTexture);
 var
  d:TGLTexture;
- level,i,w,h:integer;
+ level,w,h:integer;
  oldData:ByteArray;
- oldDirty:TRect;
+ oldDirty:TDirtyRects;
  pf:TImagePixelFormat;
  m:byte;
  c:cardinal;
@@ -965,9 +1022,7 @@ begin
   oldData:=realData[level]; realData[level]:=d.realData[level]; d.realData[level]:=oldData;
   SwapBool(realDataObsolete[level],d.realDataObsolete[level]);
   SwapInt(dCount[level],d.dCount[level]);
-  for i:=0 to high(dirty[level]) do begin
-   oldDirty:=dirty[level,i]; dirty[level,i]:=d.dirty[level,i]; d.dirty[level,i]:=oldDirty;
-  end;
+  oldDirty:=dirty[level]; dirty[level]:=d.dirty[level]; d.dirty[level]:=oldDirty;
  end;
  RefreshViews(w,h);
 end;
@@ -1041,6 +1096,8 @@ begin
   {$IFDEF GLES}
   GLESReadTexImage(GetTextureTarget,texname,mipLevel,Max(width shr mipLevel,1),Max(height shr mipLevel,1),
     format,dataType,realData[mipLevel]);
+  if pixelFormat in [ipfARGB,ipfXRGB] then
+   SwapRedBlue8888(realData[mipLevel],length(realData[mipLevel]) div 4);
   {$ELSE}
   if (realWidth=width) and (realHeight=height) then
    GetLevel(realData[mipLevel])
@@ -1171,7 +1228,9 @@ var
  lockRect:TRect;
  writeMode:boolean;
 begin
-  ASSERT(mipLevel<=MAX_LEVEL);
+  if (mipLevel>MAX_LEVEL) or ((mipLevel>mipmaps) and
+     ((texName<>0) or (mipLevel>=Log2i(Max(realWidth,realHeight)+1)))) then
+   raise EWarning.Create('Invalid mip level: '+name);
   if HasFlag(tfNoRead) then
     raise EWarning.Create('Can''t lock texture '+name+' for reading');
   writeMode:=mode<>lmReadOnly;
@@ -1200,7 +1259,12 @@ begin
     SetLength(realdata[mipLevel],size);
     if realDataObsolete[mipLevel] and (mode<>lmWriteOnly) then begin
      ASSERT(InMainThread,'Trying to read modified texture data outside the main thread');
-     DownloadLevel(mipLevel);
+     try
+      DownloadLevel(mipLevel);
+     except
+      realData[mipLevel]:=nil;
+      raise;
+     end;
     end;
    end;
    pitch:=levelPitch;
@@ -1208,7 +1272,7 @@ begin
     else data:=@realData[mipLevel,lockRect.left*PixelSize[pixelFormat] shr 3+lockRect.Top*pitch];
    if locked=0 then lockOwner:=GetCurrentThreadID;
    inc(locked);
-   if mode=lmReadWrite then begin
+   if mode in [lmReadWrite,lmWriteOnly] then begin
     online:=false;
     Bits.SetFlag(caps,tfDirty);
     AddDirtyRect(lockRect,mipLevel);
@@ -1250,18 +1314,20 @@ procedure TGLTexture.AddDirtyRect(rect:TRect;level:integer);
 var
  n:integer;
 begin
+ if (level<0) or (level>mipmaps) then raise EWarning.Create('Invalid dirty mip level');
  if HasFlag(tfImmutable) then
   raise EWarning.Create('AddDirtyRect not allowed for immutable texture: '+name);
  online:=false; Bits.SetFlag(caps,tfDirty);
  n:=dCount[level];
  if n<0 then exit;
- if n<high(dirty[level]) then begin
+ if length(dirty[level])=0 then SetLength(dirty[level],16);
+ if n<length(dirty[level]) then begin
   dirty[level,n]:=rect;
   inc(dCount[level]);
  end else begin
   // Too many rects - invalidate all
   dCount[level]:=-1; // forbid any more rects
-  dirty[level,0]:=Types.Rect(0,0,width-1,height-1);
+  dirty[level,0]:=Types.Rect(0,0,Max(width shr level,1)-1,Max(height shr level,1)-1);
  end;
 end;
 
@@ -1389,6 +1455,11 @@ procedure TGLTexture.Upload(mipLevel:byte;pixelData:pointer;pitch:integer;pixelF
   {$ENDIF}
  begin
   EnsureWritable('Upload');
+  if (mipLevel>MAX_LEVEL) or (mipLevel>=Log2i(Max(realWidth,realHeight)+1)) then
+   raise EWarning.Create('Invalid mip level: '+name);
+  if (self.pixelFormat=ipfQuad16f) and ((pixelFormat<>ipfQuad16f) or
+     (pitch mod 8<>0) or (pitch<8*Max(realWidth shr mipLevel,1))) then
+   raise EWarning.Create('Invalid RGBA16F upload format or pitch');
   EnsureNotCompressed('Upload');
   if not InMainThread then begin // upload request from non-main thread: sync
    ASSERT(self.pixelFormat=pixelFormat);
@@ -1413,10 +1484,12 @@ procedure TGLTexture.Upload(mipLevel:byte;pixelData:pointer;pitch:integer;pixelF
    exit;
   end;
   // Direct upload
-  ASSERT(mipLevel<=MAX_LEVEL);
   cs.Enter;
   try
-   if mipLevel>mipmaps then mipMaps:=mipLevel;
+   if mipLevel>mipmaps then begin
+    mipmaps:=mipLevel;
+    if texName<>0 then UpdateFilter;
+   end;
    if texName=0 then InitStorage;
    BindScratch; // the level is (re)allocated: no DSA call for that
    GetGLFormat(PixelFormat,format,subFormat,internalFormat);
@@ -1433,6 +1506,11 @@ procedure TGLTexture.Upload(mipLevel:byte;pixelData:pointer;pitch:integer;pixelF
    {$ENDIF}
    glTexImage2D(GL_TEXTURE_2D,mipLevel,internalFormat,
      Max(realwidth shr mipLevel,1),Max(realheight shr mipLevel,1),0,format,subFormat,pixelData);
+   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,mipmaps);
+   if (mipLevel=0) and HasFlag(tfAutoMipMap) then begin
+    glGenerateMipmap(GL_TEXTURE_2D);
+    InvalidateGeneratedLevels;
+   end;
    CheckForGLError('231');
    online:=true; Bits.Clear(caps,tfDirty);
    InvalidateInternalLevel(mipLevel);
@@ -1450,6 +1528,10 @@ procedure TGLTexture.UploadPart(mipLevel:byte;x,y,width,height:integer;pixelData
   {$ENDIF}
  begin
   EnsureWritable('UploadPart');
+  if mipLevel>mipmaps then raise EWarning.Create('Invalid partial mip level: '+name);
+  if (self.pixelFormat=ipfQuad16f) and ((pixelFormat<>ipfQuad16f) or
+     (pitch mod 8<>0) or (pitch<8*width)) then
+   raise EWarning.Create('Invalid RGBA16F upload format or pitch');
   EnsureNotCompressed('UploadPart');
   ASSERT(InMainThread,'Direct upload is available in the main thread only');
   cs.Enter;
@@ -1497,6 +1579,7 @@ procedure TGLTexture.InitStorage;
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
   end;
+  if HasFlag(tfClampV) then glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
   CheckForGLError('S13');
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,mipmaps);
   CheckForGLError('S14');
@@ -1516,10 +1599,17 @@ procedure TGLTexture.InitStorage;
   UpdateFilter;
  end;
 
+procedure TGLTexture.InvalidateGeneratedLevels;
+ var level:integer;
+ begin
+  for level:=1 to mipmaps do InvalidateInternalLevel(level);
+ end;
+
 procedure TGLTexture.InvalidateInternalLevel(mipLevel: integer);
  begin
-  SetLength(realData[0],0); // destroy internal storage
-  realDataObsolete[0]:=true;
+  SetLength(realData[mipLevel],0);
+  realDataObsolete[mipLevel]:=true;
+  dCount[mipLevel]:=0;
  end;
 
 function TGLTexture.IsBound(stage:integer):boolean;
@@ -1622,6 +1712,7 @@ procedure TGLTexture.UploadInternalData;
     glGenerateMipmap(GL_TEXTURE_2D);
   end;
   {$ENDIF}
+  if HasFlag(tfAutoMipMap) then InvalidateGeneratedLevels;
   online:=true; Bits.Clear(caps,tfDirty);
   finally
    cs.Leave;
@@ -1748,6 +1839,14 @@ var
 begin
  ASSERT((width>0) AND (height>0),'Zero width or height: '+name);
  ASSERT((pixFmt<>ipfNone) or Bits.HasAll(flags,aiDepthBuffer),'Invalid pixel format for '+name);
+ if (mipLevels<0) or (mipLevels>TGLTexture.MAX_LEVEL) or
+    (mipLevels>=Log2i(Max(width,height)+1)) then
+  raise EWarning.Create('Invalid mip count: '+name);
+ if (pixFmt=ipfQuad16f) and Bits.HasAny(flags,aiRenderTarget or aiAutoMipmap) and
+    not glFeatures.rgba16fTarget then
+  raise EWarning.Create('RGBA16F requires explicit mip data on this GPU and cannot be a render target');
+ if Bits.HasAll(flags,aiClampV) and Bits.HasAny(flags,aiClampUV or aiRenderTarget) then
+  raise EWarning.Create('aiClampV requires a wrapping 2D texture: '+name);
  if Bits.HasAll(flags,aiSRGB) and ((pixFmt<>ipfARGB) or
      not Bits.HasAll(flags,aiTexture) or Bits.HasAny(flags,aiRenderTarget or aiSysMem)) then
   raise EWarning.Create('sRGB requires a standalone ipfARGB texture: '+name);
@@ -1789,6 +1888,7 @@ begin
  end else
   tex.name:=name;
  tex.PixelFormat:=PixFmt;
+ if Bits.HasAll(flags,aiClampV) then Bits.SetFlag(tex.caps,tfClampV);
  if Bits.HasAll(flags,aiSRGB) then Bits.SetFlag(tex.caps,tfSRGB);
  tex.online:=false;
  Bits.SetFlag(tex.caps,tfDirty);
@@ -1812,9 +1912,7 @@ begin
   Bits.SetFlag(tex.caps,tfDirectAccess); // Can be locked
   if Bits.HasAll(flags,aiClampUV) then
    Bits.SetFlag(tex.caps,tfClamped);
-  // Mip-maps -> enable automatic generation.
-  // Compressed textures are excluded: glGenerateMipmap is invalid for them, and the
-  // loaders provide level 0 only (a DDS mip chain would have to be uploaded level by level)
+  // DDS supplies its own compressed levels. CopyDDSLevels fills them via Lock.
   if Bits.HasAll(flags,aiAutoMipmap) and not (pixFmt in compressedFormats) then begin
    Bits.SetFlag(tex.caps,tfAutoMipMap);
    tex.mipmaps:=Clamp(Log2i(Max(width,height)+1)-1,0,tex.MAX_LEVEL); // floor(log2): an NPOT chain ends at 1 pixel
