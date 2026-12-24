@@ -50,7 +50,7 @@ interface
     textVB:TVertexBuffer;
     textIB:TIndexBuffer;
 
-    textCache:TTexture; // texture with cached glyphs (textCacheWidth x 512, or another for new glyph cache structure)
+    textCache:TTexture; // atlas owned by this render thread
 
     // Buffer for alternate text rendering
     textBufferBitmap:pointer;
@@ -111,7 +111,7 @@ interface
   private
    fonts:array of TObject;
    procedure EnsureThreadState;
-   procedure CreateTextCache;
+   procedure CreateTextCache(atlasWidth,atlasHeight:integer);
    procedure FlushTextCache;
    function GetFontObject(font:TFontHandle):TObject;
    // Text output and metrics in the pixels of the font handle (no ratio applied)
@@ -125,7 +125,7 @@ interface
 
  var
   maxGlyphBufferCount:integer=1000;
-  // Default width (or height) for modern text cache (must be 512, 1024 or 2048)
+  // Initial dimensions per render thread (512, 1024 or 2048).
   textCacheWidth:integer=512;
   textCacheHeight:integer=512;
 
@@ -212,7 +212,7 @@ type
  end;
 
  threadvar
-  glyphCache,altGlyphCache:TGlyphCache;
+  glyphCache,altGlyphCache:TDynamicGlyphCache;
 
 procedure DefaultTextLinkStyle(link:cardinal;var sUnderline:boolean;var col:cardinal);
  begin
@@ -761,33 +761,44 @@ begin
   inherited;
  end;
 
-procedure TTextDrawer.CreateTextCache;
+procedure TTextDrawer.CreateTextCache(atlasWidth,atlasHeight:integer);
  var
-  i,w:integer;
+  w:integer;
   format:TImagePixelFormat;
-begin
-  EnsureThreadState;
-  // Adjust text cache texture size
-  i:=round(gfx.target.width*gfx.target.height*sqr(gfx.target.pixelRatio)); // screen pixels
-  if i>2500000 then textCacheHeight:=Max(textCacheHeight,1024);
-  if i>3500000 then textCacheWidth:=Max(textCacheWidth,1024);
-  //if i>5500000 then textCacheHeight:=Max(textCacheHeight,2048);
-   {$IF TXT_TEXTURE_8BIT}
-   format:=ipfA8;
-   {$ELSE}
-   format:=ipfARGB;
-   {$ENDIF}
-  textCache:=AllocImage(textCacheWidth,textCacheHeight,format,aiTexture or aiThreadLocal,'textCache');
-  // DEBUG: opaque magenta, so any atlas area a glyph shows without having written it is easy to spot
-  if format=ipfARGB then textCache.Clear({$IFDEF DEBUG}$FFFF00FF{$ELSE}$808080{$ENDIF});
-  Log.Msg('TextCache: %d x %d, %s',[textCacheWidth,textCacheHeight,PixFmt2Str(format)]);
-
-  w:=textCacheWidth div 8+textCacheWidth div 16;
-  if glyphCache=nil then glyphCache:=TDynamicGlyphCache.Create(textCacheWidth-w,textCacheHeight);
-  if altGlyphCache=nil then begin
-   altGlyphCache:=TDynamicGlyphCache.Create(w,textCacheHeight);
-   altGlyphCache.relX:=textCacheWidth-w;
+  atlas:TTexture;
+  main,dynamicCache:TDynamicGlyphCache;
+ begin
+  {$IF TXT_TEXTURE_8BIT}
+  format:=ipfA8;
+  {$ELSE}
+  format:=ipfARGB;
+  {$ENDIF}
+  // Prepare both indices before replacing the texture. A failed growth can
+  // still reuse the current atlas after evicting its oldest bands.
+  // Even the transient region must accept one full-width cell.
+  w:=Max(GLYPH_MAX_CELL_WIDTH,atlasWidth*3 div 16);
+  main:=nil;
+  dynamicCache:=nil;
+  atlas:=nil;
+  try
+   main:=TDynamicGlyphCache.Create(atlasWidth-w,atlasHeight);
+   dynamicCache:=TDynamicGlyphCache.Create(w,atlasHeight);
+   dynamicCache.relX:=atlasWidth-w;
+   atlas:=AllocImage(atlasWidth,atlasHeight,format,aiTexture or aiThreadLocal,'_textCache');
+   if format=ipfARGB then atlas.Clear({$IFDEF DEBUG}$FFFF00FF{$ELSE}$808080{$ENDIF});
+  except
+   main.Free;
+   dynamicCache.Free;
+   FreeImage(atlas);
+   raise;
   end;
+  FreeImage(textCache);
+  glyphCache.Free;
+  altGlyphCache.Free;
+  textCache:=atlas;
+  glyphCache:=main;
+  altGlyphCache:=dynamicCache;
+  Log.Msg('TextCache: %d x %d, %s',[atlasWidth,atlasHeight,PixFmt2Str(format)]);
  end;
 
 procedure TTextDrawer.EndBlock;
@@ -1197,7 +1208,9 @@ var
  link:cardinal;
  linkStart:integer; // x position for link rect
  queryX,queryY:integer;
- activeGlyphCache:TGlyphCache;
+ activeGlyphCache:TDynamicGlyphCache;
+ outVertex:PVertex;
+ glyphCount:integer;
  pm:TPenMetrics; // pen steps: the same as in the metrics
 
  // For complex text
@@ -1495,6 +1508,45 @@ var
    end;
   end;
 
+ procedure PublishRows;
+  var
+   i:integer;
+  begin
+   for i:=1 to updCount do textCache.AddDirtyRect(updList[i]);
+   updCount:=0;
+  end;
+
+ // Submit every UV referencing the old atlas before freeing even one band.
+ // This includes earlier writes in BeginBlock and the current line prefix.
+ procedure MakeGlyphRoom(cellHeight:integer);
+  const
+   minBands=12;
+   maxSize=2048;
+  begin
+   PublishRows;
+   if textCache.IsLocked then textCache.Unlock;
+   inc(txtVertCount,4*glyphCount);
+   glyphCount:=0;
+   FlushTextCache;
+   outVertex:=@txtBuf[0];
+
+   // Few bands at exhaustion indicate large glyphs. Transient sizes in the
+   // dynamic region are expected to churn and never trigger a rebuild.
+   if (activeGlyphCache=glyphCache) and (glyphCache.BandCount<minBands) and
+      ((textCache.width<maxSize) or (textCache.height<maxSize)) then begin
+    try
+     CreateTextCache(Min(maxSize,textCache.width*2),Min(maxSize,textCache.height*2));
+     activeGlyphCache:=glyphCache;
+     stepU:=textCache.stepU*2;
+     stepV:=textCache.stepV*2;
+     exit;
+    except
+     on e:Exception do Log.Warn('TextCache growth failed: '+ExceptionMsg(e));
+    end;
+   end;
+   activeGlyphCache.MakeRoom(cellHeight);
+  end;
+
  // Allocate cache space and copy glyph image to the cache texture
  // chardata - glyph image hash
  // imageWidth,imageHeight - glyph dimension
@@ -1505,14 +1557,17 @@ var
  function AllocGlyph(chardata:cardinal;imageWidth,imageHeight,dX,dY:integer;
      glyphType:integer;data:pointer;pitch:integer):TPoint;
   var
-   i:integer;
+   i,cellWidth,cellHeight:integer;
    fl:boolean;
    r:TRect;
   begin
-   // 1 transparent pixel in padding
-   // A glyph the cache cannot take is dropped (result.x<0): the rest of the text is still drawn
+   cellWidth:=imageWidth+2+byte(boldStyle);
+   cellHeight:=imageHeight+2;
    try
-    result:=activeGlyphCache.Alloc(imageWidth+2+byte(boldStyle),imageHeight+2,dX,dY,chardata);
+    if not activeGlyphCache.TryAlloc(cellWidth,cellHeight,dX,dY,chardata,result) then begin
+     MakeGlyphRoom(cellHeight);
+     result:=activeGlyphCache.Alloc(cellWidth,cellHeight,dX,dY,chardata);
+    end;
    except
     on e:Exception do begin
      inc(glyphFailures);
@@ -1535,8 +1590,7 @@ var
      break;
     end;
    if fl then begin
-    if updCount>=High(updList) then
-     raise EWarning.Create('Too many glyph-cache update rows at once');
+    if updCount>=High(updList) then PublishRows;
     inc(updCount);
     updList[updCount]:=r;
    end;
@@ -1651,13 +1705,12 @@ var
 
  procedure BuildVertexData;
   var
-   i,cnt,idx,w:integer;
+   i,idx,w:integer;
    {$IFDEF FREETYPE}
    dx,dy,imgW,imgH,pitch:integer;
    {$ENDIF}
    px,advance:single;
    chardata:cardinal;
-   outVertex:PVertex;
    gl:TGlyphInfoRec;
    pnt:TPoint;
    {$IFDEF FREETYPE}
@@ -1675,7 +1728,7 @@ var
     fHeight:=round(RawHeight(font)*1.1);
     textMetrics[0]:=types.Rect(x,y-fHeight,x+1,y);
    end;
-   cnt:=0;
+   glyphCount:=0;
    updCount:=0;
    cmdPos:=0;
    lpCount:=0;
@@ -1683,7 +1736,6 @@ var
    dx:=0; dy:=0;
    {$ENDIF}
    try
-   activeGlyphCache.Keep;
    stepU:=textCache.stepU*2;
    stepV:=textCache.stepV*2;
    oldUL:=false; oldColor:=color; oldLink:=0;
@@ -1757,7 +1809,7 @@ var
         w:=gl.width-2;
        end;
        if pnt.x>=0 then
-        AddVertices(chardata,pnt,round(px+pm.Shift(st[i])),y,imageX,imageY,w,imageHeight,outVertex,cnt);
+        AddVertices(chardata,pnt,round(px+pm.Shift(st[i])),y,imageX,imageY,w,imageHeight,outVertex,glyphCount);
       end;
     end
     {$IFDEF FREETYPE}
@@ -1786,7 +1838,7 @@ var
      end;
      if (i=0) and not pm.IsCell(st[0]) then px:=px-dx; // remove any x-padding for the 1-st character
      if fl then
-      AddVertices(chardata,pnt,round(px+pm.Shift(st[i])),y,dX,dY,imgW,imgH,outVertex,cnt);
+      AddVertices(chardata,pnt,round(px+pm.Shift(st[i])),y,dX,dY,imgW,imgH,outVertex,glyphCount);
     end
     {$ENDIF};
    end; // FOR
@@ -1817,14 +1869,11 @@ var
     inc(lpCount);
    end;
 
-   for i:=1 to updCount do
-    textCache.AddDirtyRect(updList[i]);
-
+   PublishRows;
    finally
-    activeGlyphCache.Release;
     if textCache.IsLocked then textCache.Unlock;
    end;
-   inc(txtVertCount,4*cnt);
+   inc(txtVertCount,4*glyphCount);
   end;
 
  function DefineRectAndSetState:boolean;
@@ -1930,7 +1979,7 @@ begin // -----------------------------------------------------------
  EnsureThreadState;
  if pixelK>0 then invK:=1/pixelK else invK:=1;
  pixOfs:=0.5*invK-0.5; // pixel centers -> virtual pixel centers (0 when not scaled)
- if textCache=nil then CreateTextCache;
+ if textCache=nil then CreateTextCache(textCacheWidth,textCacheHeight);
  x:=SRound(xx); y:=SRound(yy);
  // Special value to display font cache texture
  if font=MAGIC_TEXTCACHE then begin

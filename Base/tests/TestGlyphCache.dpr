@@ -167,8 +167,33 @@ begin
   EndTest;
 end;
 
+procedure TestBandPressure;
+var
+  c:TDynamicGlyphCache;
+  p:TPoint;
+  i:integer;
+begin
+  StartTest('GlyphCache.BandPressure');
+  c:=TDynamicGlyphCache.Create(416,512);
+  try
+    // A roomy 59px band suggests 74px for the next band, but only 65 remain.
+    for i:=1 to 6 do c.Alloc(125,194,0,0,i);
+    c.Alloc(60,59,0,0,7);
+    Check(c.TryAlloc(42,65,0,0,8,p) and (p.y=447),'use actual height at the atlas edge');
+    Check(c.BandCount=4,'four active bands');
+    Check(not c.TryAlloc(80,90,0,0,9,p),'report pressure without evicting');
+    Check(c.Find(1).x>=0,'pending glyph survives failed allocation');
+    c.MakeRoom(90);
+    Check((c.Find(1).x<0) and (c.Find(4).x>=0),'evict only the oldest band');
+    Check(c.TryAlloc(80,90,0,0,9,p) and (p.y=0),'wrap into freed rows');
+  finally
+    c.Free;
+  end;
+  EndTest;
+end;
+
 // Large glyphs (as TextDraw allows: top up to ~127 px, plus descent) mixed with small text,
-// a new set every frame. TextDraw calls Keep before each string, and Keep must leave room
+// a new set every frame. The explicit Keep API must leave room
 // for a band of the largest glyph, so a string of such glyphs fitting one band always fits
 procedure TestLargeGlyphs;
 var
@@ -210,6 +235,7 @@ begin
     TestEvictionCycle;
     TestReallocAfterEvict;
     TestCapacityErrors;
+    TestBandPressure;
     TestLargeGlyphs;
 
     writeln;

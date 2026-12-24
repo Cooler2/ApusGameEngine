@@ -11,8 +11,8 @@ interface
  uses types,Apus.HashMaps,Apus.Conv,Apus.Log;
 
 const
- // Free rows that Keep maintains at least (if the atlas allows): room for a band of the largest
- // glyph a TGlyphRec can describe - its top up to 127 px above the cursor point, plus the
+ // Free rows reserved by explicit Keep calls (if the atlas allows): room for a band of the largest
+ // expected glyph - its top up to 127 px above the cursor point, plus the
  // descent and padding. Fonts are expected to be limited accordingly (see TextDraw.GetFont).
  GLYPH_KEEP_MIN_ROWS = 168;
  // Widest item (glyph cell incl. padding) Alloc accepts: users unpack a cell row into a buffer of this size
@@ -57,14 +57,8 @@ type
  // HOW IT WORKS: the whole space (512x512 to 2048x2048) is a cache of caches, i.e. a set of bands, where each band
  // works as a separate cache. Key property: items are only appended to the end of a band; if there is not enough room
  // a new band is allocated, and deletion happens only by whole bands.
- // That is why Keep() ensures a sizable part of the cache stays free, so that bands with needed items are not deleted.
- // Items are limited to GLYPH_MAX_CELL_WIDTH x 255 (packed metadata); an item must also fit the
- // dimensions of this cache region. Atlas exhaustion means that no contiguous
- // horizontal band remains for the requested item height.
- // KNOWN ISSUE: Keep() frees old bands eagerly by FIFO, so a glyph still needed this frame can be evicted while
- // new ones are added (only the 25% headroom guards against it - not a hard guarantee; harmless in practice).
- // FIX IDEA: track a per-band lastUsed timestamp (bump on Alloc/Find-hit) and free lazily from Alloc, never
- // touching bands used since the Keep() barrier.
+ // TryAlloc never evicts. The renderer submits outstanding draws before calling MakeRoom,
+ // so glyphs referenced by queued vertices stay valid across strings and within a line.
  TDynamicGlyphCache=class(TGlyphCache)
   constructor Create(width,height:integer);
   destructor Destroy; override;
@@ -72,6 +66,10 @@ type
   function Find(chardata:cardinal):TGlyphInfoRec; override;
   // allocates a block of the given size for the char and returns its position
   function Alloc(width,height,dx,dy:integer;chardata:cardinal):TPoint; override;
+  // False only for lack of space. Invalid cells still raise an exception.
+  function TryAlloc(width,height,dx,dy:integer;chardata:cardinal;out pos:TPoint):boolean;
+  // Evicts whole bands until a contiguous band of the given height fits.
+  procedure MakeRoom(height:integer);
   // Keep all blocks found from this moment from deletion
   procedure Keep; override;
   // Allow further deletion of any blocks
@@ -80,10 +78,11 @@ type
   function Usage:single;
  private
   aWidth,aHeight:integer; // total cache space size
-  freeMin,freeMax:integer; // free area bounds (freeMax may exceed aHeight, meaning a wrapped/discontiguous area)
+  freeMin,freeMax:integer; // free interval [freeMin,freeMax), possibly wrapping around aHeight
   // Bands (list)
   bands:array[0..99] of TBandData;
-  bCount:integer;
+  bCount,activeBands:integer;
+  evictedBands:int64;
   firstBand,lastBand:integer;
   // Glyph index: chardata -> compact record
   index:THashMapNum<TGlyphRec>;
@@ -92,6 +91,8 @@ type
   function CreateNewBand(height:integer):integer;
   procedure FreeOldBand;
   function GetState:string;
+ public
+  property BandCount:integer read activeBands;
  end;
 
 implementation
@@ -101,6 +102,13 @@ implementation
 
 function TDynamicGlyphCache.Alloc(width, height,dx,dy: integer;
   chardata: cardinal): TPoint;
+begin
+ if not TryAlloc(width,height,dx,dy,chardata,result) then
+  raise EWarning.CreateFmt('GlyphCache atlas exhausted: cannot place %dx%d in %dx%d. State: %s',
+    [width,height,aWidth,aHeight,GetState]);
+end;
+
+function TDynamicGlyphCache.TryAlloc(width,height,dx,dy:integer;chardata:cardinal;out pos:TPoint):boolean;
 var
  i,best,bandHeight,spareHeight:integer;
  rec:TGlyphRec;
@@ -130,27 +138,22 @@ begin
      (bands[i].height>bandHeight) then bandHeight:=bands[i].height;
   i:=bands[i].next;
  end;
- // 2 cases when we should create a new band:
- // a) there is no suitable band
+ // Prefer a tighter band only when there is plenty of space for one.
+ if (best>=0) and (activeBands<length(bands)) and
+    (spareHeight>1+(bands[best].height shr 2)) and CanCreateBand(height*3) then
+  best:=-1;
  if best<0 then begin
-  // a band should be at least 25% taller than an existing reasonably free band
+  if (activeBands=length(bands)) or not CanCreateBand(height) then exit(false);
+  // Extra height reduces fragmentation, but must never reject a cell that fits.
   bandHeight:=Max(height,Min(bandHeight+1+bandHeight div 4,KeepRows));
+  if not CanCreateBand(bandHeight) then bandHeight:=height;
+  best:=CreateNewBand(bandHeight);
  end;
- // b) suitable band is too high and we have much free space -> create a more suitable band
- if (best>=0) and
-    (spareHeight>1+bands[best].height shr 2) and
-    CanCreateBand(height*3) then begin
-  best:=-1; // here we should avoid creating bands that are only slightly taller than the existing ones
-  bandHeight:=Max(height,Min(bandHeight+1+bandHeight div 4,KeepRows));
- end;
- // New band required?
- if best<0 then
-   best:=CreateNewBand(bandHeight);
  // Add item
- result.y:=bands[best].y;
- result.x:=aWidth-bands[best].freeSpace;
+ pos.y:=bands[best].y;
+ pos.x:=aWidth-bands[best].freeSpace;
  dec(bands[best].freeSpace,width);
- rec.x:=result.x; rec.y:=result.y;
+ rec.x:=pos.x; rec.y:=pos.y;
  rec.w:=width; rec.h:=height;
  rec.dx:=dx; rec.dy:=dy;
  index.Put(chardata,rec);
@@ -159,8 +162,9 @@ begin
   SetLength(bands[best].keys,Max(16,length(bands[best].keys)*2));
  bands[best].keys[bands[best].keyCount]:=chardata;
  inc(bands[best].keyCount);
- inc(result.x,relX);
- inc(result.y,relY);
+ inc(pos.x,relX);
+ inc(pos.y,relY);
+ result:=true;
  except
    on e:Exception do
     raise EWarning.Create('GlyphCache.Alloc(%d,%d) failed: %s',
@@ -173,7 +177,7 @@ begin
  aWidth:=width;
  aHeight:=height;
  freeMin:=0;
- freeMax:=height-1;
+ freeMax:=height;
  index.Init(512); // seed only; the map auto-resizes as more glyphs are cached
  bCount:=0;
  firstBand:=-1; lastBand:=-1;
@@ -183,6 +187,8 @@ end;
 
 destructor TDynamicGlyphCache.Destroy;
 begin
+ if evictedBands>0 then
+  Log.Msg('GlyphCache %dx%d: %d bands evicted',[aWidth,aHeight,evictedBands]);
  inherited;
 end;
 
@@ -212,8 +218,13 @@ end;
 
 procedure TDynamicGlyphCache.Keep;
 begin
- // a contiguous run is needed: the free ring may be split at the atlas edge
- while not CanCreateBand(KeepRows) and (firstBand>=0) do FreeOldBand;
+ MakeRoom(KeepRows);
+end;
+
+procedure TDynamicGlyphCache.MakeRoom(height:integer);
+begin
+ if (height<=0) or (height>aHeight) then raise EWarning.Create('Invalid glyph band height');
+ while (activeBands=length(bands)) or not CanCreateBand(height) do FreeOldBand;
 end;
 
 procedure TDynamicGlyphCache.Release;
@@ -226,7 +237,8 @@ var
  i:integer;
 begin
  ASSERT(firstBand>=0);
- Log.Msg('GlyphCache: free band %d-%d',[freeMin,freeMax]);
+ dec(activeBands);
+ inc(evictedBands);
  // Remove all glyphs that belong to this band
  for i:=0 to bands[firstBand].keyCount-1 do
   index.Remove(bands[firstBand].keys[i]);
@@ -240,7 +252,7 @@ begin
   lastBand:=-1; // otherwise the next band would be linked after the deleted one
   freeMin:=0; freeMax:=aHeight;
  end else begin
-  freeMax:=bands[firstband].y-1;
+  freeMax:=bands[firstband].y;
   if freeMax<freeMin then inc(freeMax,aHeight);
  end;
 end;
@@ -258,16 +270,9 @@ function TDynamicGlyphCache.CreateNewBand(height:integer):integer;
 var
  i,y,b:integer;
 begin
- // get new band position
- if (freeMin+height<=aHeight) then y:=freeMin else
-  if (aHeight+height-1<=freeMax) then y:=aHeight else
-   raise EWarning.CreateFmt(
-     'GlyphCache atlas exhausted: cannot place a %dpx band in a %dx%d atlas (free ring %d-%d). State: %s',
-     [height,aWidth,aHeight,freeMin,freeMax,GetState]);
- if freeMin+height>freeMax then
-  raise EWarning.CreateFmt(
-    'GlyphCache atlas exhausted: no contiguous space for a %dpx band in a %dx%d atlas (free ring %d-%d). State: %s',
-    [height,aWidth,aHeight,freeMin,freeMax,GetState]);
+ ASSERT(CanCreateBand(height));
+ y:=freeMin;
+ if y+height>aHeight then y:=aHeight;
  // Find free band record
  b:=-1;
  for i:=0 to bCount-1 do
@@ -283,6 +288,7 @@ begin
   b:=bCount;
   inc(bCount);
  end;
+ inc(activeBands);
  result:=b;
  // Adjust free space range
  freeMin:=y+height;
@@ -308,13 +314,7 @@ end;
 
 function TDynamicGlyphCache.CanCreateBand(height:integer):boolean;
 begin
- if freeMax<aHeight then
-  result:=(freeMax-freeMin>=height)
- else begin
-  result:=false;
-  if freeMin+height<=aHeight then result:=true;
-  if aHeight+height-1<=freeMax then result:=true;
- end;
+ result:=(freeMin+height<=Min(freeMax,aHeight)) or (aHeight+height<=freeMax);
 end;
 
 function TDynamicGlyphCache.Usage:single;

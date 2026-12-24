@@ -20,6 +20,7 @@ uses
   Apus.Engine.GameApp,
   Apus.Engine.Scene,
   Apus.Strings,
+  Apus.Engine.TextDraw,
   Apus.Engine.TextEffects;
 
 {$I ..\Base\tests\Test.inc}
@@ -64,7 +65,7 @@ begin
 end;
 
 // Text mask: glyph coverage of txt.Write at the test anchor
-function ReadMask(const st:String8;align:TTextAlignment):TPlane;
+function ReadMask(const st:String8;align:TTextAlignment;anchor:integer=TEXT_X):TPlane;
 var
   x,y:integer;
 begin
@@ -72,7 +73,7 @@ begin
   try
     gfx.target.Clear(0,-1,-1);
     gfx.target.BlendMode(blAlpha);
-    txt.Write(font,TEXT_X,TEXT_Y,$FFFFFFFF,st,align);
+    txt.Write(font,anchor,TEXT_Y,$FFFFFFFF,st,align);
     ReadTarget;
   finally
     gfx.EndPaint;
@@ -412,6 +413,68 @@ begin
   EndTest;
 end;
 
+{$IFDEF FREETYPE}
+// The dynamic partition is small enough to wrap repeatedly within a single block.
+// Its first label and the prefix of a long line must both survive reuse of their UVs.
+procedure TestAtlasPressure;
+const
+  alphabet='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+var
+  saved:TFontHandle;
+  expected,suffix:TPlane;
+  size,initialWidth,diff:integer;
+  function InkDiff(const reference:TPlane):integer;
+  var
+    x,y:integer;
+  begin
+    ReadTarget;
+    result:=0;
+    for y:=0 to H-1 do
+      for x:=0 to W-16 do
+        if abs(reference[x+y*W]*255-(Pixel(x,y) shr 24))>0.5 then inc(result);
+  end;
+begin
+  StartTest('Text atlas pressure inside BeginBlock');
+  saved:=font;
+  font:=txt.GetFont('Default',44,fsIgnoreScale+fsBold);
+  try
+    expected:=ReadMask('Soft top',taLeft);
+    suffix:=ReadMask(alphabet+' Soft top',taRight,W-20);
+    initialWidth:=TTextDrawer.textCache.width;
+    gfx.BeginPaint(rt);
+    try
+      gfx.target.Clear(0,-1,-1);
+      gfx.target.BlendMode(blAlpha);
+      txt.BeginBlock(toDontCache);
+      try
+        txt.Write(font,TEXT_X,TEXT_Y,$FFFFFFFF,'Soft top');
+        for size:=50 to 60 do
+          txt.Write(txt.GetFont('Default',size,fsIgnoreScale),W-2,TEXT_Y,$FFFFFFFF,alphabet);
+      finally
+        txt.EndBlock;
+      end;
+      diff:=InkDiff(expected);
+      Check(diff=0,Format('pending text changed in %d pixels',[diff]));
+      Check(TTextDrawer.textCache.width=initialWidth,'dynamic glyphs grew the atlas');
+      gfx.target.Clear(0,-1,-1);
+      txt.Write(font,TEXT_X,TEXT_Y,$FFFFFFFF,'Soft top             '+alphabet,taLeft,toDontCache);
+      diff:=InkDiff(expected);
+      Check(diff=0,Format('line prefix changed in %d pixels',[diff]));
+      // Right alignment puts the end of the string in view after several wraps.
+      gfx.target.Clear(0,-1,-1);
+      txt.Write(font,W-20,TEXT_Y,$FFFFFFFF,alphabet+' Soft top',taRight,toDontCache);
+      diff:=InkDiff(suffix);
+      Check(diff=0,Format('line suffix changed in %d pixels',[diff]));
+    finally
+      gfx.EndPaint;
+    end;
+  finally
+    font:=saved;
+  end;
+  EndTest;
+end;
+{$ENDIF}
+
 procedure TestBoldGlyphs;
 var
   oldFont:TFontHandle;
@@ -481,6 +544,7 @@ begin
       TestSemantics;
       TestCache;
       TestLayerSprites;
+      {$IFDEF FREETYPE}TestAtlasPressure;{$ENDIF}
       TestBoldGlyphs;
       TestOutputMetrics;
     finally
