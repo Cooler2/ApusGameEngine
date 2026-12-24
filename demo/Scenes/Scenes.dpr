@@ -6,19 +6,17 @@ uses {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   Apus.Engine.SceneEffects,Apus.Engine.Types,Apus.Engine.Style;
 
 type
-  TSceneA=class(TUIScene)
-   procedure Load; override;
-   procedure Render; override;
-  end;
-
-  TSceneB=class(TUIScene)
+  TGalleryScene=class(TUIScene)
+   speedButton,backdropButton:TUIButton;
    procedure Load; override;
    procedure Render; override;
   end;
 
   // A windowed scene is rendered above the fullscreen scene.
   TSceneW=class(TUIScene)
+   modalTitle:TUILabel;
    procedure Load; override;
+   procedure Render; override;
   end;
 
   TScenesApp=class(TGameApplication)
@@ -26,107 +24,148 @@ type
    procedure CreateScenes; override;
   end;
 
+const
+  screenNames:array[TScreenTransition] of String8=(
+    'Crossfade','Dip to black','Wipe right','Wipe left','Curtain','Zoom','Rise','Turn');
+  windowIDs:array[0..17] of integer=(
+    weFade,weLift,weDrop,weGlide,weFocus,weReveal,
+    weScale,weStretch,weTV,weReverseTV,weFromBottom,weFromTop,
+    weFromLeft,weFromRight,weSoftBottom,weSoftTop,weSoftLeft,weSoftRight);
+  windowNames:array[0..17] of String8=(
+    'Fade','Lift','Drop','Glide','Focus','Reveal',
+    'Scale','Stretch','TV','Reverse TV','From bottom','From top',
+    'From left','From right','Soft bottom','Soft top','Soft left','Soft right');
+  speeds:array[boolean] of String8=('Speed   1x','Speed   0.25x');
+  backdrops:array[boolean] of String8=('Shadow','Blur');
+
 var
   application:TScenesApp;
-  blurEffect:TBlurEffect;
-  titleFont,bodyFont,letterFont:cardinal;
+  titleFont,bodyFont,sceneFont:cardinal;
+  slow,useBlur:boolean;
+  selectedWindow:integer;
 
 procedure TScenesApp.SetupApplication;
  begin
   inherited;
   appSetup.title:='Scenes';
   requestBackend.graphicsAPI:=gaOpenGL2;
-  windowSetup.size:=MakeSize(900,600);
+  windowSetup.size:=MakeSize(960,640);
   windowSetup.resizable:=true;
-  SetupFixedCanvas(900,600);
+  SetupFixedCanvas(960,640);
  end;
 
 procedure TScenesApp.CreateScenes;
  begin
   inherited;
   ApplyTheme('dark');
-  titleFont:=txt.GetFont('Default',18,fsBold);
+  titleFont:=txt.GetFont('Default',16,fsBold);
   bodyFont:=txt.GetFont('Default',10);
-  letterFont:=txt.GetFont('Default',64,fsBold);
-  TSceneA.Create('SceneA');
-  TSceneB.Create('SceneB');
+  sceneFont:=txt.GetFont('Default',32,fsBold);
+  TGalleryScene.Create('SceneA');
+  TGalleryScene.Create('SceneB');
   TSceneW.Create('SceneW',false);
   game.SwitchToScene('SceneA');
  end;
 
 procedure EventHandler(event:TEventStr;tag:TTag);
  var
-  e:TEventStr;
+  e,arg:TEventStr;
   scene:TUIScene;
+  nextScene,background:TGameScene;
+  index,duration:integer;
  begin
   if not EventOfClass(event,'Logic',e) then exit;
   scene:=TUIScene(game.GetScene('SceneW'));
-  if SameText(e,'SwitchToSceneA') then
-   TTransitionEffect.Create(game.GetScene('SceneA'),500)
-  else if SameText(e,'SwitchToSceneB') then
-   TTransitionEffect.Create(game.GetScene('SceneB'),500)
-  else if SameText(e,'ShowWindowWithShadow') then begin
+  background:=game.TopmostVisibleScene(true);
+  duration:=360;
+  if slow then duration:=duration*4;
+  if SameText(e,'CloseWindow') then begin
+   TShowWindowEffect.Create(scene,duration,sweHide,windowIDs[selectedWindow]);
+   if background.effect is TBlurEffect then TBlurEffect(background.effect).Remove(duration);
+  end else if SameText(e,'Speed') then slow:=not slow
+  else if SameText(e,'Backdrop') then useBlur:=not useBlur
+  else if SameText(e,'AskExit') then
+   application.Ask('Close the scenes demo?','Engine\Cmd\Exit','')
+  else if EventOfClass(e,'Screen',arg) then begin
+   index:=StrToIntDef(arg,-1);
+   if (index<0) or (index>ord(high(screenNames))) then exit;
+   if background=game.GetScene('SceneA') then
+    nextScene:=game.GetScene('SceneB')
+   else nextScene:=game.GetScene('SceneA');
+   TTransitionEffect.Create(nextScene,duration*3 div 2,TScreenTransition(index));
+  end else if EventOfClass(e,'Window',arg) then begin
    if scene.IsActive then exit;
-   scene.shadowColor:=$A0000000;
-   TShowWindowEffect.Create(scene,400,sweShowModal,1);
-  end else if SameText(e,'ShowWindowWithBlur') then begin
-   if scene.IsActive then exit;
-   scene.shadowColor:=0;
-   blurEffect:=TBlurEffect.Create(game.TopmostVisibleScene,0.3,400,$202020,$404040);
-   TShowWindowEffect.Create(scene,400,sweShowModal,4);
-  end else if SameText(e,'CloseWindow') then begin
-   TShowWindowEffect.Create(scene,400,sweHide,2);
-   if blurEffect<>nil then blurEffect.Remove(400);
-   blurEffect:=nil;
-  end else if SameText(e,'AskExit') then
-   application.Ask('Close the scenes demo?','Engine\Cmd\Exit','');
+   index:=StrToIntDef(arg,-1);
+   if (index<0) or (index>high(windowIDs)) then exit;
+   selectedWindow:=index;
+   scene.shadowColor:=$90000000;
+   if useBlur then begin
+    scene.shadowColor:=0;
+    TBlurEffect.Create(background,0.3,duration,$202020,$404040);
+   end;
+   TShowWindowEffect.Create(scene,duration,sweShowModal,windowIDs[selectedWindow]);
+  end;
  end;
 
-// Each button emits a UI signal, linked to a logic signal by name.
-procedure AddButton(parent:TUIElement;y:integer;const name,caption,event:String8);
- begin
-  TUIButton.Create(244,38,parent,name).Setup(caption).SetPos(44,y).styleInfo:=
-   'fill:#2D465D; border-color:#47657F; border-width:1; radius:6; inner-fill:0; inner-border-color:0';
-  Link('UI\'+name+'\OnClick','Logic\'+event);
- end;
-
-procedure DrawPage(const letter,title,description:String8;bg,accent:cardinal);
+procedure TGalleryScene.Load;
  var
+  kind:TScreenTransition;
   i:integer;
+  function Button(x,y,w:integer;const caption,event:String8):TUIButton;
+  var
+   id:String8;
+  begin
+   id:=name+'\'+event;
+   result:=TUIButton.Create(w,38,UI,id).Setup(caption);
+   result.SetPos(x,y);
+   result.styleInfo:='fill:#25364A; border-color:#40536B; border-width:1; radius:7; inner-fill:0; inner-border-color:0';
+   Link('UI\'+id+'\OnClick','Logic\'+event);
+  end;
  begin
-  gfx.target.Clear(bg);
-  draw.FillRRect(24,24,876,576,$FF172536,16);
-  draw.FillRRect(342,46,854,554,accent,12);
-  for i:=0 to 8 do
-   draw.RRect(370+i*24,72+i*24,826-i*24,528-i*24,$38FFFFFF,10);
-  draw.FillRRect(500,202,696,398,$D0172536,24);
-  txt.Write(letterFont,598,256,$FFFFFFFF,letter,taCenter,toAddBaseline);
-  txt.Write(titleFont,44,60,$FFF4F7FC,title,taLeft,toAddBaseline);
-  txt.Write(bodyFont,44,109,$FFB4C7D9,description,taLeft,toAddBaseline);
+  for kind:=low(screenNames) to high(screenNames) do begin
+   i:=ord(kind);
+   Button(36+i mod 2*164,286+i div 2*48,154,screenNames[kind],'Screen\'+IntToStr(i));
+  end;
+  for i:=0 to high(windowIDs) do
+   Button(402+i mod 3*177,286+i div 3*48,167,windowNames[i],'Window\'+IntToStr(i));
+  speedButton:=Button(36,526,154,speeds[slow],'Speed');
+  backdropButton:=Button(757,225,167,backdrops[useBlur],'Backdrop');
+  Button(200,526,154,'Exit...','AskExit');
  end;
 
-procedure TSceneA.Load;
+procedure TGalleryScene.Render;
+ var
+  dawn:boolean;
+  procedure Ridge(x,y,width:integer;color:cardinal);
+  begin
+   draw.FillTriangle(x-width,205,x,y,x+width,205,color,color,color);
+  end;
  begin
-  AddButton(UI,176,'SceneA\Btn1','Switch to scene B','SwitchToSceneB');
-  AddButton(UI,234,'SceneA\BtnShow1','Modal with shadow','ShowWindowWithShadow');
-  AddButton(UI,292,'SceneA\BtnShow2','Modal with blur','ShowWindowWithBlur');
-  AddButton(UI,510,'SceneA\BtnAsk','Exit...','AskExit');
- end;
-
-procedure TSceneA.Render;
- begin
-  DrawPage('A','Scene A','Switch scenes or open a modal.',$FF101B2A,$FF236F71);
-  inherited;
- end;
-
-procedure TSceneB.Load;
- begin
-  AddButton(UI,176,'SceneB\Btn1','Back to scene A','SwitchToSceneA');
- end;
-
-procedure TSceneB.Render;
- begin
-  DrawPage('B','Scene B','A separate fullscreen scene.',$FF161B32,$FF4B4884);
+  dawn:=name='SceneA';
+  if dawn then begin
+   gfx.target.Clear($FF111E2B);
+   draw.FillGradRect(0,0,959,204,$FF226775,$FFFFBD88,true);
+   draw.FillRRect(642,55,734,147,$FFFFE5AA,46,24);
+   Ridge(552,93,260,$FF55848A);
+   Ridge(847,51,290,$FF346570);
+   Ridge(752,139,220,$FF224754);
+   Ridge(362,123,340,$FF183947);
+  end else begin
+   gfx.target.Clear($FF1C1B30);
+   draw.FillGradRect(0,0,959,204,$FF292E60,$FFAF849F,true);
+   draw.FillRRect(487,38,555,106,$FFE2E5FF,34,24);
+   Ridge(760,95,320,$FF685F8A);
+   Ridge(365,73,340,$FF41446D);
+   Ridge(591,146,295,$FF303359);
+   Ridge(919,86,280,$FF242949);
+  end;
+  if dawn then txt.Write(sceneFont,36,49,$FFFFFFFF,'Scene A',taLeft,toAddBaseline)
+   else txt.Write(sceneFont,36,49,$FFFFFFFF,'Scene B',taLeft,toAddBaseline);
+  txt.Write(titleFont,36,230,$FFF4F7FC,'Fullscreen',taLeft,toAddBaseline);
+  txt.Write(titleFont,402,230,$FFF4F7FC,'Modal window',taLeft,toAddBaseline);
+  txt.Write(bodyFont,36,594,$FFB4C7D9,'Choose a transition to switch scenes or open a window. Close the window to play it in reverse.',taLeft,toAddBaseline);
+  speedButton.caption:=speeds[slow];
+  backdropButton.caption:=backdrops[useBlur];
   inherited;
  end;
 
@@ -141,15 +180,28 @@ procedure TSceneW.Load;
   // Opaque elements define the window area used by scene effects.
   panel.shape:=shapeFull;
   panel.styleInfo:='fill:#F5283C50; border-color:#FF92AFC6; border-width:1; radius:12';
-  label1:=TUILabel.Create(318,36,panel).Centered('Modal window');
-  label1.SetPos(16,18);
-  label1.styleInfo:='font-size:14; font-weight:bold; color:#FFF4F7FC';
+  modalTitle:=TUILabel.Create(318,36,panel).Centered(windowNames[selectedWindow]);
+  modalTitle.SetPos(16,18);
+  modalTitle.styleInfo:='font-size:14; font-weight:bold; color:#FFF4F7FC';
   label1:=TUILabel.Create(318,28,panel).Centered('The scene below cannot receive input.');
   label1.SetPos(16,70);
   label1.styleInfo:='color:#FFB4C7D9';
   TUIButton.Create(122,38,panel,'SceneW\Btn1').Setup('Close').
    SetPos(panel.clientWidth/2,144,pivotCenter);
   Link('UI\SceneW\Btn1\OnClick','Logic\CloseWindow');
+ end;
+
+procedure TSceneW.Render;
+ var
+  bounds:TRect;
+ begin
+  // The rounded panel leaves transparent corners in the transition buffer.
+  bounds:=GetArea;
+  BackgroundRenderBegin;
+  draw.FillRect(bounds.Left,bounds.Top,bounds.Right-1,bounds.Bottom-1,$00000000);
+  BackgroundRenderEnd;
+  modalTitle.caption:=windowNames[selectedWindow];
+  inherited;
  end;
 
 begin

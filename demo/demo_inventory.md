@@ -12,7 +12,7 @@ Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh
 |---|---|
 | [ProjectTemplate](ProjectTemplate) | Minimal application skeleton with an Exit button; starting point for a new project. |
 | [HelloEngine](HelloEngine) | First interactive example: scene setup, sprite, drawing, text, buttons and optional audio. |
-| [Scenes](Scenes) | Signal-driven scene transitions, modal window scenes with shadow and blur. |
+| [Scenes](Scenes) | Interactive gallery of fullscreen transitions and reversible modal effects, with shadow, blur and slow playback. |
 | [Tweenings](Tweenings) | Easing curve comparison, scalar and vector tweens, smooth retargeting. |
 | [Draw2D](Draw2D) | Drawing primitives, fills and gradients, textures and image helpers, particles, nine-patch, clipping and blending. |
 | [TextDemo](TextDemo) | Text rendering and layout, bitmap/vector fonts, Unicode, SML, metrics, links, cache, effects and fit/wrap. |

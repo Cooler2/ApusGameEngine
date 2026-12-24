@@ -33,27 +33,45 @@ type
   procedure DoFinish; override;
  end;
 
- // Simple fade effect
+ // The incoming scene is composited over the current scene.
+ TScreenTransition=(stFade,stDipToBlack,stWipeRight,stWipeLeft,stCurtain,
+                    stZoom,stRise,stTurn);
  TTransitionEffect=class(TSwitchScreenEffect)
+  constructor Create(scene:TGameScene;totalTime:integer;kind:TScreenTransition=stFade);
   procedure DrawScene; override;
+ private
+  transition:TScreenTransition;
+  procedure Composite(wnd:TWindow;progress:single);
  end;
 
- // Fade effect with rotation and scaling
- // the scene starts approaching and rotating while losing transparency
- TRotScaleEffect=class(TSwitchScreenEffect)
+ // Two-scene form for callers switching from the current scene to nextScene.
+ TRotScaleEffect=class(TTransitionEffect)
   newscene:TGameScene;
   constructor Create(scene,nextScene:TGameScene;TotalTime:integer);
-  procedure DrawScene; override;
-  destructor Destroy; override;
-  procedure Initialize; override;
- protected
-  procedure DoFinish; override;
- private
-  buffer,prevbuf:TTexture;
-  initialized,DontPlay:boolean;
-  procedure UpdateBuffers; // keep both buffers as the owner window renders
  end;
 
+const
+ // Stable IDs accepted by TShowWindowEffect for both show and hide.
+ weFade=1;
+ weTV=2;
+ weReverseTV=3;
+ weFromBottom=4;
+ weFromTop=5;
+ weFromLeft=6;
+ weFromRight=7;
+ weSoftBottom=8;
+ weSoftTop=9;
+ weSoftLeft=10;
+ weSoftRight=11;
+ weScale=22;
+ weStretch=23;
+ weLift=24;
+ weDrop=25;
+ weGlide=26;
+ weFocus=27;
+ weReveal=28;
+
+type
  // Show mode of a window scene (the scene must be a UI scene)
  TShowMode=(sweShow,       // just show
             sweShowModal,  // show and make the window modal
@@ -86,7 +104,7 @@ type
   savedSceneStatus:TSceneStatus;
   restored:boolean; // scene state handed back
   procedure UpdateBuffer(wnd:TWindow);
-  procedure DrawBuffer(x1,y1,x2,y2:single;color:cardinal);
+  procedure DrawBuffer(x1,y1,x2,y2:single;color:cardinal;visibleHeight:single=1);
   procedure RestoreScene;
   procedure StartPending;
  end;
@@ -257,143 +275,142 @@ end;
 
 { TTransitionEffect }
 
+constructor TTransitionEffect.Create(scene:TGameScene;totalTime:integer;kind:TScreenTransition);
+begin
+ transition:=kind;
+ inherited Create(scene,totalTime);
+end;
+
+function SmoothStep(t:single):single;
+begin
+ result:=t*t*(3-2*t);
+end;
+
+function Opacity(alpha:single):cardinal;
+begin
+ result:=cardinal(round(255*alpha)) shl 24+$808080;
+end;
+
+procedure DrawEffectQuad(buffer:TTexture;x1,y1,x2,y2,u1,v1,u2,v2:single;
+  leftColor,rightColor:cardinal);
+var
+ vertices:array[0..5] of TVertex;
+ procedure Corner(index:integer;px,py,u,v:single;color:cardinal);
+ begin
+  vertices[index].Init(px-0.5,py-0.5,0,u,v,color);
+ end;
+begin
+ // Canvas coordinates address pixel centers. Map the edges as in TexturedRect.
+ Corner(0,x1,y1,u1,v1,leftColor);
+ Corner(1,x2,y1,u2,v1,rightColor);
+ Corner(2,x2,y2,u2,v2,rightColor);
+ vertices[3]:=vertices[0];
+ vertices[4]:=vertices[2];
+ Corner(5,x1,y2,u1,v2,leftColor);
+ draw.TrgList(@vertices[0],2,buffer);
+end;
+
+procedure TTransitionEffect.Composite(wnd:TWindow;progress:single);
+var
+ w,h,t,scale,angle,motion:single;
+ // Mesh strips stay in scene UV space. Only the leading edge changes opacity.
+ procedure Strip(left,right,alphaLeft,alphaRight:single);
+ begin
+  if left>=right then exit;
+  DrawEffectQuad(buffer,left*w,0,right*w,h,left,0,right,1,Opacity(alphaLeft),Opacity(alphaRight));
+ end;
+ procedure Wipe(origin,span:single);
+ const
+  feather=0.16;
+ var
+  edge,start,stop,a,b:single;
+ begin
+  edge:=t*(1+feather);
+  start:=Max(0.0,edge-feather);
+  stop:=Min(1.0,edge);
+  a:=(edge-start)/feather;
+  b:=(edge-stop)/feather;
+  if span>0 then begin
+   Strip(origin,origin+span*start,1,1);
+   Strip(origin+span*start,origin+span*stop,a,b);
+  end else begin
+   Strip(origin+span*start,origin,1,1);
+   Strip(origin+span*stop,origin+span*start,b,a);
+  end;
+ end;
+begin
+ w:=wnd.canvasWidth;
+ h:=wnd.canvasHeight;
+ t:=SmoothStep(progress);
+ case transition of
+  stFade:DrawSceneBuffer(buffer,wnd,Opacity(progress));
+  stDipToBlack:begin
+   if progress>=0.5 then DrawSceneBuffer(buffer,wnd,$FF808080);
+   draw.FillRect(0,0,w-1,h-1,Opacity(SmoothStep(1-abs(2*progress-1))) and $FF000000);
+  end;
+  stWipeRight:Wipe(0,1);
+  stWipeLeft:Wipe(1,-1);
+  stCurtain:begin
+   Wipe(0.5,-0.5);
+   Wipe(0.5,0.5);
+  end;
+  stRise:begin
+   // Slide an opaque sheet over the dimming scene, keeping both sets of text sharp.
+   draw.FillRect(0,0,w-1,h-1,Opacity(0.55*t) and $FF000000);
+   draw.TexturedRect(0,round(h*(1-t)),wnd.canvasWidth-1,
+     round(h*(1-t))+wnd.canvasHeight-1,buffer,0,0,1,0,1,1);
+  end;
+  stZoom,stTurn:begin
+   // Dim the outgoing content before the incoming lettering becomes legible.
+   draw.FillRect(0,0,w-1,h-1,Opacity(SmoothStep(Min(1.0,progress*2))) and $FF000000);
+   motion:=sqr(1-progress);
+   angle:=0;
+   scale:=1+0.12*motion;
+   if transition=stTurn then begin
+    scale:=1-0.18*motion;
+    angle:=-0.09*motion;
+   end;
+   // Cancel RotScaled's odd-texel centering: here we align canvas edges.
+   draw.RotScaled(w/2-(buffer.width mod 2)/2,h/2-(buffer.height mod 2)/2,
+     scale*w/buffer.width,scale*h/buffer.height,angle,buffer,Opacity(t));
+  end;
+ end;
+end;
+
 procedure TTransitionEffect.DrawScene;
 var
- color:cardinal;
+ wnd:TWindow;
 begin
  inherited;
- if DontPlay then begin
-  target.Render; // no effect: show the scene as is
+ if DontPlay or (timer>=duration) then begin
+  if not done then DoFinish;
+  target.Render;
   exit;
  end;
  try
-  UpdateBuffer; // the surface may change while the effect runs
-  BeginSceneBuffer(buffer,OwnerWindow(target));
-  target.Render;
-  gfx.EndPaint;
-  color:=round(255*timer/duration);
-  {Log.Force('EffStage: '+Conv.ToStr(color));}
-  if color>255 then begin
-   color:=255;
-   done:=true;
-   prevscene.SetStatus(TSceneStatus.ssFrozen);
+  wnd:=OwnerWindow(target);
+  UpdateBuffer;
+  BeginSceneBuffer(buffer,wnd);
+  try
+   target.Render;
+  finally
+   gfx.EndPaint;
   end;
-  color:=color shl 24+$808080;
-  if buffer<>nil then
-   DrawSceneBuffer(buffer,OwnerWindow(target),color);
+  if not replaced then Composite(wnd,Max(0,timer)/duration);
  except
   on E:Exception do begin
    Log.Force('TransEff error: '+ExceptionMsg(e));
    DontPlay:=true;
   end;
  end;
- // last line
  prevtimer:=timer;
 end;
 
-{ TRotScaleEffect }
-
-constructor TRotScaleEffect.Create(scene,nextScene: TGameScene; TotalTime: integer);
-var
- o:integer;
+constructor TRotScaleEffect.Create(scene,nextScene:TGameScene;TotalTime:integer);
 begin
- initialized:=false;
- inherited Create(scene,totaltime);
- if scene.zorder<=nextscene.zorder then begin
-  o:=scene.zorder; scene.zorder:=nextscene.zorder;
-  nextscene.zorder:=o;
- end;
+ ASSERT(scene=game.TopmostVisibleScene(true));
  newscene:=nextScene;
- LockSceneInput(newscene); // before the activation below; the scene itself is locked by inherited
- buffer:=nil;
- DontPlay:=DisableEffects;
- if pfRenderTarget=ipfNone then DontPlay:=true;
- newScene.SetStatus(TSceneStatus.ssActive);
-end;
-
-destructor TRotScaleEffect.Destroy;
-begin
- FreeImage(buffer);
- FreeImage(prevbuf);
- inherited;
-end;
-
-procedure TRotScaleEffect.UpdateBuffers;
-var
- wnd:TWindow;
-begin
- wnd:=OwnerWindow(target);
- EnsureSceneBuffer(buffer,wnd,aiRenderTarget+aiTexture,'TransEffect');
- EnsureSceneBuffer(prevbuf,wnd,aiRenderTarget+aiTexture,'TransEffect2');
-end;
-
-procedure TRotScaleEffect.DoFinish;
-begin
- done:=true;
- target.SetStatus(TSceneStatus.ssFrozen);
-end;
-
-procedure TRotScaleEffect.Initialize;
-begin
- try
-  UpdateBuffers;
-  BeginSceneBuffer(prevbuf,OwnerWindow(target));
-  target.Render;
-  gfx.EndPaint;
- except
-  on e:exception do begin
-   Log.Error('ERROR: RSE initialization - '+ExceptionMsg(e));
-   dontPlay:=true;
-   duration:=1;
-  end;
- end;
- initialized:=true;
-end;
-
-procedure TRotScaleEffect.DrawScene;
-var
- t:integer;
- tex:TTexture;
-begin
- if DontPlay then begin
-  done:=true;
-  target.SetStatus(TSceneStatus.ssFrozen);
-  exit;
- end;
- try
-  if not initialized then begin
-   Initialize;
-  end;
-  t:=round(255*timer/duration);
-  if t>=255 then begin
-   done:=true;
-   target.SetStatus(TSceneStatus.ssFrozen);
-  end;
-  // buffers keep their Initialize size: prevbuf holds the only capture of the scene
-  gfx.BeginPaint(buffer);
-  try
-
-  // TODO: restore the original transition draw pass with an explicit render
-  // rect once this effect is covered by a visual regression check.
-  gfx.target.BlendMode(blMove);
-  //draw.MultiTex(0,0,w,h,@l1,$FF808080);
-  finally
-   gfx.EndPaint;
-  end;
-  gfx.target.BlendMode(blAlpha);
-
-  DrawSceneBuffer(buffer,OwnerWindow(target),$FF808080);
-
-  tex:=buffer;
-  buffer:=prevbuf;
-  prevbuf:=tex;
-
- except
-  on E:Exception do begin
-   Log.Force('RotScalEff error: '+ExceptionMsg(e));
-   DontPlay:=true;
-  end;
- end;
+ inherited Create(nextScene,totalTime,stTurn);
 end;
 
 { TShowWindowEffect }
@@ -567,22 +584,9 @@ begin
 end;
 
 // All animations use the same cropped UVs, including those with subpixel motion.
-procedure TShowWindowEffect.DrawBuffer(x1,y1,x2,y2:single;color:cardinal);
-var
- vertices:array[0..5] of TVertex;
- procedure Corner(index:integer;px,py,u,v:single);
- begin
-  vertices[index].Init(px-0.5,py-0.5,0,u,v,color);
- end;
+procedure TShowWindowEffect.DrawBuffer(x1,y1,x2,y2:single;color:cardinal;visibleHeight:single);
 begin
- // Canvas coordinates address pixel centers. Map the edges as in TexturedRect.
- Corner(0,x1,y1,u1,v1);
- Corner(1,x2,y1,u2,v1);
- Corner(2,x2,y2,u2,v2);
- vertices[3]:=vertices[0];
- vertices[4]:=vertices[2];
- Corner(5,x1,y2,u1,v2);
- draw.TrgList(@vertices[0],2,buffer);
+ DrawEffectQuad(buffer,x1,y1,x2,y2,u1,v1,u2,v1+(v2-v1)*visibleHeight,color,color);
 end;
 
 // Finish the show/hide and restore the scene shadow (once)
@@ -630,6 +634,7 @@ var
  col:cardinal;
  cx,cy,dx,dy:integer;
  scaleX,scaleY,centerX,centerY:double;
+ t,offset,inset:single;
  oldTranspBgnd,backbuffer:boolean;
  proj:TMat4d;
  wnd:TWindow;
@@ -691,12 +696,39 @@ begin
   target.shadowColor:=Color.Mix(shadow,shadow and $FFFFFF,stage);
 
  try
- if eff=1 then begin
+ if (stage=0) or (stage=255) then begin
+  if stage=255 then DrawBuffer(x,y,x+w,y+h,$FF808080);
+  exit;
+ end;
+ if eff in [weLift..weReveal] then begin
+  t:=SmoothStep(stage/255);
+  col:=Opacity(t);
+  case eff of
+   weLift,weDrop:begin
+    offset:=Min(32.0,h*0.15)*(1-t);
+    if eff=weDrop then offset:=-offset;
+    DrawBuffer(x,y+offset,x+w,y+h+offset,col);
+   end;
+   weGlide:begin
+    offset:=Min(48.0,w*0.16)*(1-t);
+    DrawBuffer(x+offset,y,x+w+offset,y+h,col);
+   end;
+   weFocus:begin
+    inset:=0.035*(1-t);
+    DrawBuffer(x+w*inset,y+h*inset,x+w-w*inset,y+h-h*inset,col);
+   end;
+   weReveal:begin
+    // Uncover the contents from the top without stretching the text.
+    DrawBuffer(x,y,x+w,y+h*t,Opacity(Min(1.0,3*t)),t);
+   end;
+  end;
+ end;
+ if eff=weFade then begin
   // Opacity change effect
   col:=cardinal(stage) shl 24+$808080;
   DrawBuffer(x,y,x+w,y+h,col);
  end;
- if eff=2 then begin
+ if eff=weTV then begin
   // "TV" effect
 //  col:=round(300-10000/(stage+34));
   col:=stage;
@@ -704,10 +736,10 @@ begin
   col:=col shl 24+$808080;
   cx:=x+w div 2; cy:=y+h div 2;
   dx:=round(w*sqrt(sin(pi*stage/512))/2);
-  dy:=round((h-4)*(1-sqrt(cos(pi*stage/512)))/2)+2;
+  dy:=round((h-4)*(1-sqrt(cos(pi*stage/510)))/2)+2;
   DrawBuffer(cx-dx,cy-dy,cx+dx,cy+dy,col);
  end;
- if eff=3 then begin
+ if eff=weReverseTV then begin
   // reverse TV (turning off)
   stage:=255-stage;
   col:=round(stage*0.9);
@@ -718,40 +750,40 @@ begin
   dx:=round(w/2+exp(2+stage/60)-7);
   DrawBuffer(cx-dx,cy-dy,cx+dx,cy+dy,col);
  end;
- if eff in [4,8] then begin
+ if eff in [weFromBottom,weSoftBottom] then begin
   // appear from the bottom
   col:=Clamp(round(stage*1.2),0,255) shl 24+$808080;
 //  dy:=round(h*spline(stage/256,0,1.2,1,0,0.6));
   dy:=round(h*spline(stage/256,0,0,1,0,0.7));
   cy:=round(36-sqr(stage-160)/256);
-  if eff>7 then cy:=round((36-sqr(stage-160)/256)/3);
+  if eff>=weSoftBottom then cy:=round((36-sqr(stage-160)/256)/3);
   DrawBuffer(x,y+h-dy-cy,x+w,y+h-cy,col);
  end;
- if eff in [5,9] then begin
+ if eff in [weFromTop,weSoftTop] then begin
   // appear from the top
   col:=Clamp(round(stage*1.2),0,255) shl 24+$808080;
   dy:=round(h*spline(stage/256,0,0,1,0,0.7));
   cy:=round(36-sqr(stage-160)/256);
-  if eff>7 then cy:=round((36-sqr(stage-160)/256)/3);
+  if eff>=weSoftBottom then cy:=round((36-sqr(stage-160)/256)/3);
   DrawBuffer(x,y+cy,x+w,y+cy+dy,col);
  end;
- if eff in [6,10] then begin
+ if eff in [weFromLeft,weSoftLeft] then begin
   // appear from the left
   col:=Clamp(round(stage*1.2),0,255) shl 24+$808080;
   dx:=round(w*spline(stage/256,0,0,1,0,0.7));
   cx:=round(36-sqr(stage-160)/256);
-  if eff>7 then cx:=round((36-sqr(stage-160)/256)/3);
+  if eff>=weSoftBottom then cx:=round((36-sqr(stage-160)/256)/3);
   DrawBuffer(x+cx,y,x+cx+dx,y+h,col);
  end;
- if eff in [7,11] then begin
+ if eff in [weFromRight,weSoftRight] then begin
   // appear from the right
   col:=Clamp(round(stage*1.2),0,255) shl 24+$808080;
   dx:=round(w*spline(stage/256,0,0,1,0,0.7));
   cx:=round(36-sqr(stage-160)/256);
-  if eff>7 then cx:=round((36-sqr(stage-160)/256)/3);
+  if eff>=weSoftBottom then cx:=round((36-sqr(stage-160)/256)/3);
   DrawBuffer(x-cx+w-dx,y,x+w-cx,y+h,col);
  end;
- if eff=22 then begin
+ if eff=weScale then begin
   // Scaling effect (not quite linear)
   col:=stage;
   if col>255 then col:=255;
@@ -762,7 +794,7 @@ begin
   DrawBuffer(centerX-scaleX*w/2,centerY-scaleY*h/2,
     centerX+scaleX*w/2,centerY+scaleY*h/2,col);
  end;
- if eff=23 then begin
+ if eff=weStretch then begin
   // Scaling effect (not quite linear)
   col:=stage;
   if col>255 then col:=255;
@@ -1028,7 +1060,7 @@ end;
 
 procedure TBaseSceneSwitcher.HideWindowScene(name:string8);
  begin
-  TShowWindowEffect.Create(game.GetScene(name) as TUIScene,250,sweHide,1); // fade
+  TShowWindowEffect.Create(game.GetScene(name) as TUIScene,250,sweHide,weFade);
  end;
 
 procedure TBaseSceneSwitcher.ShowWindowScene(name:string8;modal:boolean=true);
@@ -1037,7 +1069,7 @@ procedure TBaseSceneSwitcher.ShowWindowScene(name:string8;modal:boolean=true);
  begin
   if modal then mode:=sweShowModal
    else mode:=sweShow;
-  TShowWindowEffect.Create(game.GetScene(name) as TUIScene,250,mode,1); // fade
+  TShowWindowEffect.Create(game.GetScene(name) as TUIScene,250,mode,weFade);
  end;
 
 procedure TBaseSceneSwitcher.SwitchToScene(name:string8);
