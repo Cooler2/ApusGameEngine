@@ -56,6 +56,8 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-40 | Local GL Program Binary Cache | idea | 0% | Optional disk cache for generated GL programs. Measure repeat-launch gains and verify GLSL fallback. |
 | R-41 | Stock 3D Shading: PBR + Shader Customization | in-progress | ~55% | Stock PBR (GGX, linear color, layout-keyed variants, normal maps, cutout shadows) works on desktop GL and desktop GLES. Implemented the hooks from customization stages 1, 3 and 5 (2026-12-05): `TShaderCustomization` with `Surface`, `Coverage` (shadow follows the cut-outs), `ObjectVertex`/`WorldVertex` (shadow moves with the mesh), `UsePBR(custom)`. Left: Racing acceptance of ground and wheel materials (RQ-49), `std/*` library, mobile GLES and Delphi, variant preparation (RQ-51), point lights, instancing |
 | R-42 | Runtime Tuner for Published Variables | in-progress | implementation complete | Client acceptance, starting with Racing (RQ-53). Console and tuner UI verified in ShadowMap. |
+| R-43 | Basic HDR Support | in-progress | RGBA16F 2D available | Preserve linear radiance through stock rendering. Applications choose how to present it. |
+| R-44 | Resource System Evolution | design | audit pending | Audit ownership, loading and GPU memory. Add cubemaps and define recovery and format support. |
 
 ## GL Version Policy (locked 2026-07-03)
 
@@ -688,3 +690,27 @@ Two tiers, not a version ladder:
     - Check box, enum, slider and exact input work with live parameters. Invalid numbers or enum values keep the old value and show the reason. App updates preserve unconfirmed input.
     - Search matches names and captions. A group change or unpublishing releases the row focus.
 - Related work: R-16 (console), R-38 (UI Inspector: type-to-editor mapping), R-14 (slider, color button), R-25 (ImGUI wrapper, independent).
+
+### [R-43] Basic HDR Support
+- Status: in-progress | Priority: P2 | Area: Graphics / Render
+- Goal: Let applications render and sample linear values above 1.0 while keeping the existing display path as the default.
+- Acceptance criteria:
+  - [x] Linear RGBA16F 2D textures, authored mip chains and render targets where supported. See [Sky and HDR textures](manual/Sky.md) and `tests/TestTextureNPOT.dpr`.
+  - [ ] Document GL and GLES capabilities for sampling, filtering, mip generation, rendering and readback. Verify that precomputed HDR maps remain usable without floating-point render targets.
+  - [ ] Expose opt-in linear output for stock PBR (R-41) and panorama rendering. Preserve values above 1.0 without display clamping or sRGB encoding. Keep output selection independent of the target format.
+  - [ ] Render known values including 0.5, 1 and 4 to RGBA16F and sample them in a second pass. Switch back to default output and compare with the existing display result on GL and GLES.
+  - [ ] Verify the same behavior on RGBA16F cubemap faces once R-44 provides them.
+- Open decision: whether the engine should own a complete HDR pipeline. Applications retain control of scene exposure, tone mapping, bloom, post-processing order and UI composition.
+
+### [R-44] Resource System Evolution
+- Status: design, audit pending | Priority: P1 | Area: Assets / Resources
+- Goal: Make resource ownership, loading costs and GPU lifetime predictable across threads, windows and context changes.
+- First step: audit textures, shaders and buffers from creation to release. Trace the [file-image pipeline](manual/ch21_resource_system.md), including background preparation, upload, sharing, reload and failure paths. Record existing guarantees, measured costs and gaps before choosing API changes.
+- Scope and acceptance criteria:
+  - [ ] Document ownership of shared handles, views, CPU copies and GPU objects. Specify which thread and context may create, update and release each resource.
+  - [ ] Measure queue latency, render-thread upload time and peak CPU/GPU memory during loading and replacement. Use these results to prioritize scheduling, upload limits and memory diagnostics.
+  - [ ] Add cubemap resources and sampler binding for RGBA8 and RGBA16F. Validate all six faces, document orientation and edge filtering, and support generated or authored mip chains.
+  - [ ] Render to a selected face and mip with matching depth. Restore the previous target and viewport. Compare a labeled cube loaded from files with one captured using the documented camera axes.
+  - [ ] Evaluate KTX2 and GPU compression separately. Check format support, fallback behavior, load time and resident size before selecting formats. Preserve authored mip levels exactly.
+  - [ ] Test repeated load, reload and release cycles, cancellation, failed uploads and context recreation. Verify that live handles remain valid after failed replacement and that resource counts return to baseline after release.
+- Related work: R-35 covers in-place image reload, R-24 covers Android context recovery, R-43 covers linear HDR output, R-41 owns PBR environment reflections and R-15 covers examples.
