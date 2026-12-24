@@ -1052,33 +1052,63 @@ end;
 
 procedure TestHalf;
 var
-  h:half;
+  h,back:half;
   f:single;
+  i:integer;
+
+  procedure Encode(v:single;expected:word;const msg:string);
+  var
+    encoded:half;
+  begin
+    encoded:=v;
+    Check(encoded.value=expected,msg);
+  end;
+
+  procedure Decode(code:word;expected:cardinal;const msg:string);
+  var
+    source:half;
+    v:single;
+    bits:cardinal absolute v;
+  begin
+    source.value:=code;
+    v:=source;
+    Check(bits=expected,msg);
+  end;
+
 begin
   StartTest('half');
-  // conversion single -> half -> single
-  f:=1.0;
-  h:=f;
-  Check(Abs(single(h)-1.0)<0.01,'half(1.0)');
+  Encode(1,$3C00,'one');
+  Encode(-2.5,$C100,'negative');
+  Encode(38912,$78C0,'HDR peak after exposure adjustment');
+  Encode(65504,$7BFF,'max finite');
+  Encode(-65504,$FBFF,'negative max finite');
+  Encode(65520,$7C00,'overflow tie');
+  Encode(-311296,$FC00,'negative overflow');
+  Encode(1+1/2048,$3C00,'tie to even down');
+  Encode(1+3/2048,$3C02,'tie to even up');
+  Encode(2-1/2048,$4000,'carry to next exponent');
+  Encode(1/33554432,0,'underflow tie');
+  Encode(3/33554432,2,'subnormal tie');
+  Encode(2047/33554432,$0400,'round up to min normal');
+  Decode($8000,$80000000,'negative zero');
+  Decode($0001,$33800000,'min subnormal');
+  Decode($03FF,$387FC000,'max subnormal');
+  Decode($0400,$38800000,'min normal');
+  Decode($7BFF,$477FE000,'max finite');
+  Decode($FC00,$FF800000,'negative infinity');
+  Decode($7E00,$7FC00000,'quiet NaN');
 
-  f:=0.5;
-  h:=f;
-  Check(Abs(single(h)-0.5)<0.01,'half(0.5)');
-
-  f:=100.0;
-  h:=f;
-  Check(Abs(single(h)-100.0)<1.0,'half(100.0)');
-
-  // zero
-  f:=0.0;
-  h:=f;
-  Check(single(h)=0.0,'half(0.0)');
-
-  // negative
-  f:=-2.5;
-  h:=f;
-  Check(Abs(single(h)-(-2.5))<0.01,'half(-2.5)');
-
+  // Every binary16 value is exactly representable in binary32. A signaling
+  // NaN may become quiet during conversion.
+  for i:=0 to $FFFF do begin
+    h.value:=i;
+    f:=h;
+    back:=f;
+    if back.value=i then continue;
+    if ((i and $7FFF)>$7C00) and (back.value=(i or $0200)) then continue;
+    Check(false,'round trip $'+IntToHex(i,4));
+    break;
+  end;
   EndTest;
 end;
 

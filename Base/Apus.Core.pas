@@ -2412,29 +2412,59 @@ end;
 class operator half.Implicit(const f:single):half;
 var
   bits:cardinal absolute f;
-  mant:cardinal;
-  exp:integer;
+  mant,mag,midpoint:cardinal;
+  exp,shift:integer;
 begin
-  exp:=(bits shr 23) and $FF; // source exponent
-  exp:=Clamp(exp-127,-15,14); // clamped exponent
+  exp:=(bits shr 23) and $FF;
   mant:=bits and $7FFFFF;
-  mant:=Min((mant+1) shr 13, 1023); // rounded mantissa
-  result.value:=(exp+15) shl 10 + word(mant);
-  if integer(bits)<0 then result.value:=result.value or $8000; // sign
+  if exp>142 then begin
+    mag:=$7C00; // overflow or infinity
+    if (exp=255) and (mant<>0) then
+      mag:=mag or $0200 or (mant shr 13); // quiet NaN, keep high payload bits
+  end else if exp<102 then
+    mag:=0 // below half the smallest subnormal
+  else begin
+    if exp<113 then begin
+      // Subnormal: include the implicit leading bit and align to units of 2^-24.
+      mant:=mant or $800000;
+      shift:=126-exp;
+      mag:=0;
+    end else begin
+      shift:=13;
+      mag:=(exp-112) shl 10;
+    end;
+    // Round to nearest, ties to even. Addition carries into the exponent,
+    // including the transitions to the smallest normal and to infinity.
+    midpoint:=cardinal(1) shl (shift-1);
+    inc(mag,(mant+midpoint-1+((mant shr shift) and 1)) shr shift);
+  end;
+  result.value:=word(mag or ((bits shr 16) and $8000));
 end;
 
 class operator half.Implicit(const h:half):single;
 var
-  res:cardinal;
+  bits,mant:cardinal;
   exp:integer;
 begin
-  if h.value=0 then exit(0);
   exp:=(h.value shr 10) and $1F;
-  exp:=(exp-15)+127; // new exponent
-  res:=(h.value and $3FF) shl 13; // new mantissa
-  res:=res+(cardinal(exp) shl 23);
-  if h.value and $8000>0 then res:=res or $80000000;
-  move(res,result,4);
+  mant:=h.value and $03FF;
+  if exp=0 then begin
+    if mant<>0 then begin
+      // Normalize a subnormal before removing the leading bit.
+      exp:=113;
+      while mant<$0400 do begin
+        mant:=mant shl 1;
+        dec(exp);
+      end;
+      mant:=mant and $03FF;
+    end;
+  end else if exp=31 then begin
+    exp:=255;
+    if mant<>0 then mant:=mant or $0200;
+  end else
+    inc(exp,112); // exponent bias 15 -> 127
+  bits:=(cardinal(h.value and $8000) shl 16) or (cardinal(exp) shl 23) or (mant shl 13);
+  move(bits,result,SizeOf(bits));
 end;
 
 // =============================================================================
