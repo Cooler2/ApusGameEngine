@@ -76,12 +76,17 @@ type
   pendingDuration,pendingEffect:integer;
   buffer:TTexture;
   mode:TShowMode;
-  x,y,w,h:integer;
+  x,y,w,h:integer; // area on the canvas
   eff:integer;
+  capture:TRect; // its enclosing pixel rectangle on the render surface
+  viewW,viewH:integer;
+  u1,v1,u2,v2:single; // exact area within the capture
   initialized,dontPlay:boolean;
   shadow:cardinal;
   savedSceneStatus:TSceneStatus;
   restored:boolean; // scene state handed back
+  procedure UpdateBuffer(wnd:TWindow);
+  procedure DrawBuffer(x1,y1,x2,y2:single;color:cardinal);
   procedure RestoreScene;
   procedure StartPending;
  end;
@@ -108,6 +113,9 @@ type
  {$ENDIF}
 
  var
+  // Pixel budget per window effect texture. Zero uses the surface resolution.
+  // Halve both axes until the capture fits a positive limit (less memory, softer edges).
+  windowEffectMaxPixels:integer=0;
   disableEffects:boolean=false; // true - disable all effects
 
 implementation
@@ -512,36 +520,69 @@ begin
 end;
 
 procedure TShowWindowEffect.Initialize;
-var
- r:TRect;
 begin
  Signal('UI\onEffect\'+GetModeName(mode)+'\'+(target as TUIScene).name);
- with target as TUIScene do begin
-  r:=GetArea;
-  w:=r.right-r.left;
-  h:=r.Bottom-r.top;
-  x:=r.Left;
-  y:=r.Top;
- end;
- if w=0 then begin
-  r:=TUIScene(target).GetArea;
-  w:=r.right-r.left;
-  h:=r.Bottom-r.top;
-  x:=r.Left;
-  y:=r.Top;
- end;
- try
-  Log.Msg('WndEffect: allocating %d x %d buffer',[w,h]);
-  buffer:=AllocImage(w,h,pfRenderTargetAlpha,aiRenderTarget+aiTexture,'_WndEffect');
-  if buffer=nil then raise EError.Create('WndEffect: buffer not allocated!');
- except
-   on e:exception do begin
-    Log.Error('ERROR: eff allocation - '+ExceptionMsg(e));
-    dontPlay:=true;
-    duration:=1;
-   end;
- end;
  initialized:=true;
+end;
+
+// Crop the owner's projection, keeping the global pixel grid even when the
+// window starts between two pixels. A resize can change both scale and layout.
+procedure TShowWindowEffect.UpdateBuffer(wnd:TWindow);
+var
+ r:TRect;
+ bw,bh:integer;
+begin
+ r:=TUIScene(target).GetArea;
+ x:=r.Left;
+ y:=r.Top;
+ w:=r.Width;
+ h:=r.Height;
+ if (w<=0) or (h<=0) then raise EError.Create('WndEffect: empty window area');
+ viewW:=Max(1,wnd.surface.renderSize.cx);
+ viewH:=Max(1,wnd.surface.renderSize.cy);
+ repeat
+  capture.Left:=DivFloor(int64(x)*viewW,wnd.canvasWidth);
+  capture.Top:=DivFloor(int64(y)*viewH,wnd.canvasHeight);
+  capture.Right:=-DivFloor(-int64(r.Right)*viewW,wnd.canvasWidth);
+  capture.Bottom:=-DivFloor(-int64(r.Bottom)*viewH,wnd.canvasHeight);
+  bw:=capture.Width;
+  bh:=capture.Height;
+  if (windowEffectMaxPixels<=0) or (int64(bw)*bh<=windowEffectMaxPixels) then break;
+  if (viewW=1) and (viewH=1) then raise EError.Create('WndEffect: texture budget too small');
+  viewW:=Max(1,viewW div 2);
+  viewH:=Max(1,viewH div 2);
+ until false;
+ if (buffer=nil) or (buffer.width<>bw) or (buffer.height<>bh) then begin
+  if buffer<>nil then FreeImage(buffer);
+  Log.Msg('WndEffect: allocating %d x %d buffer',[bw,bh]);
+  buffer:=AllocImage(bw,bh,pfRenderTargetAlpha,aiRenderTarget+aiTexture+aiClampUV,'_WndEffect');
+  if buffer=nil then raise EError.Create('WndEffect: buffer not allocated!');
+ end;
+ // Only sample the exact canvas bounds. Stretching the rounded buffer back
+ // over the area would resample even a stationary fade.
+ u1:=buffer.u1+(int64(x)*viewW/wnd.canvasWidth-capture.Left)*2*buffer.stepU;
+ v1:=buffer.v1+(int64(y)*viewH/wnd.canvasHeight-capture.Top)*2*buffer.stepV;
+ u2:=buffer.u1+(int64(r.Right)*viewW/wnd.canvasWidth-capture.Left)*2*buffer.stepU;
+ v2:=buffer.v1+(int64(r.Bottom)*viewH/wnd.canvasHeight-capture.Top)*2*buffer.stepV;
+end;
+
+// All animations use the same cropped UVs, including those with subpixel motion.
+procedure TShowWindowEffect.DrawBuffer(x1,y1,x2,y2:single;color:cardinal);
+var
+ vertices:array[0..5] of TVertex;
+ procedure Corner(index:integer;px,py,u,v:single);
+ begin
+  vertices[index].Init(px-0.5,py-0.5,0,u,v,color);
+ end;
+begin
+ // Canvas coordinates address pixel centers. Map the edges as in TexturedRect.
+ Corner(0,x1,y1,u1,v1);
+ Corner(1,x2,y1,u2,v1);
+ Corner(2,x2,y2,u2,v2);
+ vertices[3]:=vertices[0];
+ vertices[4]:=vertices[2];
+ Corner(5,x1,y2,u1,v2);
+ draw.TrgList(@vertices[0],2,buffer);
 end;
 
 // Finish the show/hide and restore the scene shadow (once)
@@ -572,14 +613,26 @@ begin
  end;
 end;
 
+// An integer edge can land on a pixel center only if the reduced scale
+// has an even denominator. Only common powers of two matter.
+function HasHalfPixelEdges(pixels,units:integer):boolean;
+begin
+ while not odd(units) and not odd(pixels) do begin
+  units:=units div 2;
+  pixels:=pixels div 2;
+ end;
+ result:=not odd(units);
+end;
+
 procedure TShowWindowEffect.DrawScene;
 var
  stage:integer;
  col:cardinal;
  cx,cy,dx,dy:integer;
  scaleX,scaleY,centerX,centerY:double;
- savePos:TVec2;
- oldTranspBgnd:boolean;
+ oldTranspBgnd,backbuffer:boolean;
+ proj:TMat4d;
+ wnd:TWindow;
 begin
  if DontPlay then begin
   onDone;
@@ -587,14 +640,21 @@ begin
   exit;
  end;
  if not initialized then Initialize;
- with target as TUIScene do begin
-  savePos:=ui.position;
-  ui.position.Add(Vec2(-x,-y));  // offset scene so it's visible part starts at 0,0
- end;
  try
-  if buffer=nil then  raise EError.Create('WndEffect failure: buffer not allocated!');
+  wnd:=OwnerWindow(target);
+  UpdateBuffer(wnd);
+  backbuffer:=gfx.transform.ProjMatrix[1,1]<0;
   gfx.BeginPaint(buffer);
   try
+   gfx.target.Viewport(-capture.Left,-capture.Top,viewW,viewH,
+     wnd.canvasWidth,wnd.canvasHeight);
+   // Backbuffer Y runs opposite to texture Y. At half-pixel edges, move the
+   // projection by 1/256 pixel so both targets pick the same row.
+   if backbuffer and HasHalfPixelEdges(viewH,wnd.canvasHeight) then begin
+    proj:=gfx.transform.ProjMatrix;
+    proj[3,1]:=proj[3,1]+2/(256*viewH);
+    gfx.transform.SetProjection(proj);
+   end;
    // Keep this diagnostic clear opaque. Clearing to transparent hides incorrect alpha
    // blending in the scene. Visible violet means the background missed pixels or blended
    // with the buffer. Fix the scene via TUIScene.BackgroundRenderBegin/End.
@@ -609,12 +669,12 @@ begin
    end;
   finally
    gfx.EndPaint;
-   TUIScene(target).ui.position:=savePos;
   end;
  except
   on e:exception do begin
    dontPlay:=true;
    Log.Force('Error: SWE:D '+ExceptionMsg(e));
+   exit;
   end;
  end;
  if replaced then exit; // a new effect took the scene from inside Process/Render
@@ -634,7 +694,7 @@ begin
  if eff=1 then begin
   // Opacity change effect
   col:=cardinal(stage) shl 24+$808080;
-  draw.Image(x,y,buffer,col);
+  DrawBuffer(x,y,x+w,y+h,col);
  end;
  if eff=2 then begin
   // "TV" effect
@@ -645,7 +705,7 @@ begin
   cx:=x+w div 2; cy:=y+h div 2;
   dx:=round(w*sqrt(sin(pi*stage/512))/2);
   dy:=round((h-4)*(1-sqrt(cos(pi*stage/512)))/2)+2;
-  draw.Scaled(cx-dx,cy-dy,cx+dx,cy+dy,buffer,col);
+  DrawBuffer(cx-dx,cy-dy,cx+dx,cy+dy,col);
  end;
  if eff=3 then begin
   // reverse TV (turning off)
@@ -656,7 +716,7 @@ begin
   cx:=x+w div 2; cy:=y+h div 2;
   dy:=round(h*exp(-stage/70)/2);
   dx:=round(w/2+exp(2+stage/60)-7);
-  draw.Scaled(cx-dx,cy-dy,cx+dx,cy+dy,buffer,col);
+  DrawBuffer(cx-dx,cy-dy,cx+dx,cy+dy,col);
  end;
  if eff in [4,8] then begin
   // appear from the bottom
@@ -665,7 +725,7 @@ begin
   dy:=round(h*spline(stage/256,0,0,1,0,0.7));
   cy:=round(36-sqr(stage-160)/256);
   if eff>7 then cy:=round((36-sqr(stage-160)/256)/3);
-  draw.Scaled(x,y+h-dy-cy,x+w,y+h-cy,buffer,col);
+  DrawBuffer(x,y+h-dy-cy,x+w,y+h-cy,col);
  end;
  if eff in [5,9] then begin
   // appear from the top
@@ -673,7 +733,7 @@ begin
   dy:=round(h*spline(stage/256,0,0,1,0,0.7));
   cy:=round(36-sqr(stage-160)/256);
   if eff>7 then cy:=round((36-sqr(stage-160)/256)/3);
-  draw.Scaled(x,y+cy,x+w,y+cy+dy,buffer,col);
+  DrawBuffer(x,y+cy,x+w,y+cy+dy,col);
  end;
  if eff in [6,10] then begin
   // appear from the left
@@ -681,7 +741,7 @@ begin
   dx:=round(w*spline(stage/256,0,0,1,0,0.7));
   cx:=round(36-sqr(stage-160)/256);
   if eff>7 then cx:=round((36-sqr(stage-160)/256)/3);
-  draw.Scaled(x+cx,y,x+cx+dx,y+h,buffer,col);
+  DrawBuffer(x+cx,y,x+cx+dx,y+h,col);
  end;
  if eff in [7,11] then begin
   // appear from the right
@@ -689,29 +749,29 @@ begin
   dx:=round(w*spline(stage/256,0,0,1,0,0.7));
   cx:=round(36-sqr(stage-160)/256);
   if eff>7 then cx:=round((36-sqr(stage-160)/256)/3);
-  draw.Scaled(x-cx+w-dx,y,x+w-cx,y+h,buffer,col);
+  DrawBuffer(x-cx+w-dx,y,x+w-cx,y+h,col);
  end;
  if eff=22 then begin
   // Scaling effect (not quite linear)
   col:=stage;
   if col>255 then col:=255;
   col:=col shl 24+$808080;
-  centerX:=x+w div 2; centerY:=y+h div 2;
+  centerX:=x+w/2; centerY:=y+h/2;
   scaleX:=Spline(stage/255,0.6,0.3,1,0,0.5);
   scaleY:=scaleX;
-  draw.Scaled(centerX-scaleX*w/2,centerY-scaleY*h/2,
-    centerX+scaleX*w/2,centerY+scaleY*h/2,buffer,col);
+  DrawBuffer(centerX-scaleX*w/2,centerY-scaleY*h/2,
+    centerX+scaleX*w/2,centerY+scaleY*h/2,col);
  end;
  if eff=23 then begin
   // Scaling effect (not quite linear)
   col:=stage;
   if col>255 then col:=255;
   col:=col shl 24+$808080;
-  centerX:=x+w div 2; centerY:=y+h div 2;
+  centerX:=x+w/2; centerY:=y+h/2;
   scaleX:=Spline(stage/255,0.6,0.3,1,0.05,0.5);
   scaleY:=Spline(stage/255,0.3,0.4,1,0.05,0.5);
-  draw.Scaled(centerX-scaleX*w/2,centerY-scaleY*h/2,
-    centerX+scaleX*w/2,centerY+scaleY*h/2,buffer,col);
+  DrawBuffer(centerX-scaleX*w/2,centerY-scaleY*h/2,
+    centerX+scaleX*w/2,centerY+scaleY*h/2,col);
  end;
 
  except

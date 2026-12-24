@@ -1,13 +1,14 @@
 // Two simultaneous full-screen transitions must keep independent GPU buffers (Spectro B-55:
 // a transition started while another one plays). Requires a GL window: the smoke suites only
-// compile it, run it locally.
+// compile it, run it locally. The window fade test compares the captured dialog
+// with direct rendering on a scaled canvas.
 {$APPTYPE CONSOLE}
 program TestSceneEffectBuffers;
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   SysUtils,Types,Apus.Core,Apus.Images,Apus.EventMan,
   Apus.Engine.API,Apus.Engine.Types,Apus.Engine.GameApp,Apus.Engine.Scene,
-  Apus.Engine.SceneEffects;
+  Apus.Engine.UIScene,Apus.Engine.SceneEffects;
 
 {$I ..\Base\tests\Test.inc}
 
@@ -29,6 +30,12 @@ type
     function GetArea:TRect; override;
   end;
 
+  TTestDialog=class(TUIScene)
+    ratio:single;
+    procedure Render; override;
+    function GetArea:TRect; override;
+  end;
+
   TTestApp=class(TGameApplication)
     procedure SetupApplication; override;
     procedure CreateScenes; override;
@@ -36,6 +43,7 @@ type
 
 var
   baseScene,firstScene,secondScene:TTestScene;
+  dlg:TTestDialog;
 
 function TProbeEffect.Texture:TTexture;
 begin
@@ -156,12 +164,104 @@ begin
   end;
 end;
 
+// Odd origin and size: at 1.5x the left/top edges fall between pixels.
+function TTestDialog.GetArea:TRect;
+begin
+  result:=Rect(37,23,178,108);
+end;
+
+procedure TTestDialog.Render;
+begin
+  ratio:=gfx.target.pixelRatio;
+  BackgroundRenderBegin;
+  draw.FillRect(37,23,177,107,$00000000);
+  draw.FillRect(37,23,177,97,$FF222222);
+  BackgroundRenderEnd;
+  draw.FillRect(44,34,44,90,$FFFFFFFF);
+  draw.FillRect(46,45,165,45,$FF00FF00);
+  txt.Write(txt.GetFont('Default',7),52,61,$FFFFFFFF,'Window effect');
+end;
+
+function CountDifferentPixels(a,b:TBitmapImage):integer;
+var
+  x,y:integer;
+  p,q:PCardinal;
+begin
+  result:=0;
+  for y:=0 to a.height-1 do begin
+    p:=a.ScanLine(y);
+    q:=b.ScanLine(y);
+    for x:=0 to a.width-1 do begin
+      if not SameColor(p^,q^) then inc(result);
+      inc(p);
+      inc(q);
+    end;
+  end;
+end;
+
+procedure TestWindowBuffer;
+var
+  reference,actual:TBitmapImage;
+  fx:TShowWindowEffect;
+  expectedRatio:single;
+  savedLimit:integer;
+  procedure CompareFrame;
+  var
+    wrong:integer;
+  begin
+    gfx.target.Clear($FF202020,-1,-1);
+    dlg.ratio:=0;
+    fx.DrawScene;
+    Check(dlg.ratio=expectedRatio,'window capture changed the pixel ratio');
+    gfx.CopyFromBackbuffer(0,0,actual);
+    wrong:=CountDifferentPixels(reference,actual);
+    Check(wrong=0,IntToStr(wrong)+' pixels differ from the settled dialog');
+  end;
+begin
+  StartTest('Window fade matches direct drawing at a fractional offset');
+  reference:=TBitmapImage.Create(window.surface.renderSize.cx,window.surface.renderSize.cy,ipfARGB);
+  actual:=nil;
+  savedLimit:=windowEffectMaxPixels;
+  fx:=nil;
+  try
+    actual:=TBitmapImage.Create(reference.width,reference.height,ipfARGB);
+    expectedRatio:=gfx.target.pixelRatio;
+    gfx.target.Clear($FF202020,-1,-1);
+    dlg.Render;
+    gfx.CopyFromBackbuffer(0,0,reference);
+
+    fx:=TShowWindowEffect.Create(dlg,1000,sweShow,1);
+    // Change the budget during the fade to exercise reallocation.
+    windowEffectMaxPixels:=3000;
+    fx.timer:=fx.duration div 2;
+    fx.DrawScene;
+    Check((dlg.ratio>0) and (dlg.ratio<expectedRatio),'window capture ignored its pixel budget');
+    windowEffectMaxPixels:=0;
+    fx.timer:=fx.duration;
+    CompareFrame;
+    dlg.effect:=nil;
+    FreeAndNil(fx);
+    fx:=TShowWindowEffect.Create(dlg,1000,sweHide,1);
+    fx.timer:=0;
+    CompareFrame;
+  finally
+    windowEffectMaxPixels:=savedLimit;
+    dlg.effect:=nil;
+    fx.Free;
+    actual.Free;
+    reference.Free;
+    EndTest;
+  end;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
   inherited;
   appSetup.title:='TestSceneEffectBuffers';
   requestBackend.graphicsAPI:=gaOpenGL2;
-  windowSetup.size:=MakeSize(320,200);
+  windowSetup.size:=MakeSize(480,300);
+  windowSetup.scaleForDPI:=false;
+  SetupFixedCanvas(320,200);
 end;
 
 procedure TTestApp.CreateScenes;
@@ -176,6 +276,7 @@ begin
   secondScene:=TTestScene.Create('BufferTestSecond',true,window);
   secondScene.color:=SECOND_COLOR;
   secondScene.zOrder:=20;
+  dlg:=TTestDialog.Create('WindowTestDialog',false,window);
   baseScene.SetStatus(ssActive);
 end;
 
@@ -192,6 +293,7 @@ begin
   if frame<>3 then exit;
   try
     TestOverlappingBuffers;
+    TestWindowBuffer;
   except
     on e:Exception do begin
       writeln('EXCEPTION: ',e.Message);
