@@ -928,7 +928,6 @@ function CropImage(image:TTexture;x1,y1,x2,y2:integer):TTexture;
   var
    tmp:array of cardinal;
    w,h:integer;
-   flipX,flipY:boolean;
    u1,v1,u2,v2:single;
   begin
    ASSERT(image.PixelFormat in [ipfARGB,ipfxRGB]);
@@ -936,24 +935,21 @@ function CropImage(image:TTexture;x1,y1,x2,y2:integer):TTexture;
    if (newWidth=image.width) and (newHeight=image.height) then begin
     result:=CreateImageCopy(image); exit;
    end;
-   if newWidth<0 then begin
-    flipX:=true; newWidth:=-newWidth;
-   end else
-    flipX:=false;
-   if newHeight<0 then begin
-    flipY:=true; newHeight:=-newHeight;
-   end else
-    flipY:=false;
+   u1:=0; u2:=image.width;
+   v1:=0; v2:=image.height;
+   if newWidth<0 then Swap(u1,u2);
+   if newHeight<0 then Swap(v1,v2);
+   newWidth:=abs(newWidth);
+   newHeight:=abs(newHeight);
 
    result:=AllocImage(newWidth,newHeight,ipfARGB,
        aiSysMem*byte(sysMem),'_'+image.name) as TTexture;
    result.Lock;
-   if (newWidth>image.width) or (newHeight>image.height) then begin
-    // When stretching images, artifacts are likely on the top and bottom lines,
-    // so create a temporary image by extending the source with a 1px border
+   FillRect(result.data,result.pitch,0,0,newWidth-1,newHeight-1,$0);
+   // Bilinear sampling reads adjacent pixels even on an unchanged axis.
+   if (newWidth>=image.width) or (newHeight>=image.height) then begin
     w:=image.width+2; h:=image.height+2;
     SetLength(tmp,w*h);
-//   Mem.Fill(tmp[0],w*h*4,0);
     image.Lock(0,lmReadOnly);
     CopyRect(image.data,image.pitch,@tmp[0],w*4,0,0,w-2,h-2,1,1); // main part
     image.Unlock;
@@ -962,17 +958,11 @@ function CropImage(image:TTexture;x1,y1,x2,y2:integer):TTexture;
     CopyRect(@tmp[0],w*4,@tmp[0],w*4, 1,0,   1,h,    0,0); // left line
     CopyRect(@tmp[0],w*4,@tmp[0],w*4, w-2,0, 1,h,    w-1,0); // right line
 
-    FillRect(result.data,result.pitch,0,0,newWidth-1,newHeight-1,$0);
     StretchDraw(@tmp[w+1],w*4,result.data,result.pitch,
       0,0,newWidth-1,newHeight-1,
-      0,0,w-2,h-2,blCopy);
+      u1,v1,u2,v2,blCopy);
    end else begin
-    // Downscaling is much simpler
     image.Lock(0,lmReadOnly);
-    u1:=0; u2:=image.width;
-    v1:=0; v2:=image.height;
-    if flipX then Swap(u1,u2);
-    if flipY then Swap(v1,v2);
     StretchDraw(image.data,image.pitch,result.data,result.pitch,
       0,0,newWidth-1,newHeight-1,
       u1,v1,u2,v2,blCopy);

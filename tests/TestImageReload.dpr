@@ -5,7 +5,7 @@ program TestImageReload;
 {$I ..\defines.inc}
 uses
  {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
- SysUtils,Types,Apus.Core,Apus.Types,Apus.Images,Apus.Files,Apus.GfxFormats,Apus.EventMan,
+ SysUtils,Types,Apus.Core,Apus.Colors,Apus.Types,Apus.Images,Apus.Files,Apus.GfxFormats,Apus.EventMan,
  Apus.Engine.API,Apus.Engine.Types,Apus.Engine.Resources,Apus.Engine.ImageTools,Apus.Engine.GameApp,
  Apus.Engine.Scene,Apus.Engine.ResManGL,Apus.Engine.Graphics,Apus.Engine.ImgLoadQueue;
 {$I ..\Base\tests\Test.inc}
@@ -495,6 +495,47 @@ begin
  EndTest;
 end;
 
+// Keep the old image tools demo's resize and flip cases pixel-verifiable.
+procedure TestResample;
+var
+ source:TTexture;
+ x,y:integer;
+ procedure CheckCopy(w,h:integer;expected:cardinal);
+ var scaled:TTexture;actual:cardinal;
+ begin
+  scaled:=ResampleImage(source,w,h);
+  try
+   Check((scaled.width=abs(w)) and (scaled.height=abs(h)),'resampled dimensions');
+   actual:=Pixel(scaled);
+   Check(Color.SimpleDiff(actual,expected)<=1,Format('%dx%d top left: %.8x',[w,h,actual]));
+  finally
+   FreeImage(scaled);
+  end;
+ end;
+begin
+ StartTest('Image resampling and reversal');
+ source:=AllocImage(40,40,ipfARGB,aiTexture,'ResampleSource');
+ try
+  source.Lock;
+  try
+   for y:=0 to 39 do
+    for x:=0 to 39 do
+     PCardinalRow(source.ScanLine(y))^[x]:=$FF202020+cardinal(x div 20)*$400000+cardinal(y div 20)*$004000;
+  finally
+   source.Unlock;
+  end;
+  CheckCopy(80,80,$FF202020);
+  CheckCopy(39,39,$FF202020);
+  CheckCopy(-80,80,$FF602020);
+  CheckCopy(80,-80,$FF206020);
+  CheckCopy(-40,-40,$FF606020);
+  Check(Pixel(source)=$FF202020,'source remains intact');
+ finally
+  FreeImage(source);
+ end;
+ EndTest;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
  inherited;appSetup.title:='TestImageReload';requestBackend.graphicsAPI:=gaOpenGL2;
@@ -518,6 +559,7 @@ begin
  Files.SetProvider(provider);
  try
   try
+   TestResample;
    TestReload;
    TestSRGBLoadAndReload;
    TestAtlasLookup;
