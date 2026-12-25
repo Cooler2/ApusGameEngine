@@ -91,7 +91,7 @@ type
  end;
 
 implementation
-uses {$IFDEF MSWINDOWS}Windows, MultiMon,{$ENDIF}
+uses Apus.Engine.ResManGL, {$IFDEF MSWINDOWS}Windows, MultiMon,{$ENDIF}
   SysUtils, Apus.Log, Apus.Threads, Apus.Files, Apus.Strings, Apus.EventMan, Apus.Engine.Game, Apus.Images,
   Apus.GfxFormats, Apus.Engine.Controller, Apus.Engine.Types, Apus.Engine.Window
   {$IFDEF GLDESKTOP},dglOpenGL{$ENDIF}; // GLDESKTOP, not OPENGL: under GLES the desktop unit would shadow dglOpenGLES' loader procs
@@ -1170,6 +1170,7 @@ procedure TSDLGLWindow.InitGraphShared(primary:TWindow;mainContextReleased:boole
    if graphInfo.profile=oglpCore then begin
     vao:=0;
     glGenVertexArrays(1,@vao);
+    if vao<>0 then TrackGLResource(grVAO,1);
     glBindVertexArray(vao);
     contextVAO:=vao;
     Log.Msg('Extra window VAO created: %d',[vao]);
@@ -1201,9 +1202,10 @@ end;
 
 procedure TSDLGLWindow.DoneGraph;
  begin
-  if (ctx<>nil) and (SDL_GL_GetCurrentContext=ctx) then ReleaseGLThreadShaders;
+  if (ctx<>nil) and (SDL_GL_GetCurrentContext=ctx) then ReleaseGLThreadResources;
   if contextVAO<>0 then begin
    glDeleteVertexArrays(1,@contextVAO);
+   TrackGLResource(grVAO,-1);
    Log.Msg('Extra window VAO deleted: %d',[contextVAO]);
    contextVAO:=0;
   end;

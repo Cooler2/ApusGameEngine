@@ -474,6 +474,7 @@ public
   procedure ResetSceneData;
   procedure AddScene(scene:TGameScene);
   function RemoveScene(scene:TGameScene):boolean;
+  procedure ReleaseRenderTargets; // while this window's context and scenes are still alive
   // Window's thread, closing: freeze and free all scenes of the window and their UI, while
   // the GL context is still there (scenes free their resources)
   procedure DestroyScenes;
@@ -1538,6 +1539,22 @@ function TWindow.RemoveScene(scene:TGameScene):boolean;
   finally
    UnlockState;
   end;
+ end;
+
+procedure TWindow.ReleaseRenderTargets;
+ var
+  i:integer;
+ begin
+  // An unfinished effect can own a target and lock several scenes. Retire
+  // all effects before any of these scenes disappear. No completion events.
+  for i:=0 to high(scenes) do
+   try
+    FreeAndNil(scenes[i].effect);
+   except
+    on e:Exception do Log.Error('Window %s: effect cleanup failed: %s',[name,ExceptionMsg(e)]);
+   end;
+  FreeImage(defaultRT.rt);
+  FreeImage(defaultRT.depth);
  end;
 
 procedure TWindow.DestroyScenes;
@@ -2660,12 +2677,12 @@ begin
   if not gfx.config.ShouldUseTextureAsDefaultRT or
      (gfx.config.QueryMaxRTSize<width) then exit;
   Log.Msg('Switching to the modern rendering model');
-  flags:=aiRenderTarget+aiClampUV; // the output samples past the last pixel centers (BlitScaled)
+  flags:=aiRenderTarget+aiClampUV+aiThreadLocal; // the output samples past the last pixel centers (BlitScaled)
   if (zbuffer>0) and not useDepthTex then
    flags:=flags+aiDepthBuffer;
   defaultRT.rt:=AllocImage(width,height,pfRenderTarget,flags,'DefaultRT');
   if useDepthTex then begin
-   defaultRT.depth:=AllocImage(width,height,ipfDepth32f,aiDepthBuffer+aiRenderTarget,'DefaultDepth');
+   defaultRT.depth:=AllocImage(width,height,ipfDepth32f,aiDepthBuffer+aiRenderTarget+aiThreadLocal,'DefaultDepth');
    gfx.resman.AttachDepthBuffer(defaultRT.rt,defaultRT.depth);
   end;
  except

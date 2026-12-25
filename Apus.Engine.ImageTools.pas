@@ -97,6 +97,8 @@ interface
  // the atlas instead of loading it from a file
  // Not thread-safe! Don't load atlases in one thread and create images in other thread
  procedure LoadAtlas(fname:string8;scale:single=1.0);
+ // Drop the atlas index and its references before shutting down graphics.
+ procedure ReleaseAtlases;
 
  // Set image as render target for FastGFX drawing operations (lock if not locked) Don't forget to unlock!
  procedure EditImage(tex:TTexture);
@@ -249,6 +251,22 @@ begin
   {$ENDIF}
 end;
 
+procedure ReleaseAtlases;
+ begin
+  // Each subimage holds a reference to its root. External clones retain
+  // their own reference independently of this lookup table.
+  while aSubCount>0 do begin
+   FreeImage(aImages[aSubCount]);
+   aFiles[aSubCount]:='';
+   aHash[aSubCount]:=0;
+   dec(aSubCount);
+  end;
+  while aCount>0 do begin
+   FreeImage(atlases[aCount]);
+   dec(aCount);
+  end;
+ end;
+
 procedure LoadAtlas(fname:string8;scale:single=1.0);
 var
   lines:Strings8;
@@ -276,8 +294,8 @@ begin
   aw:=NextInt(st); ah:=NextInt(st);
   if aCount>=high(atlases) then
    raise EError.Create('Too many atlases loaded: '+fname);
-  inc(aCount);
   atlas:=LoadImageFromFile(fname);
+  inc(aCount);
   atlases[aCount]:=atlas;
   for i:=1 to high(lines) do begin
    st:=lines[i];

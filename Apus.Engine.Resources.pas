@@ -102,10 +102,11 @@ interface
    procedure Upload(pixelData:pointer;pitch:integer;pixelFormat:TImagePixelFormat); overload; virtual; abstract;
    procedure Upload(mipLevel:byte;pixelData:pointer;pitch:integer;pixelFormat:TImagePixelFormat); overload; virtual; abstract;
    procedure UploadPart(mipLevel:byte;x,y,width,height:integer;pixelData:pointer;pitch:integer;pixelFormat:TImagePixelFormat); virtual; abstract;
-   // Access to the internal texture content
+   // Lock and AddDirtyRect use inclusive right/bottom coordinates. A partial lock
+   // points at the rectangle origin and keeps the full row pitch.
    procedure Lock(miplevel:byte=0;mode:TLockMode=lmReadWrite;rect:PRect=nil); virtual; abstract; // mipLevel=0..mipMaps
    procedure LockLayer(layer:integer;miplevel:byte=0;mode:TLockMode=lmReadWrite;rect:PRect=nil); virtual; abstract; // lock layer of 3D texture or texture array
-   function GetLayer(layer:integer):TTexture; virtual; abstract; // return 2D texture object of a texture array element or 3D texture layer
+   function GetLayer(layer:integer):TTexture; virtual; abstract; // borrowed CPU adapter, valid only while the array is alive
    function GetRawImage:TRawImage; virtual; abstract; // Create RAW image for the topmost MIP level (when locked)
    // Locked by the calling thread. Another thread's lock is not seen: Lock waits for it,
    // so "lock if not locked yet" is right in any thread
@@ -159,6 +160,7 @@ interface
 
   protected
    fSrc:string8; // storage for property src
+   fullImageLock:boolean; // data spans the full top level, safe for Fill and GetRawImage
    locked:integer; // lock counter
    lockOwner:TThreadIdent; // the thread that holds the lock, while locked>0
    fLoadRequest:TImageLoadRequest;
@@ -505,7 +507,8 @@ var
  row:PCardinalRow;
  wasLocked:boolean;
 begin
- ASSERT(pixelFormat in [ipfARGB,ipfXRGB],'Fill supports 32-bit ARGB/XRGB textures only: '+name);
+ if not (pixelFormat in [ipfARGB,ipfXRGB]) or (IsLocked and not fullImageLock) then
+  raise EWarning.Create('Fill requires a full ARGB/XRGB top level: '+name);
  wasLocked:=IsLocked;
  if not wasLocked then Lock; // lock the top mip level
  try
@@ -525,7 +528,8 @@ var
  row:PCardinalRow;
  wasLocked:boolean;
 begin
- ASSERT(pixelFormat in [ipfARGB,ipfXRGB],'Fill supports 32-bit ARGB/XRGB textures only: '+name);
+ if not (pixelFormat in [ipfARGB,ipfXRGB]) or (IsLocked and not fullImageLock) then
+  raise EWarning.Create('Fill requires a full ARGB/XRGB top level: '+name);
  wasLocked:=IsLocked;
  if not wasLocked then Lock; // lock the top mip level
  try

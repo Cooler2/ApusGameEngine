@@ -110,8 +110,8 @@ var
  procedure CheckForGLError(lab:integer=0); inline;
  procedure PushDebugGroup(const st:String8;id:integer=0); inline;
  procedure PopDebugGroup; inline;
- // Release this render thread's programs before destroying its current context.
- procedure ReleaseGLThreadShaders;
+ // Release all resources owned by the calling render thread while its context is current.
+ procedure ReleaseGLThreadResources;
 
 implementation
  uses
@@ -121,6 +121,7 @@ implementation
   Apus.Engine.Graphics,
   Apus.Engine.Draw,
   Apus.Engine.TextDraw,
+  Apus.Engine.TextEffects,
   Apus.Engine.ResManGL,
   Apus.Engine.ShadersGL,
   Apus.Engine.Window,
@@ -130,6 +131,7 @@ type
  // Low-level bridge from engine vertex data to OpenGL draw calls.
  // Used by higher-level APIs (draw/text/shaders), does not own scene resources.
  TRenderDevice=class(TInterfacedObject,IRenderDevice,IRenderDeviceBindTracking)
+  class procedure ReleaseThreadBuffers; static;
   constructor Create;
   destructor Destroy; override;
   procedure Reset;
@@ -366,6 +368,7 @@ procedure TOpenGL.Init(window:TWindow);
   // Core profile requires a bound VAO for attribute setup.
   if (oglContextInfo.profile=oglpCore) and GL_VERSION_3_0 then begin
    glGenVertexArrays(1,@glDefaultVAO);
+   if glDefaultVAO<>0 then TrackGLResource(grVAO,1);
    glBindVertexArray(glDefaultVAO);
    Log.Force('OpenGL default VAO created: '+IntToStr(glDefaultVAO));
   end;
@@ -400,6 +403,8 @@ procedure TOpenGL.Init(window:TWindow);
 
 procedure TOpenGL.InitThreadContext(window:TWindow);
 begin
+ // CPU mip rows are tightly packed, including odd widths in RGB and R8.
+ EnterGLThread;
  // Prime per-thread backend state for deterministic startup.
  // Keep lazy EnsureThreadState as fallback in all subsystems.
  target.Resized(window.clientWidth,window.clientHeight);
@@ -411,15 +416,20 @@ begin
  transform.DefaultView;
 end;
 
-procedure ReleaseGLThreadShaders;
+procedure ReleaseGLThreadResources;
  begin
+  FlushTextFXCache;
+  if textDrawer<>nil then textDrawer.ReleaseThreadResources;
+  if drawer<>nil then drawer.ReleaseThreadResources;
   if shadersAPI<>nil then shadersAPI.ReleaseThreadShaders;
-  if drawer<>nil then drawer.ReleaseThreadShaders;
+  TRenderDevice.ReleaseThreadBuffers;
+  DrainGLReleases(true);
  end;
 
 procedure TOpenGL.Done;
  begin
   Log.Msg('OGL Done start');
+  ReleaseGLThreadResources;
   // Release objects in explicit order while GL context is still alive.
   // Required pre-context-loss cleanup:
   // 1) Text and drawing helpers: cached text texture, neutral texture, temp shader.
@@ -453,8 +463,10 @@ procedure TOpenGL.Done;
   renderDevice:=nil;
   if glDefaultVAO<>0 then begin
    glDeleteVertexArrays(1,@glDefaultVAO);
+   TrackGLResource(grVAO,-1);
    glDefaultVAO:=0;
   end;
+  Log.Msg('GL resources after shutdown: '+GLResourceStatus);
   Log.Msg('OGL Done finished');
  end;
 
@@ -530,6 +542,8 @@ procedure TOpenGL.BeginPaint(target: TTexture);
  var
   grp:String8;
  begin
+  if target<>nil then (target as TGLTexture).CheckTargetOwner;
+  if canPaint=0 then DrainGLReleases;
   if target=nil then
    PostDebugMsg('BeginPaint')
   else
@@ -762,10 +776,24 @@ constructor TRenderDevice.Create;
   EnsureThreadState;
  end;
 
+class procedure TRenderDevice.ReleaseThreadBuffers;
+ begin
+  if streamVB<>0 then begin
+   glDeleteBuffers(1,@streamVB);
+   TrackGLResource(grVB,-1);
+   streamVB:=0;
+  end;
+  if streamIB<>0 then begin
+   glDeleteBuffers(1,@streamIB);
+   TrackGLResource(grIB,-1);
+   streamIB:=0;
+  end;
+  threadReady:=false;
+ end;
+
 destructor TRenderDevice.Destroy;
  begin
-  if streamVB<>0 then glDeleteBuffers(1,@streamVB);
-  if streamIB<>0 then glDeleteBuffers(1,@streamIB);
+  ReleaseThreadBuffers;
   inherited;
  end;
 
@@ -920,6 +948,7 @@ procedure TRenderDevice.EnsureStreamVB(requiredSize:integer);
   EnsureThreadState;
   if streamVB=0 then begin
    glGenBuffers(1,@streamVB);
+   if streamVB<>0 then TrackGLResource(grVB,1);
    ASSERT(streamVB<>0);
   end;
   if requiredSize<=streamVBSize then exit;
@@ -938,6 +967,7 @@ procedure TRenderDevice.EnsureStreamIB(requiredSize:integer);
   EnsureThreadState;
   if streamIB=0 then begin
    glGenBuffers(1,@streamIB);
+   if streamIB<>0 then TrackGLResource(grIB,1);
    ASSERT(streamIB<>0);
   end;
   if requiredSize<=streamIBSize then exit;
@@ -1555,9 +1585,8 @@ procedure TGLRenderTargetAPI.Texture(tex:TTexture);
    Backbuffer;
    exit;
   end;
+  (tex as TGLTexture).SetAsRenderTarget;
   inherited;
-  ASSERT(tex is TGLTexture);
-  TGLTexture(tex).SetAsRenderTarget;
   // The projection doesn't flip Y for a texture target (it's stored bottom-up), which
   // mirrors the winding against the backbuffer: the front face follows, so a TCullMode
   // keeps the same faces whatever the target

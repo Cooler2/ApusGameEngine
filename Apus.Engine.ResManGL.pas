@@ -18,6 +18,9 @@ const
  TEX_UNIT_MODEL_COLOR = 21;
  TEX_UNIT_SCRATCH   = 31; // uploads, texture parameters, readback: never sampled
 type
+ // Live engine-owned GL names, plus the borrowed layer adapters owned by arrays.
+ TGLResourceKind=(grTexture,grLayer,grFramebuffer,grRenderbuffer,grVB,grIB,grShader,grProgram,grVAO);
+ TGLResourceCounts=array[TGLResourceKind] of integer;
  TDirtyRects=array of TRect;
  // OpenGL texture object with CPU-side storage and upload/sync helpers.
  // Managed by TGLResourceManager, can also represent RT/depth/array layers.
@@ -37,6 +40,7 @@ type
   procedure MakeImmutable; override;
   procedure PrepareContentExchange(donor:TTexture); override;
   procedure ExchangeContent(donor:TTexture); override;
+  procedure CheckTargetOwner;
   procedure SetAsRenderTarget; virtual;
   procedure Lock(miplevel:byte=0;mode:TlockMode=lmReadWrite;r:PRect=nil); override; // level 0 is the top one
   procedure AddDirtyRect(rect:TRect;level:integer); override;
@@ -54,15 +58,6 @@ type
   procedure UploadPart(mipLevel:byte;x,y,width,height:integer;pixelData:pointer;pitch:integer;pixelFormat:TImagePixelFormat); override;
 
  protected
- type
-  TUploadRequest=record
-   data:pointer;
-   pitch:integer;
-   mipLevel:integer;
-   pf:TImagePixelFormat;
-   x,y,width,height:integer;
-  end;
- var
   // Storage fields (GL object, CPU copy, upload state) are swapped by ExchangeContent:
   // a new one must be added there too
   cs:TCriticalSection;
@@ -70,9 +65,12 @@ type
   // OS-assisted (SRWLock on Windows, pthread_rwlock_t on Linux) — no busy-wait.
   // Only used when NeedSyncForRead/Write returns true (multiWindowMode=true).
   rwLock:TRWLock;
+  writeSync:boolean; // paired even if multiWindowMode changes during a lock
   ownerThread:TThreadIdent; // for tfThreadLocal: thread that owns this texture (debug checks)
   online:boolean; // true when image data is uploaded and ready to use (uv's are valid), false when local image data was modified and should be uploaded
   realData:array[0..MAX_LEVEL] of ByteArray; // internal storage of texture data
+  layerOwner:TGLTexture; // borrowed back pointer on CPU-only array adapters
+  fboOwner:TThreadIdent;
   fbo:cardinal; // framebuffer object (for a render target texture)
   rbo:cardinal; // renderbuffer object - for a render target texture with a depth buffer attached (but not for depth buffer textures)
   // Define area of the internal storage which is recently updated and need to be uploaded
@@ -80,8 +78,7 @@ type
   dCount:array[0..MAX_LEVEL] of integer; // per each mip level
   // Which levels of internal storage are obsolete
   realDataObsolete:array[0..MAX_LEVEL] of boolean;
-  // upload request
-  uploadRequest:TUploadRequest;
+  pendingUploads:integer;
   // RW-lock protocol: acquire before modifying texture data, release after
   procedure BeginRead; // shared read lock (many concurrent readers allowed)
   procedure EndRead;
@@ -90,6 +87,7 @@ type
   procedure ForgetBindings; override;
   procedure SetLabel; // submit name as label for OpenGL
   procedure UpdateFilter;
+  procedure ReleaseTextureName;
   procedure InitStorage; virtual; // allocate GL texture object (if needed)
   procedure UploadInternalData; virtual; // upload modified internal storage data (using dirty rects)
   procedure FreeData; virtual;
@@ -101,7 +99,6 @@ type
   procedure InvalidateGeneratedLevels;
   // Download texture data into the internal storage
   procedure DownloadLevel(mipLevel:integer); virtual;
-  procedure ProcessUploadRequest; virtual;
   procedure EnsureWritable(opName:string8); inline;
   procedure EnsureNotCompressed(opName:string8);
  end;
@@ -141,11 +138,13 @@ type
  // Used for both 2D texture arrays and 3D textures
  TGLTextureArray=class(TGLTexture)
   constructor Create(numLayers:integer);
+  destructor Destroy; override;
   procedure MakeImmutable; override;
   function GetLayer(layer:integer):TTexture; override;
   procedure LockLayer(index:integer;miplevel:byte=0;mode:TLockMode=lmReadWrite;r:PRect=nil); override;
-  procedure Lock(miplevel:byte=0;mode:TLockMode=lmReadWrite;r:PRect=nil); overload; override; // treat mip level as array index for convenience
+  procedure Lock(miplevel:byte=0;mode:TLockMode=lmReadWrite;r:PRect=nil); overload; override; // use LockLayer
   procedure AddDirtyRect(index:integer;rect:TRect); overload; virtual;
+  procedure AddDirtyRect(rect:TRect;level:integer); overload; override;
   procedure Unlock; override;
   procedure Dump(filename:string8=''); override;
  protected
@@ -160,7 +159,7 @@ type
  // Implements IResourceManager and owns most GL objects (textures, FBO/RBO, VBO/IBO).
  // Must be shut down while GL context is still current.
  TGLResourceManager=class(TInterfacedObject,IResourceManager)
-  maxTextureSize,maxRTsize,maxRBsize:integer;
+  maxTextureSize,maxRTsize,maxRBsize,maxLayers,max3D:integer;
 
   constructor Create;
   destructor Destroy; override;
@@ -186,7 +185,7 @@ type
   function QueryParams(width,height:integer;format:TImagePixelFormat;usage:integer):boolean;
 
   // Helper functions (for debugging/getting info)
-  function GetStatus(line:byte):string; // TODO: implement status lines; raises EError
+  function GetStatus(line:byte):string;
 
   // Create a dump of video memory usage and allocation
   procedure Dump(st:string='');
@@ -208,6 +207,7 @@ type
   //texFilters:array[0..15] of TTexFilter;
   procedure FreeVidMem; // TODO: implement GPU memory eviction; empty stub
   procedure FreeMetaTexSpace(n:integer); // obsolete: was meant to free space in a metatexture (removed); empty and unused - remove
+  procedure ValidateImageSize(w,h:integer;fmt:TImagePixelFormat;flags:cardinal);
   procedure AllocRenderTarget(tex:TGLTexture;flags:cardinal);
  end;
 
@@ -234,6 +234,12 @@ type
   // value may hold a freed object or a stale name, so it is dropped
   textureEpoch:integer;
 
+ function GLResourceCounts:TGLResourceCounts;
+ function GLResourceStatus:string;
+ procedure TrackGLResource(kind:TGLResourceKind;delta:integer);
+ procedure EnterGLThread;
+ procedure DrainGLReleases(closing:boolean=false);
+
  // baseline=true turns all features off (TGLContextRequest.baseline, -GLBASELINE)
  procedure DetectGLFeatures(baseline:boolean);
 
@@ -247,7 +253,7 @@ type
  {$ENDIF}
 
 implementation
- uses Apus.EventMan, Apus.Lib, SysUtils, TypInfo, Apus.GfxFormats, Apus.Engine.ShadersGL,
+ uses Apus.Lib, SysUtils, TypInfo, Apus.GfxFormats, Apus.Engine.ShadersGL,
    {$IFDEF GLDESKTOP}dglOpenGL{$ENDIF}
    {$IFDEF GLES}dglOpenGLES{$ENDIF}
    ,
@@ -268,15 +274,29 @@ const
  // depth renderbuffers of render targets: sized format, same before and after a resize (ES 3.0 requires a sized one)
  DEPTH_RB_FORMAT = GL_DEPTH_COMPONENT24;
 
+type
+ // Framebuffer names belong to a single context. The texture and renderbuffer
+ // are shared and may outlive that context, or be released on a different one.
+ TFramebufferEntry=record
+  owner:TThreadIdent;
+  tex:TGLTexture; // nil after a foreign release, until the owner drains it
+  handle:cardinal;
+ end;
+
 var
+ live:TGLResourceCounts;
+ framebuffers:array of TFramebufferEntry;
+ deferredImages:TTextures;
+ pendingImages,pendingFBO:integer;
  mainThreadId:TThreadIdent;
- cSect:TLock; // TODO: why? There is no global data that needs protection
+ cSect:TLock; // allocation, last release and context-local framebuffer registry
  lastErrorTime:int64;
  errorTr:integer;
 
  maxAnisotropy:single=-1; // GPU limit for GL_TEXTURE_MAX_ANISOTROPY: 0 - not supported, -1 - not queried yet
 
 threadvar
+ glThread:boolean;
  // Mirror of the texture state of the calling thread's GL context: each window thread
  // has its own context, a shared cache made one thread skip binds the other one did
  activeTex:integer; // currently active texture unit
@@ -290,6 +310,116 @@ function InMainThread:boolean; inline;
 begin
  result:=GetCurrentThreadID=mainThreadID;
 end;
+
+procedure CheckForGLError(msg:string); forward;
+
+procedure TrackGLResource(kind:TGLResourceKind;delta:integer);
+ begin
+  Atomic.Add(live[kind],delta);
+ end;
+
+function GLResourceCounts:TGLResourceCounts;
+ var k:TGLResourceKind;
+ begin
+  for k:=low(k) to high(k) do result[k]:=Atomic.Load(live[k]);
+ end;
+
+function GLResourceStatus:string;
+ var counts:TGLResourceCounts;
+ begin
+  counts:=GLResourceCounts;
+  result:=Format('textures=%d layers=%d FBO=%d RBO=%d VB=%d IB=%d shaders=%d programs=%d VAO=%d',
+    [counts[grTexture],counts[grLayer],counts[grFramebuffer],counts[grRenderbuffer],
+     counts[grVB],counts[grIB],counts[grShader],counts[grProgram],counts[grVAO]]);
+ end;
+
+procedure EnterGLThread;
+ begin
+  glThread:=true;
+  glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+  glPixelStorei(GL_PACK_ALIGNMENT,1);
+ end;
+
+procedure CreateFramebuffer(tex:TGLTexture);
+ var i:integer;
+ begin
+  // AllocRenderTarget holds cSect. Reserve the entry before acquiring a GL name.
+  i:=length(framebuffers);
+  SetLength(framebuffers,i+1);
+  glGenFramebuffers(1,@tex.fbo);
+  if tex.fbo=0 then begin
+   SetLength(framebuffers,i);
+   CheckForGLError('GenFramebuffer');
+   raise EError.Create('Cannot create framebuffer');
+  end;
+  tex.fboOwner:=GetCurrentThreadID;
+  framebuffers[i].owner:=tex.fboOwner;
+  framebuffers[i].handle:=tex.fbo;
+  framebuffers[i].tex:=tex;
+  TrackGLResource(grFramebuffer,1);
+ end;
+
+procedure DeleteFramebuffer(i:integer);
+ begin
+  ASSERT(framebuffers[i].owner=GetCurrentThreadID);
+  glDeleteFramebuffers(1,@framebuffers[i].handle);
+  TrackGLResource(grFramebuffer,-1);
+  if framebuffers[i].tex<>nil then begin
+   framebuffers[i].tex.fbo:=0;
+   framebuffers[i].tex.fboOwner:=0;
+  end else Atomic.Dec(pendingFBO);
+  framebuffers[i]:=framebuffers[high(framebuffers)];
+  SetLength(framebuffers,high(framebuffers));
+ end;
+
+procedure ReleaseFramebuffer(tex:TGLTexture);
+ var i:integer;
+ begin
+  cSect.Enter;
+  try
+   for i:=high(framebuffers) downto 0 do
+    if framebuffers[i].tex=tex then begin
+     if framebuffers[i].owner=GetCurrentThreadID then DeleteFramebuffer(i)
+     else begin
+      framebuffers[i].tex:=nil;
+      Atomic.Inc(pendingFBO);
+     end;
+     exit;
+    end;
+  finally
+   cSect.Leave;
+  end;
+ end;
+
+procedure DrainGLReleases(closing:boolean);
+ var
+  i:integer;
+  images:TTextures;
+ begin
+  if not closing and (Atomic.Load(pendingFBO)=0) and
+     (not InMainThread or (Atomic.Load(pendingImages)=0)) then exit;
+  cSect.Enter;
+  try
+   if InMainThread then begin
+    images:=deferredImages;
+    deferredImages:=nil;
+    Atomic.Exchange(pendingImages,0);
+   end;
+   for i:=high(framebuffers) downto 0 do
+    if (framebuffers[i].owner=GetCurrentThreadID) and
+       (closing or (framebuffers[i].tex=nil)) then DeleteFramebuffer(i);
+  finally
+   cSect.Leave;
+  end;
+  for i:=0 to high(images) do resourceManagerGL.FreeImage(images[i]);
+  if closing then begin
+   glThread:=false;
+   activeTex:=0;
+   Mem.Clear(boundTex2D,sizeof(boundTex2D));
+   Mem.Clear(boundTex3D,sizeof(boundTex3D));
+   Mem.Clear(boundTex2D_Arr,sizeof(boundTex2D_Arr));
+  end;
+ end;
 
 procedure TrackArrayBufferBinding(buffer:cardinal); inline;
  var
@@ -412,6 +542,7 @@ procedure GLESReadTexImage(target:cardinal;texName:cardinal;level:integer;width,
  begin
   glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,@prevFBO);
   glGenFramebuffers(1,@fbo);
+  if fbo<>0 then TrackGLResource(grFramebuffer,1);
   try
    glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo);
    if (target=GL_TEXTURE_2D_ARRAY) or (target=GL_TEXTURE_3D) then
@@ -434,6 +565,7 @@ procedure GLESReadTexImage(target:cardinal;texName:cardinal;level:integer;width,
   finally
    glBindFramebuffer(GL_READ_FRAMEBUFFER,cardinal(prevFBO));
    glDeleteFramebuffers(1,@fbo);
+   if fbo<>0 then TrackGLResource(grFramebuffer,-1);
   end;
  end;
 
@@ -472,22 +604,45 @@ const
 // Pitch and size of the internal storage for one mip level of the given dimensions
 procedure GetLevelSize(ipf:TImagePixelFormat;width,height:integer;out pitch,size:integer);
  begin
-  if ipf in DXTformats then begin // dimensions are counted in 4x4 blocks
-   pitch:=((width+3) div 4)*pixelSize[ipf] div 8;
-   size:=pitch*((height+3) div 4);
-  end else begin // PVRTC is 4 bpp with a linear layout, just like the uncompressed formats
-   pitch:=width*pixelSize[ipf] div 8;
-   size:=pitch*height;
+  if (width<=0) or (height<=0) or (pixelSize[ipf]=0) then
+   raise EWarning.Create('Invalid texture size or format');
+  if ipf in DXTformats then begin
+   width:=(width-1) div 4+1;
+   height:=(height-1) div 4+1;
   end;
+  // Check before multiplying: even a valid GL size can exceed the signed
+  // byte offsets used by Lock, dirty rectangles and the image API.
+  if (int64(width)*pixelSize[ipf]+7) div 8>High(integer) div height then
+   raise EWarning.Create('Texture level exceeds the image size limit');
+  pitch:=(int64(width)*pixelSize[ipf]+7) div 8;
+  size:=pitch*height;
+ end;
+
+procedure CheckRegion(tex:TGLTexture;level,x,y,w,h:integer);
+ begin
+  if (level<0) or (level>tex.mipmaps) or (x<0) or (y<0) or (w<=0) or (h<=0) or
+     (x>Max(tex.width shr level,1)-w) or (y>Max(tex.height shr level,1)-h) then
+   raise EWarning.Create('Invalid texture region: '+tex.name);
+ end;
+
+procedure CheckRect(tex:TGLTexture;level:integer;const r:TRect);
+ begin
+  // Both ends are inclusive. Check coordinates before doing any arithmetic.
+  if (r.left<0) or (r.top<0) or (r.left>r.right) or (r.top>r.bottom) or
+     (r.right>=Max(tex.width shr level,1)) or (r.bottom>=Max(tex.height shr level,1)) then
+   raise EWarning.Create('Invalid texture rectangle: '+tex.name);
  end;
 
 // S3TC is an extension even on desktop GL: without it the driver rejects the internal format
 function CompressedFormatSupported(ipf:TImagePixelFormat):boolean;
  begin
   {$IFDEF GLDESKTOP}
-  if ipf in DXTformats then exit(GL_EXT_texture_compression_s3tc);
+  result:=(ipf in DXTformats) and GL_EXT_texture_compression_s3tc;
+  {$ELSE}
+  // GetGLFormat has no ES mapping for S3TC. Reject at allocation so a
+  // failed load can be retried before it reaches the next drawing pass.
+  result:=ipf=ipfPVRTC;
   {$ENDIF}
-  result:=true; // anything else is rejected by GetGLformat anyway
  end;
 
 procedure GetGLformat(ipf:TImagePixelFormat;out format,dataType,internalFormat:cardinal);
@@ -671,17 +826,30 @@ end;
 {$REGION TextureArray}
 procedure TGLTextureArray.AddDirtyRect(index:integer;rect:TRect);
 begin
- NotImplemented;
+ GetLayer(index).AddDirtyRect(rect,0);
 end;
 
-constructor TGLTextureArray.Create(numLayers: integer);
-var
- i:integer;
+procedure TGLTextureArray.AddDirtyRect(rect:TRect;level:integer);
+begin
+ if not IsLocked or (level<>0) then raise EWarning.Create('Lock the array layer first');
+ layers[lockedLayer].AddDirtyRect(rect,0);
+end;
+
+constructor TGLTextureArray.Create(numLayers:integer);
 begin
  inherited Create;
  SetLength(layers,numLayers);
- for i:=0 to numLayers-1 do
-  layers[i]:=TGLTexture.Create;
+end;
+
+destructor TGLTextureArray.Destroy;
+var i:integer;
+begin
+ for i:=0 to high(layers) do
+  if layers[i]<>nil then begin
+   layers[i].Free;
+   TrackGLResource(grLayer,-1);
+  end;
+ inherited;
 end;
 
 procedure TGLTextureArray.MakeImmutable;
@@ -695,37 +863,59 @@ begin
 end;
 
 
-procedure TGLTextureArray.Dump(filename:string8);
-var
- layer,itemSize:integer;
- texData,data:ByteArray;
- image:TRawImage;
-begin
- if filename='' then filename:='tex_'+name+'_';
- if texname=0 then begin
+// Desktop readback includes POT padding and every slice. Allocate for the
+// physical extent and expose just the logical rectangle of each slice to PNG.
+procedure DumpPixels(tex:TGLTexture;count:integer;const filename:String8);
+ var
+  layer,stride,bytes:integer;
+  pixels:ByteArray;
+  image:TRawImage;
+  path:String8;
+ begin
+  if tex.texName=0 then begin
    Files.Save(filename+'.tex','Not allocated');
    exit;
   end;
- BindScratch;
- itemSize:=width*height*4;
- SetLength(texData,itemSize*length(layers));
- {$IFDEF GLES}
- // One scratch FBO alloc/free per array layer - debug-dump-only path, unoptimized is fine here.
- for layer:=0 to high(layers) do
-  GLESReadTexImage(GetTextureTarget,texname,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,@texData[itemSize*layer],layer);
- SwapRedBlue8888(@texData[0],width*height*length(layers));
- {$ELSE}
- glGetTexImage(GetTextureTarget,0,GL_BGRA,GL_UNSIGNED_INT_8_8_8_8_REV,@texData[0]);
- {$ENDIF}
- image:=TBitmapImage.Create(width,height,ipfARGB);
- for layer:=0 to high(layers) do begin
-  image.data:=@texData[itemSize*layer];
-  image.data:=@(layers[layer].realData[0,0]);
-  data:=SavePNG(image);
-  Files.Save(filename+inttostr(layer)+'.png',data);
+  GetLevelSize(ipfARGB,tex.realWidth,tex.realHeight,stride,bytes);
+  if (count<=0) or (bytes>High(integer) div count) then raise EWarning.Create('Texture dump too large');
+  SetLength(pixels,bytes*count);
+  {$IFDEF GLES}
+  for layer:=0 to count-1 do
+   GLESReadTexImage(tex.GetTextureTarget,tex.texname,0,tex.realWidth,tex.realHeight,
+     GL_RGBA,GL_UNSIGNED_BYTE,@pixels[bytes*layer],layer);
+  SwapRedBlue8888(@pixels[0],length(pixels) div 4);
+  {$ELSE}
+  if glFeatures.dsa then
+   glGetTextureImage(tex.texname,0,GL_BGRA,GL_UNSIGNED_BYTE,length(pixels),@pixels[0])
+  else begin
+   tex.BindScratch;
+   glGetTexImage(tex.GetTextureTarget,0,GL_BGRA,GL_UNSIGNED_BYTE,@pixels[0]);
+  end;
+  CheckForGLError('Texture dump');
+  {$ENDIF}
+  image:=TRawImage.Create;
+  try
+   image.width:=tex.width;
+   image.height:=tex.height;
+   image.pitch:=stride;
+   image.pixelFormat:=ipfARGB;
+   image.dataSize:=bytes;
+   for layer:=0 to count-1 do begin
+    image.data:=@pixels[bytes*layer];
+    path:=filename;
+    if tex is TGLTextureArray then path:=path+IntToStr(layer)+'.png';
+    Files.Save(path,SavePNG(image));
+   end;
+  finally
+   image.Free;
+  end;
  end;
- image.Free;
-end;
+
+procedure TGLTextureArray.Dump(filename:string8);
+ begin
+  if filename='' then filename:='tex_'+name+'_';
+  DumpPixels(self,length(layers),filename);
+ end;
 
 procedure TGLTextureArray.FreeData;
 begin
@@ -734,7 +924,7 @@ end;
 
 function TGLTextureArray.GetLayer(layer:integer):TTexture;
 begin
- ASSERT((layer>=0) and (layer<=high(layers)));
+ if (layer<0) or (layer>high(layers)) then raise EWarning.Create('Invalid texture layer');
  result:=layers[layer];
 end;
 
@@ -748,14 +938,15 @@ end;
 
 procedure TGLTextureArray.LockLayer(index:integer; miplevel:byte; mode:TlockMode; r:PRect);
 begin
- layers[index].Lock(mipLevel,mode,r);
- if locked=0 then lockOwner:=GetCurrentThreadID;
- inc(locked);
+ if locked<>0 then raise EWarning.Create('Texture array already locked');
+ if mipLevel<>0 then raise EWarning.Create('Texture arrays only accept base level edits');
+ GetLayer(index).Lock(mipLevel,mode,r);
+ fullImageLock:=r=nil;
+ lockOwner:=GetCurrentThreadID;
+ locked:=1;
  data:=layers[index].data;
  pitch:=layers[index].pitch;
  lockedLayer:=index;
- online:=false;
- Bits.SetFlag(caps,tfDirty);
 end;
 
 procedure TGLTextureArray.Lock(miplevel:byte=0;mode:TlockMode=lmReadWrite;r:PRect=nil);
@@ -765,82 +956,71 @@ end;
 
 procedure TGLTextureArray.Unlock;
 begin
- dec(locked);
- if locked=0 then lockOwner:=0;
+ if not IsLocked then raise EWarning.Create('Texture array is not locked');
  layers[lockedLayer].Unlock;
+ locked:=0;
+ lockOwner:=0;
+ data:=nil;
+ pitch:=0;
 end;
 
 procedure TGLTextureArray.UploadInternalData;
 var
- needInit:boolean;
- format,subformat,internalFormat:cardinal;
- i,bpp,z,depth,level:integer;
- glTarget:integer;
+ format,subFormat,internalFormat:cardinal;
+ i,bpp,z,target:integer;
+ layer:TGLTexture;
 begin
-  needInit:=false;
-  if locked>0 then raise EWarning.Create('MO for a locked texture: '+name);
-
-  if texname=0 then begin // allocate texture name
-   glGenTextures(1,@texname);
-   CheckForGLError('11');
-   needInit:=true;
-  end;
-  BindScratch;
-  if needInit then begin
+ if locked>0 then raise EWarning.Create('Cannot upload a locked array: '+name);
+ GetGLFormat(pixelFormat,format,subFormat,internalFormat);
+ target:=GetTextureTarget;
+ if texName=0 then begin
+  glGenTextures(1,@texName);
+  if texName<>0 then TrackGLResource(grTexture,1);
+  try
+   CheckForGLError('Array name');
+   BindScratch;
    SetLabel;
-   CheckForGLError('12');
-  end;
-
-  // Upload texture data
-  glTarget:=GetTextureTarget;
-  GetGLFormat(PixelFormat,format,subFormat,internalFormat);
-  depth:=length(layers);
-  if pixelFormat in compressedFormats then begin
-   for z:=0 to depth-1 do
-    for level:=0 to MAX_LEVEL do
-     if length(realData[level])>0 then
-      glCompressedTexImage3D(glTarget,level,internalFormat,realwidth,realheight,depth,0,
-       length(layers[z].realData[level]),@realData[level,0]);
-  end else begin
-   if needInit then begin  // Specify texture size and pixel format
-    glTexImage3D(glTarget,0,internalFormat,realwidth,realheight,depth,0,
-      format,subFormat,nil);
-    CheckForGLError('13');
-    UpdateFilter;
-   end;
-    // Upload texture data. ES 3.0 supports GL_UNPACK_ROW_LENGTH same as desktop GL.
-    glPixelStorei(GL_UNPACK_ROW_LENGTH,realWidth);
-    CheckForGLError('14');
-    bpp:=pixelSize[pixelFormat] div 8;
-    for z:=0 to depth-1 do
-     with layers[z] do
-      for level:=0 to MAX_LEVEL do begin
-       for i:=0 to dCount[level]-1 do
-        with dirty[level,i] do
-         glTexSubImage3D(glTarget,level,Left,Top,z,right-left+1,bottom-top+1,1,
-            format,subFormat,@realData[level,(left+top*realWidth)*bpp]);
-       dCount[level]:=0;
-      end;
-    CheckForGLError('15');
-   {$IFDEF GLES}
-   if HasFlag(tfAutoMipMap) then begin // core in ES 3.0
-   {$ELSE}
-   if HasFlag(tfAutoMipMap) and (GL_VERSION_3_0 or GL_ARB_framebuffer_object) then begin
-   {$ENDIF}
-    glGenerateMipmap(glTarget);
-   end;
-
+   glTexImage3D(target,0,internalFormat,realWidth,realHeight,length(layers),0,format,subFormat,nil);
+   CheckForGLError('Array storage');
+   UpdateFilter;
    if HasFlag(tfClamped) then begin
-    glTexParameteri(glTarget,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-    glTexParameteri(glTarget,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-   end else begin
-    glTexParameteri(glTarget,GL_TEXTURE_WRAP_S,GL_REPEAT);
-    glTexParameteri(glTarget,GL_TEXTURE_WRAP_T,GL_REPEAT);
+    glTexParameteri(target,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(target,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
    end;
-   CheckForGLError('17');
+  except
+   ReleaseTextureName;
+   raise;
   end;
-  online:=true;
-  Bits.Clear(caps,tfDirty);
+ end else BindScratch;
+ glPixelStorei(GL_UNPACK_ROW_LENGTH,realWidth);
+ bpp:=pixelSize[pixelFormat] div 8;
+ for z:=0 to high(layers) do begin
+  layer:=layers[z];
+  if layer.dCount[0]=0 then continue;
+  if layer.locked>0 then raise EWarning.Create('Cannot upload a locked layer');
+  if layer.dCount[0]<0 then layer.dCount[0]:=1;
+  {$IFDEF GLES}
+  if pixelFormat in [ipfARGB,ipfXRGB] then
+   SwapRedBlue8888(@layer.realData[0,0],length(layer.realData[0]) div 4);
+  try
+  {$ENDIF}
+   for i:=0 to layer.dCount[0]-1 do
+    with layer.dirty[0,i] do
+     glTexSubImage3D(target,0,left,top,z,right-left+1,bottom-top+1,1,
+       format,subFormat,@layer.realData[0,(left+top*realWidth)*bpp]);
+   CheckForGLError('Array upload');
+   layer.dCount[0]:=0;
+  {$IFDEF GLES}
+  finally
+   if pixelFormat in [ipfARGB,ipfXRGB] then
+    SwapRedBlue8888(@layer.realData[0,0],length(layer.realData[0]) div 4);
+  end;
+  {$ENDIF}
+ end;
+ if HasFlag(tfAutoMipMap) then glGenerateMipmap(target);
+ CheckForGLError('Array mipmaps');
+ online:=true;
+ Bits.Clear(caps,tfDirty);
 end;
 {$ENDREGION}
 
@@ -867,18 +1047,60 @@ begin
 end;
 
 // Match the normalized byte clear used by glClearTexImage on the CPU path.
-procedure FillHalfRGBA(dest:PWord;count:integer;color:cardinal);
+// Encode once per rectangle. Formats without an ARGB interpretation (e.g.
+// palette indices, integer data and depth) must be written explicitly via Lock.
+procedure FillRegion(tex:TGLTexture;level:byte;const r:TRect;color:cardinal);
  var
-  rgba:array[0..3] of word;
-  i:integer;
+  pixel:array[0..3] of single;
+  row,dest:PByte;
+  i,n,bpp:integer;
+  area:TRect;
+  mode:TLockMode;
  begin
-  rgba[0]:=FloatToHalf(((color shr 16) and 255)/255);
-  rgba[1]:=FloatToHalf(((color shr 8) and 255)/255);
-  rgba[2]:=FloatToHalf((color and 255)/255);
-  rgba[3]:=FloatToHalf((color shr 24)/255);
-  for i:=1 to count do begin
-   Move(rgba,dest^,8);
-   inc(dest,4);
+  case tex.pixelFormat of
+   ipfARGB,ipfXRGB,ipfRGB:Move(color,pixel,4);
+   ipf565,ipf555,ipf1555,ipf4444:ConvertLine(color,pixel,ipfARGB,tex.pixelFormat,1);
+   ipfA8:PByte(@pixel)^:=color shr 24;
+   ipfMono8:PByte(@pixel)^:=(color shr 16) and 255;
+   ipfMono16:PWord(@pixel)^:=((color shr 16) and 255)*257;
+   ipfDuo8:begin
+    PByte(@pixel)^:=(color shr 16) and 255;
+    PByte(UIntPtr(@pixel)+1)^:=(color shr 8) and 255;
+   end;
+   ipfMono32f,ipfDuo32f,ipfQuad32f,ipfQuad16f:begin
+    pixel[0]:=((color shr 16) and 255)/255;
+    pixel[1]:=((color shr 8) and 255)/255;
+    pixel[2]:=(color and 255)/255;
+    pixel[3]:=(color shr 24)/255;
+    if tex.pixelFormat=ipfQuad16f then
+     for i:=0 to 3 do PWord(UIntPtr(@pixel)+UIntPtr(i*2))^:=FloatToHalf(pixel[i]);
+   end;
+   else raise EWarning.Create('Clear unsupported for '+PixFmt2Str(tex.pixelFormat));
+  end;
+  bpp:=pixelSize[tex.pixelFormat] div 8;
+  n:=r.right-r.left+1;
+  mode:=lmReadWrite;
+  if (r.left=0) and (r.top=0) and (n=Max(tex.width shr level,1)) and
+     (r.bottom=Max(tex.height shr level,1)-1) then mode:=lmWriteOnly;
+  area:=r;
+  tex.Lock(level,mode,@area);
+  try
+   row:=tex.data;
+   if tex.pixelFormat in [ipfARGB,ipfXRGB] then Mem.FillD(row^,n,color)
+   else begin
+    dest:=row;
+    for i:=1 to n do begin
+     Move(pixel,dest^,bpp);
+     inc(dest,bpp);
+    end;
+   end;
+   dest:=row;
+   for i:=r.top+1 to r.bottom do begin
+    inc(dest,tex.pitch);
+    Move(row^,dest^,n*bpp);
+   end;
+  finally
+   tex.Unlock;
   end;
  end;
 
@@ -888,9 +1110,11 @@ procedure TGLTexture.Clear(color:cardinal);
  begin
   EnsureWritable('Clear');
   EnsureNotCompressed('Clear');
+  if (self is TGLTextureArray) or (parent<>nil) or IsLocked then
+   raise EWarning.Create('Clear requires an unlocked 2D texture');
   // glClearTexImage is GL 4.4+, not available under GLES - CPU fill fallback below.
   {$IFNDEF GLES}
-  if InMainThread and glFeatures.clearTexture then begin
+  if (layerOwner=nil) and InMainThread and glFeatures.clearTexture and (pixelFormat in [ipfARGB,ipfXRGB,ipfQuad16f]) then begin
    cs.Enter;
    try
     InitStorage;
@@ -906,51 +1130,34 @@ procedure TGLTexture.Clear(color:cardinal);
   end else
   {$ENDIF}
   begin
-   // Clear in the internal storage
-   Lock;
-   if pixelFormat=ipfQuad16f then FillHalfRGBA(PWord(data),width*height,color)
-   else Mem.FillD(realData[0][0],length(realData[0]) div 4,color);
-   Unlock;
+   for level:=0 to mipmaps do
+    FillRegion(self,level,Rect(0,0,Max(width shr level,1)-1,Max(height shr level,1)-1),color);
   end;
  end;
 
 procedure TGLTexture.ClearPart(mipLevel:byte;x,y,width,height:integer;color:cardinal);
-var
- yy:integer;
- pb:PByte;
- r:TRect;
-begin
+ begin
   EnsureWritable('ClearPart');
   EnsureNotCompressed('ClearPart');
-  // glClearTexSubImage is GL 4.4+, not available under GLES - CPU fill fallback below.
+  if (self is TGLTextureArray) or (parent<>nil) or IsLocked then
+   raise EWarning.Create('ClearPart requires an unlocked 2D texture');
+  CheckRegion(self,mipLevel,x,y,width,height);
   {$IFNDEF GLES}
-  if (texName<>0) and InMainThread and glFeatures.clearTexture then begin
-  // Upload remaining data if needed
-  UploadInternalData;
-  cs.Enter;
-  try
-   // Clear directly
-   glClearTexSubImage(texName,mipLevel,x,y,0,width,height,1,GL_BGRA,GL_UNSIGNED_BYTE,@color);
-   CheckForGLError('221');
-   InvalidateInternalLevel(mipLevel);
-  finally
-   cs.Leave;
-  end;
- end else
- {$ENDIF}
- begin
-  // Clear in the internal storage
-  r:=Rect(x,y,x+width-1,y+height-1);
-  Lock(mipLevel,lmReadWrite,@r);
-  pb:=data; // partial Lock already points at the rectangle origin
-  for yy:=y to y+height-1 do begin
-   if pixelFormat=ipfQuad16f then FillHalfRGBA(PWord(pb),width,color)
-   else Mem.FillD(pb^,width,color);
-   inc(pb,pitch);
-  end;
-  Unlock;
+  if (layerOwner=nil) and (texName<>0) and InMainThread and glFeatures.clearTexture and
+     (pixelFormat in [ipfARGB,ipfXRGB,ipfQuad16f]) then begin
+   cs.Enter;
+   try
+    if not online then UploadInternalData;
+    glClearTexSubImage(texName,mipLevel,x,y,0,width,height,1,GL_BGRA,GL_UNSIGNED_BYTE,@color);
+    CheckForGLError('221');
+    InvalidateInternalLevel(mipLevel);
+   finally
+    cs.Leave;
+   end;
+  end else
+  {$ENDIF}
+   FillRegion(self,mipLevel,Rect(x,y,x+width-1,y+height-1),color);
  end;
-end;
 
 procedure TGLTexture.CloneFrom(src:TTexture);
 begin
@@ -966,7 +1173,7 @@ begin
   raise EWarning.Create('Content exchange supports ordinary 2D textures only: '+name);
  inherited;
  d:=TGLTexture(donor);
- if (uploadRequest.data<>nil) or (d.uploadRequest.data<>nil) then
+ if (Atomic.Load(pendingUploads)<>0) or (Atomic.Load(d.pendingUploads)<>0) then
   raise EWarning.Create('Content exchange with a pending upload: '+name);
  // Everything in GL that can fail happens now, before the live texture changes: the
  // donor gets this texture's sampler mode and goes to the GPU (binding only the scratch unit)
@@ -1046,22 +1253,30 @@ begin
  rwLock.Init;
 end;
 
-destructor TGLTexture.Destroy;
-var
- t:TTexture;
-begin
- if texName<>0 then begin
-  t:=self;
-  resourceManagerGL.FreeImage(t);
- end else begin
-  if uploadrequest.data<>nil then begin
-   uploadrequest.data:=nil;
-   CoreTime.Sleep(10);
-  end;
-  rwLock.Cleanup;
-  FreeAndNil(cs);
-  inherited;
+procedure TGLTexture.ReleaseTextureName;
+ begin
+  if texName=0 then exit;
+  glDeleteTextures(1,@texName);
+  texName:=0;
+  TrackGLResource(grTexture,-1);
+  InvalidateTextureCaches;
  end;
+
+destructor TGLTexture.Destroy;
+begin
+ // Also handles partially constructed targets. Never re-enter FreeImage from
+ // a destructor: the last-reference decision has already been made.
+ if fbo<>0 then ReleaseFramebuffer(self);
+ if rbo<>0 then begin
+  glDeleteRenderbuffers(1,@rbo);
+  TrackGLResource(grRenderbuffer,-1);
+ end;
+ if texName<>0 then ReleaseTextureName
+ else if layerOwner=nil then InvalidateTextureCaches;
+ if shadersAPI<>nil then shadersAPI.ForgetTexture(self);
+ if cs<>nil then rwLock.Cleanup;
+ FreeAndNil(cs);
+ inherited;
 end;
 
 function TGLTexture.Describe: string;
@@ -1118,31 +1333,10 @@ begin
 end;
 
 procedure TGLTexture.Dump(filename:string8);
-var
- data:ByteArray;
- image:TRawImage;
-begin
- if filename='' then filename:='tex'+name+'.png';
- if texname=0 then begin
-  Files.Save(filename,'Not allocated');
-  exit;
+ begin
+  if filename='' then filename:='tex'+name+'.png';
+  DumpPixels(self,1,filename);
  end;
- image:=TBitmapImage.Create(width,height,ipfARGB);
- {$IFDEF GLES}
- GLESReadTexImage(GetTextureTarget,texname,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,image.data);
- SwapRedBlue8888(image.data,width*height);
- {$ELSE}
- if glFeatures.dsa then
-  glGetTextureImage(texname,0,GL_BGRA,GL_UNSIGNED_INT_8_8_8_8,width*height*4,image.data)
- else begin
-  BindScratch;
-  glGetTexImage(GetTextureTarget,0,GL_BGRA,GL_UNSIGNED_INT_8_8_8_8,image.data);
- end;
- {$ENDIF}
- data:=SavePNG(image);
- image.Free;
- Files.Save(filename,data);
-end;
 
 procedure TGLTexture.FreeData;
 begin
@@ -1158,6 +1352,8 @@ function TGLTexture.GetRawImage: TRawImage;
 var
  levelPitch:integer;
 begin
+ if not IsLocked or not fullImageLock then
+  raise EWarning.Create('GetRawImage requires a full top-level lock');
  result:=TRawImage.Create;
  result.width:=width;
  result.height:=height;
@@ -1187,12 +1383,14 @@ end;
 
 procedure TGLTexture.BeginWrite;
 begin
- if NeedSyncForWrite(self) then rwLock.EnterWrite;
+ writeSync:=NeedSyncForWrite(self);
+ if writeSync then rwLock.EnterWrite;
 end;
 
 procedure TGLTexture.EndWrite;
 begin
- if NeedSyncForWrite(self) then rwLock.LeaveWrite;
+ if writeSync then rwLock.LeaveWrite;
+ writeSync:=false;
 end;
 
 procedure TGLTexture.EnsureWritable(opName:string8);
@@ -1214,7 +1412,7 @@ begin
   raise EWarning.Create('Can''t make immutable while texture is locked: '+name);
  cs.Enter;
  try
-  if uploadRequest.data<>nil then
+  if Atomic.Load(pendingUploads)<>0 then
    raise EWarning.Create('Can''t make immutable while upload request is pending: '+name);
   inherited MakeImmutable;
  finally
@@ -1228,6 +1426,8 @@ var
  lockRect:TRect;
  writeMode:boolean;
 begin
+  if parent<>nil then raise EWarning.Create('Cannot lock a texture view');
+  if (layerOwner<>nil) and (mipLevel<>0) then raise EWarning.Create('Array layers only accept level zero');
   if (mipLevel>MAX_LEVEL) or ((mipLevel>mipmaps) and
      ((texName<>0) or (mipLevel>=Log2i(Max(realWidth,realHeight)+1)))) then
    raise EWarning.Create('Invalid mip level: '+name);
@@ -1243,11 +1443,14 @@ begin
    ASSERT(ownerThread=GetCurrentThreadID,
     'Thread-local texture locked from wrong thread: '+name);
   {$ENDIF}
-  if locked=0 then BeginWrite; // outer lock: acquire exclusive sync (no-op in single-window mode)
   cs.Enter;
   try
+   if locked=0 then BeginWrite;
    if r=nil then lockRect:=Rect(0,0,Max(width shr mipLevel,1)-1,Max(height shr mipLevel,1)-1) // full rect
     else lockRect:=r^;
+   CheckRect(self,mipLevel,lockRect);
+   if IsLocked and (not fullImageLock or (r<>nil) or (mipLevel<>0)) then
+    raise EWarning.Create('Nested locks require the full top level');
    if (mode=lmCustomUpdate) and (r<>nil) then
     raise EWarning.Create('GLTex: for custom update must lock full surface');
 
@@ -1257,9 +1460,11 @@ begin
    GetLevelSize(pixelFormat,Max(width shr mipLevel,1),Max(height shr mipLevel,1),levelPitch,size);
    if length(realdata[mipLevel])=0 then begin // alloc internal storage
     SetLength(realdata[mipLevel],size);
-    if realDataObsolete[mipLevel] and (mode<>lmWriteOnly) then begin
-     ASSERT(InMainThread,'Trying to read modified texture data outside the main thread');
+    if realDataObsolete[mipLevel] and ((mode<>lmWriteOnly) or (lockRect.left<>0) or
+       (lockRect.top<>0) or (lockRect.right<>Max(width shr mipLevel,1)-1) or
+       (lockRect.bottom<>Max(height shr mipLevel,1)-1)) then begin
      try
+      if not InMainThread and not glThread then raise EWarning.Create('Texture readback requires the render thread');
       DownloadLevel(mipLevel);
      except
       realData[mipLevel]:=nil;
@@ -1269,17 +1474,18 @@ begin
    end;
    pitch:=levelPitch;
    if r=nil then data:=@realData[mipLevel,0]
-    else data:=@realData[mipLevel,lockRect.left*PixelSize[pixelFormat] shr 3+lockRect.Top*pitch];
-   if locked=0 then lockOwner:=GetCurrentThreadID;
-   inc(locked);
+    else data:=@realData[mipLevel,lockRect.left*(PixelSize[pixelFormat] shr 3)+lockRect.Top*pitch];
    if mode in [lmReadWrite,lmWriteOnly] then begin
     online:=false;
     Bits.SetFlag(caps,tfDirty);
     AddDirtyRect(lockRect,mipLevel);
    end;
+   fullImageLock:=(mipLevel=0) and (r=nil);
+   if locked=0 then lockOwner:=GetCurrentThreadID;
+   inc(locked);
   except
-   cs.Leave;
    if locked=0 then EndWrite;
+   cs.Leave;
    raise;
   end;
 end;
@@ -1288,9 +1494,11 @@ procedure TGLTexture.Unlock;
 begin
  ASSERT((locked>0) and (lockOwner=GetCurrentThreadID),'Texture not locked by this thread: '+name);
  dec(locked);
- if locked=0 then lockOwner:=0;
+ if locked=0 then begin
+  lockOwner:=0;
+  EndWrite;
+ end;
  cs.Leave;
- if locked=0 then EndWrite; // outer unlock: release exclusive sync
 end;
 
 procedure TGLTexture.LockLayer(index:integer;miplevel:byte;mode:TLockMode;r:PRect);
@@ -1298,26 +1506,20 @@ begin
  Lock(mipLevel,mode,r);
 end;
 
-procedure TGLTexture.ProcessUploadRequest;
-begin
- cs.Enter;
- try
-  if uploadrequest.data=nil then exit;
-  Upload(uploadRequest.mipLevel,uploadRequest.data,uploadrequest.pitch,uploadRequest.pf);
-  Mem.Clear(uploadRequest,sizeof(uploadRequest));
- finally
-  cs.Leave;
- end;
-end;
-
 procedure TGLTexture.AddDirtyRect(rect:TRect;level:integer);
 var
  n:integer;
 begin
  if (level<0) or (level>mipmaps) then raise EWarning.Create('Invalid dirty mip level');
+ CheckRect(self,level,rect);
+ if length(realData[level])=0 then raise EWarning.Create('No CPU data for dirty rectangle');
  if HasFlag(tfImmutable) then
   raise EWarning.Create('AddDirtyRect not allowed for immutable texture: '+name);
  online:=false; Bits.SetFlag(caps,tfDirty);
+ if layerOwner<>nil then begin
+  layerOwner.online:=false;
+  Bits.SetFlag(layerOwner.caps,tfDirty);
+ end;
  n:=dCount[level];
  if n<0 then exit;
  if length(dirty[level])=0 then SetLength(dirty[level],16);
@@ -1337,19 +1539,16 @@ begin
  NotSupported('Manual mip-map generation: allocate with aiAutoMipMap instead');
 end;
 
+procedure TGLTexture.CheckTargetOwner;
+begin
+ if (fbo=0) or (fboOwner<>GetCurrentThreadID) then
+  raise EWarning.Create('Render target requires its owning GL context: '+name);
+end;
+
 procedure TGLTexture.SetAsRenderTarget;
 begin
- Assert(HasFlag(tfRenderTarget));
- {$IFDEF GLES}
- glBindFramebuffer(GL_FRAMEBUFFER,fbo); // core in ES 3.0
- {$ELSE}
- if GL_VERSION_3_0 or GL_ARB_framebuffer_object then
-  glBindFramebuffer(GL_FRAMEBUFFER,fbo)
- else if GL_EXT_framebuffer_object then
-  glBindFramebufferEXT(GL_FRAMEBUFFER,fbo)
- else
-  raise EError.Create('SART: Render target not supported');
- {$ENDIF}
+ CheckTargetOwner;
+ glBindFramebuffer(GL_FRAMEBUFFER,fbo);
  CheckForGLError('SART:'+Describe);
 end;
 
@@ -1441,6 +1640,94 @@ begin
  CheckForGLError('16');
 end;
 
+type
+ PUploadRequest=^TUploadRequest;
+ TUploadRequest=record
+  tex:TGLTexture;
+  data:pointer;
+  pitch:integer;
+  level:byte;
+  format:TImagePixelFormat;
+  error:string;
+  done:TLightweightEvent;
+ end;
+
+// QueueCall runs each accepted request exactly once, including during shutdown.
+// The waiting caller owns the request and its source pixels until completion.
+procedure RunUpload(param:pointer);
+ var
+  req:PUploadRequest;
+  held:TTexture;
+ begin
+  req:=param;
+  held:=req.tex;
+  try
+   try
+    try
+     if mainWindow.closing then raise EWarning.Create('Upload cancelled on shutdown');
+     req.tex.Upload(req.level,req.data,req.pitch,req.format);
+    finally
+     Atomic.Dec(req.tex.pendingUploads);
+     resourceManagerGL.FreeImage(held);
+    end;
+   except
+    on e:Exception do req.error:=e.ClassName+': '+e.Message;
+   end;
+  finally
+   req.done.SetEvent;
+  end;
+ end;
+
+procedure QueueUpload(tex:TGLTexture;level:byte;data:pointer;pitch:integer;fmt:TImagePixelFormat);
+ var
+  req:TUploadRequest;
+  wnd:TWindow;
+ begin
+  wnd:=mainWindow;
+  if (wnd=nil) or not wnd.Acquire then raise EWarning.Create('Upload requires an open window');
+  try
+   req.tex:=tex;
+   req.level:=level;
+   req.data:=data;
+   req.pitch:=pitch;
+   req.format:=fmt;
+   req.done.Init;
+   tex.cs.Enter;
+   try
+    tex.EnsureWritable('Upload');
+    tex.AddRef;
+    Atomic.Inc(tex.pendingUploads);
+    try
+     if not wnd.QueueCall(@RunUpload,@req) then raise EWarning.Create('Upload rejected on shutdown');
+    except
+     Atomic.Dec(tex.pendingUploads);
+     Atomic.Dec(tex.refCounter); // caller still owns its reference
+     raise;
+    end;
+   finally
+    tex.cs.Leave;
+   end;
+  finally
+   wnd.Release;
+  end;
+  req.done.WaitFor;
+  if req.error<>'' then raise EError.Create('Texture upload failed: '+req.error);
+ end;
+
+procedure CheckUpload(tex:TGLTexture;data:pointer;w,h,pitch:integer;fmt:TImagePixelFormat);
+ var
+  bpp:integer;
+ begin
+  bpp:=pixelSize[fmt] div 8;
+  if (tex is TGLTextureArray) or (tex.layerOwner<>nil) or (tex.parent<>nil) then
+   raise EWarning.Create('Direct upload requires a standalone 2D texture');
+  if (data=nil) or (bpp=0) or (fmt in compressedFormats) or (fmt=ipfL4A4) or
+     ((tex.pixelFormat=ipfQuad16f) and (fmt<>ipfQuad16f)) or
+     (pitch mod bpp<>0) or (pitch<int64(w)*bpp) or
+     (int64(h-1)*pitch+int64(w)*bpp>High(integer)) then
+   raise EWarning.Create('Invalid upload data, format or pitch: '+tex.name);
+ end;
+
 procedure TGLTexture.Upload(pixelData:pointer;pitch:integer;pixelFormat:TImagePixelFormat);
  begin
   Upload(0,pixelData,pitch,pixelFormat);
@@ -1455,50 +1742,31 @@ procedure TGLTexture.Upload(mipLevel:byte;pixelData:pointer;pitch:integer;pixelF
   {$ENDIF}
  begin
   EnsureWritable('Upload');
+  if IsLocked then raise EWarning.Create('Cannot upload a locked texture');
   if (mipLevel>MAX_LEVEL) or (mipLevel>=Log2i(Max(realWidth,realHeight)+1)) then
    raise EWarning.Create('Invalid mip level: '+name);
-  if (self.pixelFormat=ipfQuad16f) and ((pixelFormat<>ipfQuad16f) or
-     (pitch mod 8<>0) or (pitch<8*Max(realWidth shr mipLevel,1))) then
-   raise EWarning.Create('Invalid RGBA16F upload format or pitch');
   EnsureNotCompressed('Upload');
-  if not InMainThread then begin // upload request from non-main thread: sync
-   ASSERT(self.pixelFormat=pixelFormat);
-   repeat
-    cs.Enter;
-    if uploadRequest.data=nil then break;
-    cs.Leave;
-    CoreTime.Sleep(0);
-   until false;
-   uploadRequest.pitch:=pitch;
-   uploadRequest.mipLevel:=mipLevel;
-   uploadRequest.pf:=pixelFormat;
-   uploadRequest.x:=0;
-   uploadRequest.y:=0;
-   uploadRequest.width:=0;
-   uploadRequest.height:=0;
-   uploadRequest.data:=pixelData;
-   cs.Leave;
-   Signal('GLImages\Upload',TTag(self));
-   // wait until request is complete
-   while uploadRequest.data<>nil do CoreTime.Sleep(0);
+  CheckUpload(self,pixelData,Max(realWidth shr mipLevel,1),Max(realHeight shr mipLevel,1),pitch,pixelFormat);
+  if not InMainThread and not glThread then begin
+   QueueUpload(self,mipLevel,pixelData,pitch,pixelFormat);
    exit;
   end;
   // Direct upload
   cs.Enter;
   try
+   GetGLFormat(pixelFormat,format,subFormat,internalFormat);
    if mipLevel>mipmaps then begin
     mipmaps:=mipLevel;
     if texName<>0 then UpdateFilter;
    end;
    if texName=0 then InitStorage;
    BindScratch; // the level is (re)allocated: no DSA call for that
-   GetGLFormat(PixelFormat,format,subFormat,internalFormat);
    if HasFlag(tfSRGB) then internalFormat:=GL_SRGB8_ALPHA8;
    bpp:=pixelSize[pixelFormat] div 8;
    glPixelStorei(GL_UNPACK_ROW_LENGTH,pitch div bpp);
    {$IFDEF GLES}
    if pixelFormat in [ipfARGB,ipfXRGB] then begin
-    uploadBuf:=BGRAToRGBACopy(pixelData,(pitch div bpp)*Max(realheight shr mipLevel,1));
+    uploadBuf:=BGRAToRGBACopy(pixelData,(pitch div bpp)*(Max(realHeight shr mipLevel,1)-1)+Max(realWidth shr mipLevel,1));
     glTexImage2D(GL_TEXTURE_2D,mipLevel,internalFormat,
       Max(realwidth shr mipLevel,1),Max(realheight shr mipLevel,1),0,format,subFormat,uploadBuf);
     FreeMem(uploadBuf);
@@ -1528,22 +1796,21 @@ procedure TGLTexture.UploadPart(mipLevel:byte;x,y,width,height:integer;pixelData
   {$ENDIF}
  begin
   EnsureWritable('UploadPart');
-  if mipLevel>mipmaps then raise EWarning.Create('Invalid partial mip level: '+name);
-  if (self.pixelFormat=ipfQuad16f) and ((pixelFormat<>ipfQuad16f) or
-     (pitch mod 8<>0) or (pitch<8*width)) then
-   raise EWarning.Create('Invalid RGBA16F upload format or pitch');
+  if IsLocked then raise EWarning.Create('Cannot upload a locked texture');
+  CheckRegion(self,mipLevel,x,y,width,height);
+  CheckUpload(self,pixelData,width,height,pitch,pixelFormat);
   EnsureNotCompressed('UploadPart');
-  ASSERT(InMainThread,'Direct upload is available in the main thread only');
+  if not InMainThread and not glThread then raise EWarning.Create('Partial upload requires a graphics thread');
   cs.Enter;
   try
-   ASSERT(texName<>0,'Texture '+name+' must be initialized before partial update');
+   if texName=0 then raise EWarning.Create('Texture must be initialized before partial update: '+name);
    GetGLFormat(PixelFormat,format,subFormat,internalFormat);
    bpp:=pixelSize[pixelFormat] div 8;
    glPixelStorei(GL_UNPACK_ROW_LENGTH,pitch div bpp);
    {$IFDEF GLES}
    BindScratch;
    if pixelFormat in [ipfARGB,ipfXRGB] then begin
-    uploadBuf:=BGRAToRGBACopy(pixelData,(pitch div bpp)*height);
+    uploadBuf:=BGRAToRGBACopy(pixelData,(pitch div bpp)*(height-1)+width);
     glTexSubImage2D(GL_TEXTURE_2D,mipLevel,x,y,width,height,format,subFormat,uploadBuf);
     FreeMem(uploadBuf);
    end else
@@ -1568,35 +1835,43 @@ procedure TGLTexture.InitStorage;
   format,subformat,internalFormat:cardinal;
   mipLevel:integer;
  begin
+  if (layerOwner<>nil) or (parent<>nil) then
+   raise EWarning.Create('Cannot allocate standalone storage for a texture view');
   if texName<>0 then exit;
   glGenTextures(1,@texname);
-  CheckForGLError('S11');
-  BindScratch; // storage is allocated through the binding in any mode
-  if HasFlag(tfClamped) then begin
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-  end else begin
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
-  end;
-  if HasFlag(tfClampV) then glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-  CheckForGLError('S13');
-  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,mipmaps);
-  CheckForGLError('S14');
-  // Allocate texture storage
-  GetGLFormat(PixelFormat,format,subFormat,internalFormat);
-  if HasFlag(tfSRGB) then internalFormat:=GL_SRGB8_ALPHA8;
-  CheckForGLError('S15');
-  // Compressed levels can't be preallocated this way: their storage is created by
-  // glCompressedTexImage2D at upload time (see UploadInternalData)
-  if not (pixelFormat in compressedFormats) then
-   for mipLevel:=0 to mipMaps do begin
-    glTexImage2D(GetTextureTarget,mipLevel,internalFormat,
-      Max(realwidth shr mipLevel,1),Max(realheight shr mipLevel,1),0,format,subFormat,nil);
-    CheckForGLError('S17');
+  if texName<>0 then TrackGLResource(grTexture,1);
+  try
+   CheckForGLError('S11');
+   BindScratch; // storage is allocated through the binding in any mode
+   if HasFlag(tfClamped) then begin
+     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+   end else begin
+     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
    end;
-  SetLabel;
-  UpdateFilter;
+   if HasFlag(tfClampV) then glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+   CheckForGLError('S13');
+   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAX_LEVEL,mipmaps);
+   CheckForGLError('S14');
+   // Allocate texture storage
+   GetGLFormat(PixelFormat,format,subFormat,internalFormat);
+   if HasFlag(tfSRGB) then internalFormat:=GL_SRGB8_ALPHA8;
+   CheckForGLError('S15');
+   // Compressed levels can't be preallocated this way: their storage is created by
+   // glCompressedTexImage2D at upload time (see UploadInternalData)
+   if not (pixelFormat in compressedFormats) then
+    for mipLevel:=0 to mipMaps do begin
+     glTexImage2D(GetTextureTarget,mipLevel,internalFormat,
+       Max(realwidth shr mipLevel,1),Max(realheight shr mipLevel,1),0,format,subFormat,nil);
+     CheckForGLError('S17');
+    end;
+   SetLabel;
+   UpdateFilter;
+  except
+   ReleaseTextureName;
+   raise;
+  end;
  end;
 
 procedure TGLTexture.InvalidateGeneratedLevels;
@@ -1633,11 +1908,10 @@ function TGLTexture.IsBound(stage:integer):boolean;
 
 procedure TGLTexture.UploadInternalData;
  var
-  needInit,dsa:boolean;
+  dsa:boolean;
   format,subformat,internalFormat:cardinal;
   i,bpp,level,stride:integer;
  begin
-  needInit:=false;
   cs.Enter;
   try
   InitStorage;
@@ -1656,6 +1930,7 @@ procedure TGLTexture.UploadInternalData;
    for level:=0 to mipmaps do
     if length(realData[level])>0 then
      SwapRedBlue8888(@realData[level,0],length(realData[level]) div 4); // buffer size, not shr dims: `w shr level` hits 0 on tail mips
+  try
   {$ENDIF}
   if pixelFormat in compressedFormats then begin
    // Compressed data can only be uploaded a whole level at a time, so dirty rects are ignored
@@ -1691,11 +1966,13 @@ procedure TGLTexture.UploadInternalData;
      dCount[level]:=0;
     end;
   {$IFDEF GLES}
+  finally
   // swap back: realData keeps its original BGRA-family in-memory layout for other consumers
   if pixelFormat in [ipfARGB,ipfXRGB] then
    for level:=0 to mipmaps do
     if length(realData[level])>0 then
      SwapRedBlue8888(@realData[level,0],length(realData[level]) div 4); // buffer size, not shr dims: `w shr level` hits 0 on tail mips
+  end;
   {$ENDIF}
   // Set level limit - otherwise texture sampler will produce black
   {$IFDEF GLES}
@@ -1721,21 +1998,6 @@ procedure TGLTexture.UploadInternalData;
 
 {$ENDREGION}
 
-procedure EventHandler(event:TEventStr;tag:TTag);
-var
- tex:TTexture;
- tg:TGlTexture;
-begin
- if SameText(event,'GLImages\DeleteTexture') then begin
-  tex:=TTexture(UIntPtr(tag));
-  resourceManagerGL.FreeImage(tex);
- end else
- if SameText(event,'GLImages\Upload') then begin
-  tg:=TGLTexture(UIntPtr(tag));
-  tg.ProcessUploadRequest;
- end;
-end;
-
 { TGLResourceManager }
 {$REGION ResourceManager}
 procedure TGLResourceManager.AllocRenderTarget(tex:TGLTexture;flags:cardinal);
@@ -1744,7 +2006,6 @@ var
  status:cardinal;
  previousDraw,previousRead:GLint;
  drawBuffer:GLenum;
- renderBuffer:GLUint;
  lab:String8;
 begin
  begin
@@ -1752,9 +2013,10 @@ begin
     Log.Debug(sysUtils.Format('AllocImage RT %dx%d %d (%s)',[tex.width,tex.height,flags,tex.name]))
    else
     Log.Msg(sysUtils.Format('AllocImage RT %dx%d %d (%s)',[tex.width,tex.height,flags,tex.name]));
+  if not InMainThread and not glThread then raise EWarning.Create('Render target requires a graphics thread');
   if Max(tex.width,tex.height)>maxRTsize then raise EWarning.Create('AI: RT texture too large');
   // Standard way: use FBO
-  glGenFramebuffers(1,@tex.fbo);
+  CreateFramebuffer(tex);
   CheckForGLError('1'); // validate FBO creation itself
   glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@previousDraw);
   glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,@previousRead);
@@ -1766,6 +2028,7 @@ begin
   SetGLObjectLabel(GL_FRAMEBUFFER,tex.fbo,lab);
   CheckForGLError('2');
   glGenTextures(1,@tex.texname);
+  if tex.texName<>0 then TrackGLResource(grTexture,1);
   tex.BindScratch;
   CheckForGLError('3');
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
@@ -1780,11 +2043,11 @@ begin
    // No pixel format, but need depth buffer: allocate depth buffer only
    if tex.pixelFormat=ipfNone then begin
     // No need to access depth values - allocate renderbuffer storage
-    glGenRenderbuffers(1,@renderBuffer);
-    glBindRenderbuffer(GL_RENDERBUFFER, renderBuffer);
+    glGenRenderbuffers(1,@tex.rbo);
+    if tex.rbo<>0 then TrackGLResource(grRenderbuffer,1);
+    glBindRenderbuffer(GL_RENDERBUFFER,tex.rbo);
     glRenderbufferStorage(GL_RENDERBUFFER, DEPTH_RB_FORMAT, tex.width, tex.height);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, renderBuffer);
-    tex.rbo:=renderBuffer;
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,tex.rbo);
    end else begin
     // Allocate texture storage
     glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,tex.width,tex.height,0,GL_DEPTH_COMPONENT,GL_FLOAT,nil);
@@ -1803,17 +2066,18 @@ begin
    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,tex.texname,0);
 
    if Bits.HasAll(flags,aiDepthBuffer) then begin
-    glGenRenderbuffers(1,@renderBuffer);
-    glBindRenderbuffer(GL_RENDERBUFFER, renderBuffer);
+    glGenRenderbuffers(1,@tex.rbo);
+    if tex.rbo<>0 then TrackGLResource(grRenderbuffer,1);
+    glBindRenderbuffer(GL_RENDERBUFFER,tex.rbo);
     glRenderbufferStorage(GL_RENDERBUFFER, DEPTH_RB_FORMAT, tex.width, tex.height);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, renderBuffer);
-    tex.rbo:=renderBuffer;
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,tex.rbo);
    end;
    drawBuffer:=GL_COLOR_ATTACHMENT0;
   end;
 
   glDrawBuffers(1,@drawBuffer);
   glReadBuffer(drawBuffer);
+  CheckForGLError('Render target attachments');
   status:=glCheckFramebufferStatus(GL_FRAMEBUFFER);
   if status<>GL_FRAMEBUFFER_COMPLETE then
    raise EError.Create('FBO status: '+inttostr(status));
@@ -1826,6 +2090,24 @@ begin
  end;
 end;
 
+procedure TGLResourceManager.ValidateImageSize(w,h:integer;fmt:TImagePixelFormat;flags:cardinal);
+ var
+  stride,bytes:integer;
+ begin
+  if (w<=0) or (h<=0) or (w>(1 shl 30)) or (h>(1 shl 30)) then
+   raise EWarning.Create('Invalid texture dimensions');
+  if Bits.HasAll(flags,aiPow2) then begin
+   w:=NextPow2(w);
+   h:=NextPow2(h);
+  end;
+  if not Bits.HasAll(flags,aiSysMem) and (Max(w,h)>maxTextureSize) then
+   raise EWarning.Create('AI: Texture too large');
+  if (fmt=ipfNone) and Bits.HasAll(flags,aiDepthBuffer or aiRenderTarget) then exit;
+  if ((pixelSize[fmt]<8) and not (fmt in compressedFormats)) or (fmt=ipfL4A4) then
+   raise EWarning.Create('Unsupported texture format: '+PixFmt2Str(fmt));
+  GetLevelSize(fmt,w,h,stride,bytes);
+ end;
+
 function TGLResourceManager.AllocImage(width,height:integer; PixFmt:TImagePixelFormat; flags:cardinal;
   name:String8):TTexture;
 begin
@@ -1837,8 +2119,7 @@ function TGLResourceManager.AllocImage(width,height,mipLevels:integer; PixFmt:TI
 var
  tex:TGlTexture;
 begin
- ASSERT((width>0) AND (height>0),'Zero width or height: '+name);
- ASSERT((pixFmt<>ipfNone) or Bits.HasAll(flags,aiDepthBuffer),'Invalid pixel format for '+name);
+ ValidateImageSize(width,height,pixFmt,flags);
  if (mipLevels<0) or (mipLevels>TGLTexture.MAX_LEVEL) or
     (mipLevels>=Log2i(Max(width,height)+1)) then
   raise EWarning.Create('Invalid mip count: '+name);
@@ -1850,8 +2131,6 @@ begin
  if Bits.HasAll(flags,aiSRGB) and ((pixFmt<>ipfARGB) or
      not Bits.HasAll(flags,aiTexture) or Bits.HasAny(flags,aiRenderTarget or aiSysMem)) then
   raise EWarning.Create('sRGB requires a standalone ipfARGB texture: '+name);
- if not Bits.HasAll(flags,aiSysMem) and ((width>maxTextureSize) or (height>maxTextureSize)) then
-  raise EWarning.Create('AI: Texture too large');
  if (pixFmt in compressedFormats) and not CompressedFormatSupported(pixFmt) then
   raise EWarning.Create('Compressed texture format is not supported by the GPU: '+PixFmt2Str(pixFmt));
  tex:=nil;
@@ -1900,15 +2179,7 @@ begin
  if flags and aiRenderTarget>0 then begin
   AllocRenderTarget(tex,flags);
  end else begin
-  {// Not render target -> NO ANY GL* CALLS TO ALLOW MULTITHREADED ALLOCATION
-  tex.pitch:=width*pixelSize[pixFmt] div 8;
-  datasize:=tex.pitch*height;
-  if pixFMT in [ipfDXT1,ipfDXT3,ipfDXT5] then begin
-   tex.pitch:=tex.pitch div 4;
-   datasize:=datasize div 16;
-  end;
-  SetLength(tex.realData[0],datasize);}
-
+  // Keep CPU allocation independent of any current GL context.
   Bits.SetFlag(tex.caps,tfDirectAccess); // Can be locked
   if Bits.HasAll(flags,aiClampUV) then
    Bits.SetFlag(tex.caps,tfClamped);
@@ -1944,12 +2215,14 @@ function TGLResourceManager.AllocArray(width,height:integer;PixFmt:TImagePixelFo
                 arraySize:integer;flags:cardinal;name:String8):TGLTextureArray;
 var
  tex:TGlTextureArray;
- dataSize,z:integer;
+ z:integer;
 begin
- ASSERT((width>0) AND (height>0),'Zero width or height: '+name);
- ASSERT((pixFmt<>ipfNone) or Bits.HasAll(flags,aiDepthBuffer),'Invalid pixel format for '+name);
- if (flags and aiSysMem=0) and ((width>maxTextureSize) or (height>maxTextureSize)) then
-  raise EWarning.Create('AI: Texture too large');
+ ValidateImageSize(width,height,pixFmt,flags);
+ if (arraySize<=0) or (pixFmt in compressedFormats) or (pixFmt=ipfNone) then
+  raise EWarning.Create('Invalid texture array size or format');
+ if Bits.HasAll(flags,aiTexture3D) then begin
+  if (arraySize>max3D) or (Max(width,height)>max3D) then raise EWarning.Create('3D texture too large');
+ end else if arraySize>maxLayers then raise EWarning.Create('Too many texture layers');
  tex:=nil;
  try
  cSect.Enter;
@@ -1975,20 +2248,12 @@ begin
 
  if Bits.HasAll(flags,aiTexture3D) then Bits.SetFlag(tex.caps,tfTexture);
 
- tex.pitch:=width*pixelSize[pixFmt] div 8;
- datasize:=tex.pitch*height;
- if pixFMT in [ipfDXT1,ipfDXT3,ipfDXT5] then begin
-  tex.pitch:=tex.pitch div 4;
-  datasize:=datasize div 16;
- end;
+ // Layer adapters are private CPU storage. Keep them out of the texture
+ // registry so shutdown cannot release both the array and its children.
  for z:=0 to high(tex.layers) do begin
-  tex.layers[z]:=AllocImage(width,height,pixFmt,0,name+'_lay'+inttostr(z)) as TGLTexture;
-{  tex.layers[z].width:=width;
-  tex.layers[z].height:=height;
-  tex.layers[z].pixelFormat:=tex.pixelFormat;
-  tex.layers[z].realwidth:=width;
-  tex.layers[z].realheight:=height;
-  SetLength(tex.layers[z].realData[0],datasize);}
+  tex.layers[z]:=AllocImage(width,height,pixFmt,0,'_'+name+'_lay'+IntToStr(z)) as TGLTexture;
+  tex.layers[z].layerOwner:=tex;
+  TrackGLResource(grLayer,1);
  end;
 
  Bits.SetFlag(tex.caps,tfDirectAccess); // Can be locked
@@ -1997,7 +2262,7 @@ begin
   // Mip-maps
  if Bits.HasAll(flags,aiAutoMipmap) then begin
   Bits.SetFlag(tex.caps,tfAutoMipMap);
-  tex.mipmaps:=Log2i(Max(width,height)+1)-1; // floor(log2): an NPOT chain ends at 1 pixel
+  tex.mipmaps:=Min(Log2i(Max(width,height)+1)-1,tex.MAX_LEVEL); // floor(log2): an NPOT chain ends at 1 pixel
  end;
 
  tex.u1:=0; tex.u2:=tex.width/width;
@@ -2023,10 +2288,9 @@ begin
  try
   resourceManagerGL:=self;
 
-  glPixelStorei(GL_UNPACK_ALIGNMENT,1);
   mainThreadID:=GetCurrentThreadId;
-  resourceManagerGL:=self;
-  SetEventHandler('GLImages',EventHandler,emMixed);
+  glGetIntegerv(GL_MAX_ARRAY_TEXTURE_LAYERS,@maxLayers);
+  glGetIntegerv(GL_MAX_3D_TEXTURE_SIZE,@max3D);
   {$IFDEF GLES}
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, @maxTextureSize);
   maxRBsize:=maxTextureSize;
@@ -2058,6 +2322,7 @@ begin
  // If some textures are still alive here, we log and force cleanup.
  DebugMsg('[LIFECYCLE] Destroy %s',[ClassName]);
  Log.Msg('[LIFECYCLE] Destroy '+ClassName);
+ DrainGLReleases;
  // Free all remaining textures
  hash:=TGLTexture.ClassHash;
  if hash<>nil then begin
@@ -2082,54 +2347,29 @@ procedure TGLResourceManager.FreeImage(var image:TTexture);
 var
  tex:TGLTexture;
 begin
- // Must run on render thread with active GL context for actual GPU deletion.
- // Non-main thread requests are marshalled via GLImages\DeleteTexture signal.
  if image=nil then exit;
- // Wrong thread?
- if not InMainThread then begin
-  if not (image is TGLTexture) then raise EError.Create('Not a GLTexture! '+IntToHEx(cardinal(image),8));
-  Signal('GLIMAGES\DeleteTexture',TTag(image));
-  image:=nil;
-  exit;
- end;
+ if not (image is TGLTexture) then raise EWarning.Create('FI: not a GL texture');
+ tex:=TGLTexture(image);
+ if tex.layerOwner<>nil then raise EWarning.Create('Array layers are borrowed');
  cSect.Enter;
  try
- dec(image.refCounter);
- if image.refCounter>=0 then begin
-  image:=nil;
-  exit; // prevent object deletion
- end;
-
- if image.parent<>nil then begin
-  TGLTexture(image).DetachView; // while the parent is still known (and alive)
-  FreeImage(image.parent);
- end;
-
- if image is TGLTexture then begin
-  tex:=image as TGLTexture;
-  if tex.fbo<>0 then begin // free framebuffer
-   {$IFDEF GLES}
-   glDeleteFramebuffers(1,@tex.fbo); // core in ES 3.0
-   {$ELSE}
-   if GL_VERSION_3_0 or GL_ARB_framebuffer_object then
-    glDeleteFramebuffers(1,@tex.fbo)
-   else
-   if GL_EXT_framebuffer_object then
-    glDeleteFramebuffersExt(1,@tex.fbo)
-   else
-    raise EError.Create('TexMan FI: framebuffers not supported!');
-   {$ENDIF}
+  // Secondary windows release their own local objects directly. Worker calls
+  // transfer their reference to the next main frame or the final drain.
+  if not InMainThread and not (glThread and ((tex.ownerThread=GetCurrentThreadID) or
+     (tex.fboOwner=GetCurrentThreadID))) then begin
+   SetLength(deferredImages,length(deferredImages)+1);
+   deferredImages[high(deferredImages)]:=image;
+   Atomic.Inc(pendingImages);
+   image:=nil;
+   exit;
   end;
-  if tex.rbo<>0 then glDeleteRenderbuffers(1,@tex.rbo);
-  tex.rbo:=0;
-  if tex.texname<>0 then glDeleteTextures(1,@tex.texname);
-  tex.texname:=0;
-  InvalidateTextureCaches;
-  if shadersAPI<>nil then shadersAPI.ForgetTexture(tex); // a later shader switch rebinds the current textures
-  tex.Free;
   image:=nil;
- end else
-  raise EWarning.Create('FI: not a GL texture');
+  if Atomic.Dec(tex.refCounter)>=0 then exit;
+  if tex.parent<>nil then begin
+   tex.DetachView;
+   FreeImage(tex.parent);
+  end;
+  tex.Free;
  finally
   cSect.Leave;
  end;
@@ -2147,8 +2387,7 @@ end;
 
 function TGLResourceManager.GetStatus(line:byte):string;
 begin
- result:='';
- raise EError.Create('TGLResourceManager.GetStatus is not implemented');
+ result:=GLResourceStatus;
 end;
 
 procedure TGLResourceManager.SetTexFilter(img:TTexture;filter:TTexFilter);
@@ -2215,6 +2454,10 @@ var
  glFormat,subFormat,internalFormat:cardinal;
  old:TTexture;
 begin
+ if img.HasFlag(tfRenderTarget) then begin
+  ValidateImageSize(newWidth,newHeight,img.pixelFormat,aiRenderTarget or aiDepthBuffer);
+  if Max(newWidth,newHeight)>maxRTsize then raise EWarning.Create('RT texture too large');
+ end;
  // Render target -> resize
  // TODO: consider size quantization (over-allocate storage, render via viewport) to avoid
  // driver-side realloc on every tick of interactive window resize (resize storm)
@@ -2249,6 +2492,7 @@ begin
  ASSERT(dBuf.HasFlag(tfRenderTarget));
  target:=tex as TGLTexture;
  depth:=dBuf as TGLTexture;
+ target.CheckTargetOwner;
  // Save framebuffer binding
  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@prevFramebuffer);
  glBindFramebuffer(GL_FRAMEBUFFER,target.fbo);
@@ -2269,77 +2513,94 @@ end;
 
 // ---- Data buffers ----
 {$REGION BUFFERS}
+function BufferBytes(stride,count:integer):integer;
+ begin
+  if (stride<=0) or (count<0) or (int64(stride)*count>High(integer)) then
+   raise EWarning.Create('Invalid buffer size');
+  result:=stride*count;
+ end;
+
+function GLUsage(usage:TBufferUsage):cardinal;
+ begin
+  case usage of
+   buStatic:result:=GL_STATIC_DRAW;
+   buDynamic:result:=GL_DYNAMIC_DRAW;
+   buTemporary:result:=GL_STREAM_DRAW;
+   else raise EWarning.Create('Invalid buffer usage');
+  end;
+ end;
+
+function AllocateVB(vb:TVertexBufferGL;usage:TBufferUsage):TVertexBuffer;
+ begin
+  try
+   vb.usage:=GLUsage(usage);
+   glGenBuffers(1,@vb.buffer);
+   if vb.buffer<>0 then TrackGLResource(grVB,1);
+   if vb.buffer=0 then begin
+    CheckForGLError('GenVB');
+    raise EError.Create('Cannot allocate VB');
+   end;
+   glBindBuffer(GL_ARRAY_BUFFER,vb.buffer);
+   TrackArrayBufferBinding(vb.buffer);
+   glBufferData(GL_ARRAY_BUFFER,vb.sizeInBytes,nil,vb.usage);
+   CheckForGLError('AllocVB');
+   SetGLObjectLabel(GL_BUFFER,vb.buffer,BuildVBLabel(vb));
+   result:=vb;
+  except
+   if vb.buffer<>0 then begin
+    glBindBuffer(GL_ARRAY_BUFFER,0);
+    TrackArrayBufferBinding(0);
+   end;
+   vb.Free;
+   raise;
+  end;
+ end;
+
 function TGLResourceManager.AllocVertexBuffer(layout:TVertexLayout;numVertices:integer;
   usage:TBufferUsage;flags:cardinal):TVertexBuffer;
-var
- vb:TVertexBufferGL;
-begin
- vb:=TVertexBufferGL.Create(layout,numVertices,flags);
- vb.publishedSync:=nil;
- glGenBuffers(1,@vb.buffer);
- ASSERT(vb.buffer<>0);
- glBindBuffer(GL_ARRAY_BUFFER,vb.buffer);
- TrackArrayBufferBinding(vb.buffer);
- case usage of
-  buStatic:    vb.usage:=GL_STATIC_DRAW;
-  buDynamic:   vb.usage:=GL_DYNAMIC_DRAW;
-  buTemporary: vb.usage:=GL_STREAM_DRAW;
+ begin
+  BufferBytes(layout.stride,numVertices);
+  result:=AllocateVB(TVertexBufferGL.Create(layout,numVertices,flags),usage);
  end;
- glBufferData(GL_ARRAY_BUFFER,vb.strideBytes*numVertices,nil,vb.usage);
- CheckForGLError('AllocVB'); // validate real allocation call
- // Stage 7: semantic label is taken from vb.debugName when provided by caller.
- SetGLObjectLabel(GL_BUFFER,vb.buffer,BuildVBLabel(vb));
- result:=vb;
-end;
 
-// Layout-less vertex buffer with an explicit byte stride (R-19 TGpuMesh path).
-// The caller binds attributes via renderDevice.BindMeshLayout(TGpuLayout), so the
-// packed TVertexLayout is not involved.
 function TGLResourceManager.AllocRawVertexBuffer(strideBytes,numVertices:integer;
   usage:TBufferUsage;flags:cardinal):TVertexBuffer;
-var
- vb:TVertexBufferGL;
-begin
- vb:=TVertexBufferGL.Create(strideBytes,numVertices,flags);
- vb.publishedSync:=nil;
- glGenBuffers(1,@vb.buffer);
- ASSERT(vb.buffer<>0);
- glBindBuffer(GL_ARRAY_BUFFER,vb.buffer);
- TrackArrayBufferBinding(vb.buffer);
- case usage of
-  buStatic:    vb.usage:=GL_STATIC_DRAW;
-  buDynamic:   vb.usage:=GL_DYNAMIC_DRAW;
-  buTemporary: vb.usage:=GL_STREAM_DRAW;
+ begin
+  BufferBytes(strideBytes,numVertices);
+  result:=AllocateVB(TVertexBufferGL.Create(strideBytes,numVertices,flags),usage);
  end;
- glBufferData(GL_ARRAY_BUFFER,vb.strideBytes*numVertices,nil,vb.usage);
- CheckForGLError('AllocRawVB');
- SetGLObjectLabel(GL_BUFFER,vb.buffer,BuildVBLabel(vb));
- result:=vb;
-end;
 
 function TGLResourceManager.AllocIndexBuffer(indCount:integer;elementSize:integer;
   usage:TBufferUsage;flags:cardinal):TIndexBuffer;
-var
- ib:TIndexBufferGL;
-begin
- ASSERT(elementSize in [2,4]);
- ib:=TIndexBufferGL.Create(indCount,elementSize,flags);
- ib.publishedSync:=nil;
- glGenBuffers(1,@ib.buffer);
- ASSERT(ib.buffer<>0);
- glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,ib.buffer);
- TrackElementBufferBinding(ib.buffer);
- case usage of
-  buStatic:    ib.usage:=GL_STATIC_DRAW;
-  buDynamic:   ib.usage:=GL_DYNAMIC_DRAW;
-  buTemporary: ib.usage:=GL_STREAM_DRAW;
+ var
+  ib:TIndexBufferGL;
+ begin
+  if not (elementSize in [2,4]) then raise EWarning.Create('Invalid index size');
+  BufferBytes(elementSize,indCount);
+  ib:=TIndexBufferGL.Create(indCount,elementSize,flags);
+  try
+   ib.usage:=GLUsage(usage);
+   glGenBuffers(1,@ib.buffer);
+   if ib.buffer<>0 then TrackGLResource(grIB,1);
+   if ib.buffer=0 then begin
+    CheckForGLError('GenIB');
+    raise EError.Create('Cannot allocate IB');
+   end;
+   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,ib.buffer);
+   TrackElementBufferBinding(ib.buffer);
+   glBufferData(GL_ELEMENT_ARRAY_BUFFER,ib.sizeInBytes,nil,ib.usage);
+   CheckForGLError('AllocIB');
+   SetGLObjectLabel(GL_BUFFER,ib.buffer,BuildIBLabel(ib));
+   result:=ib;
+  except
+   if ib.buffer<>0 then begin
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);
+    TrackElementBufferBinding(0);
+   end;
+   ib.Free;
+   raise;
+  end;
  end;
- glBufferData(GL_ELEMENT_ARRAY_BUFFER,indCount*elementSize,nil,ib.usage);
- CheckForGLError('AllocIB'); // validate real allocation call
- // Stage 7: semantic label is taken from ib.debugName when provided by caller.
- SetGLObjectLabel(GL_BUFFER,ib.buffer,BuildIBLabel(ib));
- result:=ib;
-end;
 
 procedure TGLResourceManager.UseVertexBuffer(vb:TVertexBuffer);
 begin
@@ -2379,67 +2640,95 @@ end;
 destructor TVertexBufferGL.Destroy;
 begin
  ResetPublishState;
- if buffer<>0 then glDeleteBuffers(1,@buffer);
+ if buffer<>0 then begin
+  glDeleteBuffers(1,@buffer);
+  TrackGLResource(grVB,-1);
+ end;
  inherited;
 end;
 
 destructor TIndexBufferGL.Destroy;
 begin
  ResetPublishState;
- if buffer<>0 then glDeleteBuffers(1,@buffer);
+ if buffer<>0 then begin
+  glDeleteBuffers(1,@buffer);
+  TrackGLResource(grIB,-1);
+ end;
  inherited;
 end;
 
 procedure TVertexBufferGL.Resize(newCount:integer);
 begin
  EnsureWritable('Resize');
+ BufferBytes(strideBytes,newCount);
  BeginWrite;
- count:=newCount;
- sizeInBytes:=count*strideBytes;
- glBindBuffer(GL_ARRAY_BUFFER,buffer);
- TrackArrayBufferBinding(buffer);
- glBufferData(GL_ARRAY_BUFFER,sizeInBytes,nil,usage);
- glBindBuffer(GL_ARRAY_BUFFER,0);
- TrackArrayBufferBinding(0);
- EndWrite;
+ try
+  glBindBuffer(GL_ARRAY_BUFFER,buffer);
+  TrackArrayBufferBinding(buffer);
+  glBufferData(GL_ARRAY_BUFFER,newCount*strideBytes,nil,usage);
+  CheckForGLError('ResizeVB');
+  count:=newCount;
+  sizeInBytes:=newCount*strideBytes;
+ finally
+  glBindBuffer(GL_ARRAY_BUFFER,0);
+  TrackArrayBufferBinding(0);
+  EndWrite;
+ end;
 end;
 
 procedure TVertexBufferGL.Upload(fromVertex,numVertices:integer;vertexData:pointer);
 begin
  EnsureWritable('Upload');
+ if (fromVertex<0) or (numVertices<0) or (fromVertex>count-numVertices) or
+    ((numVertices>0) and (vertexData=nil)) then raise EWarning.Create('Invalid VB upload range');
  BeginWrite;
- glBindBuffer(GL_ARRAY_BUFFER,buffer);
- TrackArrayBufferBinding(buffer);
- glBufferSubData(GL_ARRAY_BUFFER,fromVertex*strideBytes,numVertices*strideBytes,vertexData);
- glBindBuffer(GL_ARRAY_BUFFER,0);
- TrackArrayBufferBinding(0);
- EndWrite;
+ try
+  glBindBuffer(GL_ARRAY_BUFFER,buffer);
+  TrackArrayBufferBinding(buffer);
+  glBufferSubData(GL_ARRAY_BUFFER,fromVertex*strideBytes,numVertices*strideBytes,vertexData);
+  CheckForGLError('UploadVB');
+ finally
+  glBindBuffer(GL_ARRAY_BUFFER,0);
+  TrackArrayBufferBinding(0);
+  EndWrite;
+ end;
 end;
 
 procedure TIndexBufferGL.Resize(newCount:integer);
 begin
  EnsureWritable('Resize');
+ BufferBytes(bytesPerIndex,newCount);
  BeginWrite;
- count:=newCount;
- sizeInBytes:=count*bytesPerIndex;
- glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,buffer);
- TrackElementBufferBinding(buffer);
- glBufferData(GL_ELEMENT_ARRAY_BUFFER,sizeInBytes,nil,usage);
- glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);
- TrackElementBufferBinding(0);
- EndWrite;
+ try
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,buffer);
+  TrackElementBufferBinding(buffer);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER,newCount*bytesPerIndex,nil,usage);
+  CheckForGLError('ResizeIB');
+  count:=newCount;
+  sizeInBytes:=newCount*bytesPerIndex;
+ finally
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);
+  TrackElementBufferBinding(0);
+  EndWrite;
+ end;
 end;
 
 procedure TIndexBufferGL.Upload(fromIndex,numIndices:integer;indexData:pointer);
 begin
  EnsureWritable('Upload');
+ if (fromIndex<0) or (numIndices<0) or (fromIndex>count-numIndices) or
+    ((numIndices>0) and (indexData=nil)) then raise EWarning.Create('Invalid IB upload range');
  BeginWrite;
- glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,buffer);
- TrackElementBufferBinding(buffer);
- glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,fromIndex*bytesPerIndex,numIndices*bytesPerIndex,indexData);
- glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);
- TrackElementBufferBinding(0);
- EndWrite;
+ try
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,buffer);
+  TrackElementBufferBinding(buffer);
+  glBufferSubData(GL_ELEMENT_ARRAY_BUFFER,fromIndex*bytesPerIndex,numIndices*bytesPerIndex,indexData);
+  CheckForGLError('UploadIB');
+ finally
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,0);
+  TrackElementBufferBinding(0);
+  EndWrite;
+ end;
 end;
 
 procedure TVertexBufferGL.PublishUpdate;
@@ -2521,7 +2810,7 @@ var
   i:integer;
   t:TGLTexture;
 begin
-  body:='';
+  body:='GL: '+GLResourceStatus+LineBreak;
   objects:=TTextureAccess.ListAll;
   for i:=0 to high(objects) do begin
     if not (objects[i] is TGLTexture) then continue;

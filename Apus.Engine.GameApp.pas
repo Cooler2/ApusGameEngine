@@ -211,7 +211,7 @@ type
  // Default loading scene displaying spinner
  TLoadingScene=class(TGameScene)
   v:TAnimatedValue;
-  tex:TTexture;
+  class var tex:TTexture; // spinner owned by the application graphics lifetime
   constructor Create;
   function GetArea:TRect; override;
   procedure Render; override;
@@ -872,6 +872,7 @@ procedure EngineEventHandler(event:TEventStr;tag:TTag);
   wnd:TWindow;
  begin
   if app=nil then exit;
+  if event.Same('Engine\BeforeDoneGraph') then FreeImage(TLoadingScene.tex);
   if event='ENGINE\SURFACECHANGED' then begin
    wnd:=TWindow(UIntPtr(tag));
    // Startup values are applied by SetupGameSettings/SetupHighDPI: text and UI

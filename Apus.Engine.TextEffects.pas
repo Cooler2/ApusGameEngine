@@ -59,7 +59,7 @@ interface
  procedure FlushTextFXCache;
 
 implementation
- uses Types, Apus.Images, Apus.Geom2D, Apus.Geom3D,
+ uses SysUtils, Types, Apus.Images, Apus.Geom2D, Apus.Geom3D,
    Apus.Engine.Resources, Apus.Engine.Graphics, Apus.Engine.TextDraw;
 
  const
@@ -558,7 +558,7 @@ implementation
 
  procedure FlushTextFXCache;
   begin
-   if fxState<>nil then fxState.Clear;
+   FreeAndNil(fxState);
   end;
 
 end.

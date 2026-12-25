@@ -8,7 +8,7 @@ program TestWindowSceneShow;
 {$I ..\defines.inc}
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
-  SysUtils,Types,Apus.Core,Apus.EventMan,
+  SysUtils,Types,Apus.Core,Apus.EventMan,Apus.Threads,Apus.Images,Apus.Engine.ResManGL,
   {$IFDEF GLDESKTOP}dglOpenGL,{$ENDIF}
   {$IFDEF GLES}dglOpenGLES,{$ENDIF}
   Apus.Engine.API,Apus.Engine.Types,Apus.Engine.GameApp,Apus.Engine.Scene,
@@ -221,6 +221,68 @@ begin
   end;
 end;
 
+var
+  targetReady:TLightweightEvent;
+  foreignTarget:TTexture;
+  targetError:string;
+
+procedure CreateTarget(param:pointer);
+begin
+  try
+    try
+      foreignTarget:=AllocImage(32,32,ipfARGB,aiRenderTarget or aiDepthBuffer,'_extraTarget');
+      gfx.BeginPaint(foreignTarget);
+      try
+        gfx.target.Clear($FF112233,-1,-1);
+        DrawShapeProgram($FFAABBCC);
+      finally
+        gfx.EndPaint;
+      end;
+    except
+      on e:Exception do targetError:=e.Message;
+    end;
+  finally
+    targetReady.SetEvent;
+  end;
+end;
+
+procedure TestWindowCycles;
+var
+  i:integer;
+  wnd:TWindow;
+  before,counts:TGLResourceCounts;
+  rejected:boolean;
+begin
+  StartTest('Window cycles release thread resources and context-local framebuffers');
+  before:=GLResourceCounts;
+  for i:=1 to 5 do begin
+    targetReady.Init;
+    targetError:='';
+    wnd:=game.AddWindow('Cycle',240,160,'CycleWindow');
+    try
+      Check(wnd.QueueCall(@CreateTarget,nil) and targetReady.WaitFor(3000),'target creation on window thread');
+      Check((targetError='') and (foreignTarget<>nil),'target created '+targetError);
+      if foreignTarget<>nil then begin
+        rejected:=false;
+        try
+          gfx.BeginPaint(foreignTarget);
+          gfx.EndPaint;
+        except on e:Exception do rejected:=true;end;
+        Check(rejected,'foreign framebuffer bind rejected');
+        // Alternate between a foreign release and an owner closing first.
+        if odd(i) then FreeImage(foreignTarget);
+      end;
+    finally
+      game.RemoveWindow(wnd);
+      FreeImage(foreignTarget);
+    end;
+    counts:=GLResourceCounts;
+    Check(CompareMem(@before,@counts,SizeOf(counts)),'after cycle '+IntToStr(i)+' '+GLResourceStatus);
+    Check(glGetError=GL_NO_ERROR,'main context still valid');
+  end;
+  EndTest;
+end;
+
 // The extra window is created outside the drawing of the main one
 function TDriverScene.Process:boolean;
 var
@@ -228,6 +290,7 @@ var
 begin
   result:=inherited;
   if stage<>stExtra then exit;
+  TestWindowCycles;
   StartTest('An extra window plays the effects');
   wnd:=game.AddWindow('Extra',240,160,'ShowTestExtra');
   extraDlg:=TExtraDialog.Create('ShowTestExtraDialog',false,wnd);

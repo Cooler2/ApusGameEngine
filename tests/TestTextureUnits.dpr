@@ -4,9 +4,12 @@
 // Requires a GL window: the smoke suites only compile it, run it locally.
 {$APPTYPE CONSOLE}
 program TestTextureUnits;
+{$I ..\defines.inc}
 uses
  {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
- SysUtils,Types,Apus.Core,Apus.Images,Apus.EventMan,
+ SysUtils,Types,Apus.Core,Apus.Images,Apus.EventMan,Apus.Threads,
+ {$IFDEF GLDESKTOP}dglOpenGL,{$ENDIF}
+ {$IFDEF GLES}dglOpenGLES,{$ENDIF}
  Apus.Engine.API,Apus.Engine.Types,Apus.Engine.Resources,Apus.Engine.GameApp,
  Apus.Engine.Scene,Apus.Engine.ResManGL;
 {$I ..\Base\tests\Test.inc}
@@ -22,6 +25,7 @@ type
  end;
 
 const
+ {$I ..\glsl_preamble.inc}
  RT_SIZE=16;
  RED=$FFC81E0A;
  GREEN=$FF0AB432;
@@ -33,8 +37,7 @@ const
  SHOW_NORMALMAP=1;
  SHOW_SHADOWMAP=2;
  SHOW_MATERIAL=3;
- VERTEX_SRC=
-  '#version 330'#10+
+ VERTEX_SRC=GLSL_VERTEX_HEADER+
   'uniform mat4 MVP;'#10+
   'layout (location=0) in vec3 position;'#10+
   'layout (location=1) in vec4 color;'#10+
@@ -42,8 +45,7 @@ const
   'out vec2 vTexCoord;'#10+
   'void main(void) { gl_Position = MVP*vec4(position,1.0); vTexCoord = texCoord; }'#10;
  // the samplers carry the names the shaders API binds: user stage 3 and the engine units
- FRAGMENT_SRC=
-  '#version 330'#10+
+ FRAGMENT_SRC=GLSL_FRAGMENT_HEADER+
   'uniform sampler2D tex3;'#10+
   'uniform sampler2D normalMap;'#10+
   'uniform sampler2D texShadowMap;'#10+
@@ -188,6 +190,198 @@ begin
  EndTest;
 end;
 
+procedure TestRollback;
+ var
+  before,counts:TGLResourceCounts;
+  tex:TTexture;
+  buf:TEngineBuffer;
+  prog:TShader;
+  failed:boolean;
+  i,oldSize:integer;
+  values:array[0..3] of cardinal;
+ begin
+  StartTest('Allocation and shader failures release GL objects before retry');
+  before:=GLResourceCounts;
+  for i:=0 to 7 do begin
+   failed:=false;
+   buf:=nil;
+   tex:=nil;
+   prog:=nil;
+   try
+    // A pending GL error exercises the rollback after acquiring a name.
+    if i in [0,2,3,4] then glEnable(0);
+    case i of
+     0:tex:=AllocImage(4,4,ipfARGB,aiRenderTarget,'FailedTarget');
+     1:tex:=AllocImage(4,4,ipfABGR,aiRenderTarget,'FailedTarget'); // fails after texture creation
+     2:buf:=gfx.resman.AllocRawVertexBuffer(4,4);
+     3:buf:=gfx.resman.AllocVertexBuffer(TVertex.layoutTex,4);
+     4:buf:=gfx.resman.AllocIndexBuffer(4);
+     5:prog:=shader.Build(GLSL_VERTEX_HEADER+'bad',FRAGMENT_SRC);
+     6:prog:=shader.Build(VERTEX_SRC,GLSL_FRAGMENT_HEADER+'bad');
+     7:prog:=shader.Build(VERTEX_SRC,GLSL_FRAGMENT_HEADER+
+       'in vec3 vTexCoord; out vec4 resultColor; void main(){resultColor=vec4(vTexCoord,1.0);}');
+    end;
+   except on e:Exception do failed:=true;end;
+   FreeImage(tex);
+   buf.Free;
+   prog.Free;
+   counts:=GLResourceCounts;
+   Check(failed and CompareMem(@counts,@before,SizeOf(counts)),'rollback '+IntToStr(i)+' '+GLResourceStatus);
+   case i of
+    0,1:begin
+     tex:=AllocImage(4,4,ipfARGB,aiRenderTarget or aiDepthBuffer,'FailedTarget');
+     FreeImage(tex);
+    end;
+    2:gfx.resman.AllocRawVertexBuffer(4,4).Free;
+    3:gfx.resman.AllocVertexBuffer(TVertex.layoutTex,4).Free;
+    4:gfx.resman.AllocIndexBuffer(4).Free;
+    else shader.Build(VERTEX_SRC,FRAGMENT_SRC).Free;
+   end;
+   counts:=GLResourceCounts;
+   Check(CompareMem(@counts,@before,SizeOf(counts)) and (glGetError=GL_NO_ERROR),'retry '+IntToStr(i));
+  end;
+  Mem.Clear(values,sizeof(values));
+  for i:=0 to 1 do begin
+   if i=0 then buf:=gfx.resman.AllocRawVertexBuffer(4,4)
+   else buf:=gfx.resman.AllocIndexBuffer(4);
+   try
+    failed:=false;
+    try
+     if i=0 then TVertexBuffer(buf).Upload(1,4,@values)
+     else TIndexBuffer(buf).Upload(1,4,@values);
+    except on e:Exception do failed:=true;end;
+    Check(failed,'oversized buffer write');
+    oldSize:=buf.sizeInBytes;
+    failed:=false;
+    try
+     glEnable(0);
+     if i=0 then TVertexBuffer(buf).Resize(8)
+     else TIndexBuffer(buf).Resize(8);
+    except on e:Exception do failed:=true;end;
+    Check(failed and (buf.sizeInBytes=oldSize),'failed resize did not commit new metadata');
+    if i=0 then TVertexBuffer(buf).Resize(4)
+    else TIndexBuffer(buf).Resize(4);
+    if i=0 then TVertexBuffer(buf).Upload(0,4,@values)
+    else TIndexBuffer(buf).Upload(0,4,@values);
+   finally
+    buf.Free;
+   end;
+  end;
+  EndTest;
+ end;
+
+var
+ workerTex:TTexture;
+ workerResult:integer;
+
+procedure UploadWorker;
+ var data:cardinal;
+ begin
+  data:=GREEN;
+  try
+   try
+    // A valid 4-byte row but no GL mapping: only the render thread can reject it.
+    workerTex.Upload(@data,4,ipfABGR);
+    exit;
+   except
+    on e:Exception do
+     if Pos('Unsupported pixel format',e.Message)=0 then exit;
+   end;
+   workerTex.Upload(@data,4,ipfARGB);
+   Atomic.Exchange(workerResult,1);
+  except
+   Atomic.Exchange(workerResult,-1);
+  end;
+ end;
+
+procedure TestWorker;
+ var
+  th:IThread;
+  deadline:int64;
+ begin
+  StartTest('Worker upload reports render-thread failure and can retry');
+  workerTex:=AllocImage(1,1,ipfARGB,aiTexture,'WorkerTexture');
+  try
+   th:=Thread.Start('TextureUploadTest',TThreadProc(@UploadWorker));
+   deadline:=CoreTime.Ticks+3000;
+   while th.IsRunning and (CoreTime.Ticks<deadline) do begin
+    mainWindow.RunQueuedCalls;
+    th.Wait(1);
+   end;
+   Check(not th.IsRunning and (Atomic.Load(workerResult)=1),'worker completed both requests');
+   if Atomic.Load(workerResult)=1 then begin
+    workerTex.Lock(0,lmReadOnly);
+    try
+     Check(PCardinal(workerTex.data)^=GREEN,'retry uploaded borrowed pixels');
+    finally
+     workerTex.Unlock;
+    end;
+   end;
+  finally
+   FreeImage(workerTex);
+  end;
+  EndTest;
+ end;
+
+type
+ TUploadProbe=class(TGLTexture)
+  function Queued:boolean;
+ end;
+
+function TUploadProbe.Queued:boolean;
+ begin
+  cs.Enter;
+  try
+   result:=Atomic.Load(pendingUploads)>0;
+  finally
+   cs.Leave;
+  end;
+ end;
+
+procedure ClosingWorker;
+ var data:cardinal;
+ begin
+  data:=GREEN;
+  try
+   workerTex.Upload(@data,4,ipfARGB);
+   exit;
+  except
+   on e:Exception do
+    if Pos('cancelled on shutdown',e.Message)=0 then exit;
+  end;
+  try
+   workerTex.Upload(@data,4,ipfARGB);
+  except
+   on e:Exception do
+    if Pos('open window',e.Message)>0 then Atomic.Exchange(workerResult,1);
+  end;
+ end;
+
+// Last test: close the queue with one request already accepted and one to follow.
+procedure TestClosing;
+ var
+  th:IThread;
+  deadline:int64;
+ begin
+  StartTest('Closing cancels accepted uploads and refuses new ones');
+  workerTex:=AllocImage(1,1,ipfARGB,aiTexture,'ClosingTexture');
+  try
+   workerResult:=0;
+   th:=Thread.Start('ClosingUpload',TThreadProc(@ClosingWorker));
+   deadline:=CoreTime.Ticks+3000;
+   while not TUploadProbe(workerTex).Queued and (CoreTime.Ticks<deadline) do CoreTime.Sleep(1);
+   Check(TUploadProbe(workerTex).Queued,'upload accepted before close');
+   mainWindow.BeginClose;
+   mainWindow.RunQueuedCalls;
+   th.Wait(3000);
+   Check(not th.IsRunning and (Atomic.Load(workerResult)=1),'cancel and refusal delivered');
+   Check(not TUploadProbe(workerTex).Queued and (workerTex.refCounter=0),'request reference released');
+  finally
+   FreeImage(workerTex);
+  end;
+  EndTest;
+ end;
+
 procedure TTestApp.SetupApplication;
 begin
  inherited;appSetup.title:='TestTextureUnits';requestBackend.graphicsAPI:=gaOpenGL2;
@@ -210,6 +404,8 @@ begin
  if detected.dsa then features:='DSA' else features:='no DSA: baseline only';
  try
   try
+   TestRollback;
+   TestWorker;
    unitShader:=shader.Build(VERTEX_SRC,FRAGMENT_SRC);
    TestWorkOnTextures(features);
    TestEngineUnits(features);
@@ -217,7 +413,9 @@ begin
    TestWorkOnTextures('baseline');
    TestEngineUnits('baseline');
    TestCustomMaterial;
+   TestClosing;
   finally
+   unitShader.Free;
    glFeatures:=detected;
    FreeImage(rt);img.Free;
   end;

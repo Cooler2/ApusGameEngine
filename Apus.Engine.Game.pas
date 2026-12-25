@@ -561,8 +561,16 @@ destructor TGame.Destroy;
 procedure TGame.DoneGraph;
  begin
   Log.Msg('DoneGraph Start');
+  // Also drain accepted graphics calls in the single-threaded main loop.
+  if not window.closing then begin
+   window.BeginClose;
+   window.RunQueuedCalls;
+  end;
   DoneRobotAPI;
+  window.ReleaseRenderTargets;
   Signal('Engine\BeforeDoneGraph');
+  ReleaseAtlases;
+  FreeImage(defaultTexture);
   gfx.Done;
   window.DoneGraph;
 
@@ -1810,6 +1818,21 @@ procedure TGame.ToggleDebugFeature(feature:TDebugFeature);
    else Include(debug.features,feature);
  end;
 
+// Showing or hiding a window can send synchronous Win32 messages to the
+// caller's window (e.g. activation when SDL shows a shared window). Let the
+// native window procedure answer them while the caller waits, without
+// consuming queued input or running a nested engine frame.
+procedure WaitWindowThreadStep;
+ {$IFDEF MSWINDOWS}
+ var msg:TagMSG;
+ {$ENDIF}
+ begin
+  {$IFDEF MSWINDOWS}
+  PeekMessageW(msg,0,0,0,PM_NOREMOVE or (QS_SENDMESSAGE shl 16));
+  {$ENDIF}
+  CoreTime.Sleep(1);
+ end;
+
 procedure TGame.StopExtraWindows;
 var
  i,j:integer;
@@ -1832,7 +1855,7 @@ begin
  for i:=0 to high(threads) do begin
   j:=0;
   while threads[i].IsRunning and (j<4000) do begin
-   CoreTime.Sleep(1);
+   WaitWindowThreadStep;
    inc(j);
   end;
   if threads[i].IsRunning then
@@ -2179,15 +2202,14 @@ procedure TGame.MainThreadLoop;
    gameEx.terminated:=true;
    Signal('Engine\AfterMainLoop');
 
-   // Wait for the thread stop command in a safe place
-   while not gameEx.canExitNow do CoreTime.Sleep(20);
-   Log.Force('Finalization');
-
-   // Finalization
+   // No more frames. Complete accepted calls before waiting for a control
+   // thread that may itself be waiting for a synchronous texture upload.
    if window<>nil then begin
     window.BeginClose;
     window.RunQueuedCalls;
    end;
+   while not gameEx.canExitNow do CoreTime.Sleep(20);
+   Log.Force('Finalization');
    gameEx.StopExtraWindows;
    gameEx.DoneGraph;
    wnd:=window;
@@ -2287,6 +2309,7 @@ function ExtraWindowLoop(ctx:TThreadContext):UIntPtr;
       CriticalError(Format('Extra window startup error: %s',[ExceptionMsg(e)]));
      if wnd<>nil then begin
       try
+       wnd.ReleaseRenderTargets;
        wnd.DoneGraph;
       except end;
       try
@@ -2441,6 +2464,7 @@ function ExtraWindowLoop(ctx:TThreadContext):UIntPtr;
    while CoreTime.Ticks<closeStart+WINDOW_CLOSE_GRACE_MS do
     CoreTime.Sleep(5);
    try
+    wnd.ReleaseRenderTargets;
     wnd.DestroyScenes;
    except
     on e:Exception do
@@ -2498,7 +2522,7 @@ function TGame.AddWindow(settings:TGameSettings;const name:String8=''):TWindow;
    th:=Thread.Start('WndThread',ExtraWindowLoop,@ewCtx);
    // wait until startup result is reported (or thread dies unexpectedly)
    while (not ewCtx.startDone) and th.IsRunning do
-    CoreTime.Sleep(1);
+    WaitWindowThreadStep;
    if ewCtx.startFailed then begin
     if ewCtx.errorMsg<>'' then
      raise EError.Create('Failed to create extra window: '+ewCtx.errorMsg)
@@ -2537,7 +2561,7 @@ procedure TGame.RemoveWindow(wnd:TWindow);
   th.Terminate;
   if th.IsCurrent then exit; // called in the window itself: it closes after this frame
   while th.IsRunning do
-   CoreTime.Sleep(1);
+   WaitWindowThreadStep;
  end;
 
 { TVarTypeGameClass }

@@ -80,7 +80,7 @@ type
  end;
 
 implementation
-uses Messages, MultiMon, Types, SysUtils, Apus.Lib,
+uses Apus.Engine.ResManGL, Messages, MultiMon, Types, SysUtils, Apus.Lib,
   Apus.EventMan, Apus.Strings, Apus.Engine.Types, Apus.Engine.Window
   {$IFDEF MSWINDOWS},dglOpenGL{$ENDIF};
 
@@ -1431,6 +1431,7 @@ procedure TWinGLWindow.InitGraphShared(primary:TWindow;mainContextReleased:boole
    if graphInfo.profile=oglpCore then begin
     vao:=0;
     glGenVertexArrays(1,@vao);
+    if vao<>0 then TrackGLResource(grVAO,1);
     glBindVertexArray(vao);
     contextVAO:=vao;
     Log.Msg('Extra window VAO created: %d',[vao]);
@@ -1471,9 +1472,10 @@ function TWinGLWindow.SetVSync(divider: integer): boolean;
 
 procedure TWinGLWindow.DoneGraph;
  begin
-  if (context<>0) and (wglGetCurrentContext=context) then ReleaseGLThreadShaders;
+  if (context<>0) and (wglGetCurrentContext=context) then ReleaseGLThreadResources;
   if contextVAO<>0 then begin
    glDeleteVertexArrays(1,@contextVAO);
+   TrackGLResource(grVAO,-1);
    Log.Msg('Extra window VAO deleted: %d',[contextVAO]);
    contextVAO:=0;
   end;

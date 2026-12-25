@@ -190,6 +190,162 @@ begin
  EndTest;
 end;
 
+procedure TestClear;
+ const
+  formats:array[0..8] of TImagePixelFormat=(ipfMono8,ipfA8,ipf565,ipfMono16,ipfRGB,
+    ipfARGB,ipfDuo32f,ipfQuad16f,ipfQuad32f);
+ var
+  tex:TTexture;
+  fmt:TImagePixelFormat;
+  features:TGLFeatures;
+  r:TRect;
+  i,n,pass:integer;
+  bad,ok:boolean;
+  pixel:PByte;
+ begin
+  StartTest('Clear uses the actual pixel size and inclusive lock bounds');
+  features:=glFeatures;
+  glFeatures.clearTexture:=false;
+  try
+   for fmt in formats do begin
+    tex:=AllocImage(5,3,1,fmt,aiTexture,'ClearTest');
+    try
+     tex.Clear(0);
+     tex.ClearPart(0,3,1,2,2,$FFFFFFFF);
+     tex.Lock(0,lmReadOnly);
+     try
+      n:=pixelSize[fmt] div 8;
+      pixel:=tex.data;
+      ok:=tex.pitch=5*n;
+      for i:=0 to 15*n-1 do begin
+       if (i div n in [8,9,13,14]) then begin
+        if n<=4 then ok:=ok and (pixel^=$FF)
+        else if fmt=ipfQuad16f then ok:=ok and (PWord(tex.PixelPtr(4,2))^=$3C00)
+        else ok:=ok and (PSingle(tex.PixelPtr(4,2))^=1);
+       end else ok:=ok and (pixel^=0);
+       inc(pixel);
+      end;
+      Check(ok,'right and bottom edge, '+PixFmt2Str(fmt));
+     finally
+      tex.Unlock;
+     end;
+    finally
+     FreeImage(tex);
+    end;
+   end;
+   bad:=false;
+   try
+    tex:=AllocImage(16384,16384,ipfQuad16f,aiSysMem,'TooLarge');
+    FreeImage(tex);
+   except on e:Exception do bad:=true;end;
+   Check(bad,'reject 2 GiB before allocating');
+   for pass:=0 to 1 do begin
+    glFeatures.clearTexture:=(pass=1) and features.clearTexture;
+    tex:=AllocImage(5,3,1,ipfARGB,aiTexture,'ClearMip');
+    try
+     tex.Clear(RED);
+     gfx.resman.MakeOnline(tex);
+     for i:=0 to 6 do begin
+      bad:=false;
+      try
+       case i of
+        0:tex.ClearPart(0,-1,0,1,1,BLUE);
+        1:tex.ClearPart(1,1,0,2,1,BLUE);
+        2:tex.ClearPart(0,1,1,High(integer),1,BLUE);
+        3:tex.ClearPart(2,0,0,1,1,BLUE);
+        4:begin
+         r:=Rect(0,0,5,2);
+         tex.Lock(0,lmReadWrite,@r);
+         tex.Unlock;
+        end;
+        5:tex.Upload(@r,4,ipfARGB);
+        6:tex.UploadPart(0,4,2,2,1,@r,8,ipfARGB);
+       end;
+      except on e:Exception do bad:=true;end;
+      Check(bad and not tex.IsLocked,'invalid region or pitch '+IntToStr(i));
+     end;
+     tex.Lock(0,lmCustomUpdate);
+     try
+      bad:=false;
+      try tex.AddDirtyRect(Rect(4,2,5,2));except on e:Exception do bad:=true;end;
+      Check(bad,'invalid dirty rectangle');
+     finally
+      tex.Unlock;
+     end;
+     r:=Rect(1,0,1,0);
+     tex.Lock(1,lmReadOnly,@r);
+     try
+      bad:=false;
+      try tex.GetRawImage.Free;except on e:Exception do bad:=true;end;
+      Check(bad,'partial mip is not a full raw image');
+     finally
+      tex.Unlock;
+     end;
+     tex.ClearPart(1,1,0,1,1,BLUE);
+     tex.Lock(1,lmReadOnly);
+     try
+      Check((PCardinal(tex.data)^=RED) and (PCardinal(UIntPtr(tex.data)+4)^=BLUE),
+       'full clear includes level 1, partial clear preserves neighbor');
+     finally
+      tex.Unlock;
+     end;
+    finally
+     FreeImage(tex);
+    end;
+   end;
+  finally
+   glFeatures:=features;
+  end;
+  EndTest;
+ end;
+
+procedure TestArrays;
+ var
+  before,counts:TGLResourceCounts;
+  tex,copyTex:TTexture;
+  i,z:integer;
+  bad:boolean;
+ begin
+  StartTest('Array adapters and GL storage have one owner');
+  before:=GLResourceCounts;
+  for i:=1 to 5 do begin
+   tex:=resourceManagerGL.AllocArray(5,3,ipfARGB,4,aiTexture or aiPow2,'ArrayTest');
+   try
+    bad:=false;
+    try tex.LockLayer(4);except on e:Exception do bad:=true;end;
+    Check(bad and not tex.IsLocked,'invalid layer');
+    for z:=0 to 3 do begin
+     tex.LockLayer(z);
+     try
+      PCardinal(tex.data)^:=RED;
+     finally
+      tex.Unlock;
+     end;
+    end;
+    gfx.resman.MakeOnline(tex);
+    counts:=GLResourceCounts;
+    Check((counts[grLayer]=before[grLayer]+4) and (counts[grTexture]=before[grTexture]+1),'one GL texture');
+    if i=1 then begin
+     tex.GetLayer(3).Clear(BLUE);
+     gfx.resman.MakeOnline(tex);
+     tex.Dump(dir+'slice');
+     copyTex:=LoadImageFromFile(dir+'slice3.png');
+     try
+      Check((copyTex.width=5) and (copyTex.height=3) and (Drawn(copyTex)=BLUE),
+       'read back a padded array layer after editing its borrowed adapter');
+     finally
+      FreeImage(copyTex);
+     end;
+    end;
+   finally
+    FreeImage(tex);
+   end;
+   counts:=GLResourceCounts;
+   Check((counts[grLayer]=before[grLayer]) and (counts[grTexture]=before[grTexture]),'all layers released');
+  end;
+  EndTest;
+ end;
+
 procedure TestHalf;
 var
  tex:TTexture;
@@ -400,6 +556,8 @@ begin
    TestPadded;
    TestPaddedReadBack;
    TestOddLevel;
+   TestClear;
+   TestArrays;
    TestHalf;
    TestPanorama;
   finally

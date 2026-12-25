@@ -493,7 +493,6 @@ constructor TGLShader.Create(h:TGLShaderHandle);
   st:string8;
  begin
   inherited Create;
-  handle:=h;
   isCustom:=true;
   // predefined uniforms
   uMVP:=glGetUniformLocation(h,'MVP');
@@ -525,6 +524,7 @@ constructor TGLShader.Create(h:TGLShaderHandle);
   alphaCut:=ALPHA_CUT_UNSET;
   uObject:=-1;
   uViewProj:=-1;
+  handle:=h; // accept ownership only after initialization succeeds
  end;
 
 procedure TGLShader.LocatePBRUniforms(shadowCount:integer);
@@ -589,22 +589,15 @@ procedure TGLShader.CollectCustomUniforms;
  end;
 
 destructor TGLShader.Destroy;
- var
-  count:GLint;
-  shaders:array[0..3] of GLint;
  begin
-  // Requires a valid current GL context.
   if TGLShadersAPI.activeShader=self then begin
    TGLShadersAPI.activeShader:=nil;
    glUseProgram(0);
   end;
-  // dglOpenGL declares Count as `var`, dglOpenGLES as a pointer - different call syntax.
-  glGetAttachedShaders(handle,length(shaders),{$IFDEF GLES}@{$ENDIF}count,@shaders[0]);
-  while count>0 do begin
-   dec(count);
-   glDeleteShader(shaders[count]);
+  if handle<>0 then begin
+   glDeleteProgram(handle);
+   TrackGLResource(grProgram,-1);
   end;
-  glDeleteProgram(handle);
   inherited;
  end;
 
@@ -1458,17 +1451,25 @@ procedure TGLShadersAPI.ReleaseThreadShaders;
    for i:=0 to shaderCache.count-1 do
     if shaderCache.values[i]<>-1 then
      TGLShader(UIntPtr(shaderCache.values[i])).Free;
-   shaderCache.Clear;
+   shaderCache:=Default(TSimpleHash);
    shaderCacheReady:=false;
   end;
   if meshShaderCacheReady then begin
    for i:=0 to meshShaderCache.count-1 do
     if meshShaderCache.values[i]<>-1 then
      TGLShader(UIntPtr(meshShaderCache.values[i])).Free;
-   meshShaderCache.Clear;
+   meshShaderCache:=Default(TSimpleHash);
    meshShaderCacheReady:=false;
   end;
-  shadows.count:=0;
+  shadows:=Default(TGLShadowState);
+  pbrMaterial:=Default(TModelMaterial);
+  pbrColorMap:=nil;
+  pbrNormalMap:=nil;
+  normalMapTex:=nil;
+  Mem.Clear(curTextures,sizeof(curTextures));
+  debugState.uniforms:=nil;
+  Mem.Clear(debugState,sizeof(debugState));
+  issueLog:=nil;
   customized:=nil;
   custUniforms:=nil;
   pbrCustom:=nil;
@@ -1813,9 +1814,8 @@ function TGLShadersAPI.Build(vSrc,fSrc,extra:string8): TShader;
  var
   vsh,fsh:GLuint;
   str:PAnsiChar;
-  i,len,res:integer;
+  len,res:integer;
   prog:integer;
-  sa:Strings8;
  function GetShaderError(shader:GLuint;source:string):string;
   var
    i,j,nearLine:integer;
@@ -1830,7 +1830,6 @@ function TGLShadersAPI.Build(vSrc,fSrc,extra:string8): TShader;
    {$ELSE}
    glGetShaderInfoLog(shader,maxLen,@maxLen,PGLChar(errorLog));
    {$ENDIF}
-   glDeleteShader(shader);
    result:=PAnsiChar(errorLog);
    nearLine:=0;
    for i:=1 to length(result)-6 do
@@ -1857,41 +1856,65 @@ function TGLShadersAPI.Build(vSrc,fSrc,extra:string8): TShader;
  begin
   if not GL_VERSION_2_0 then exit(nil);
 
-  vsh:=glCreateShader(GL_VERTEX_SHADER);
-  str:=PAnsiChar(vSrc);
-  len:=length(vSrc);
-  glShaderSource(vsh,1,@str,@len);
-  glCompileShader(vsh);
-  glGetShaderiv(vsh,GL_COMPILE_STATUS,@res);
-  if res=0 then
-   raise EError.Create('VShader compilation failed: '+GetShaderError(vsh,vSrc));
+  vsh:=0;
+  fsh:=0;
+  prog:=0;
+  try
+   vsh:=glCreateShader(GL_VERTEX_SHADER);
+   if vsh=0 then raise EError.Create('Cannot create vertex shader');
+   TrackGLResource(grShader,1);
+   str:=PAnsiChar(vSrc);
+   len:=length(vSrc);
+   glShaderSource(vsh,1,@str,@len);
+   glCompileShader(vsh);
+   glGetShaderiv(vsh,GL_COMPILE_STATUS,@res);
+   if res=0 then
+    raise EError.Create('VShader compilation failed: '+GetShaderError(vsh,vSrc));
 
-  // Fragment shader
-  fsh:=glCreateShader(GL_FRAGMENT_SHADER);
-  str:=PAnsiChar(fSrc);
-  len:=length(fSrc);
-  glShaderSource(fsh,1,@str,@len);
-  glCompileShader(fsh);
-  glGetShaderiv(fsh,GL_COMPILE_STATUS,@res);
-  if res=0 then
-   raise EError.Create('FShader compilation failed: '+GetShaderError(fsh,fSrc));
+   fsh:=glCreateShader(GL_FRAGMENT_SHADER);
+   if fsh=0 then raise EError.Create('Cannot create fragment shader');
+   TrackGLResource(grShader,1);
+   str:=PAnsiChar(fSrc);
+   len:=length(fSrc);
+   glShaderSource(fsh,1,@str,@len);
+   glCompileShader(fsh);
+   glGetShaderiv(fsh,GL_COMPILE_STATUS,@res);
+   if res=0 then
+    raise EError.Create('FShader compilation failed: '+GetShaderError(fsh,fSrc));
 
-  // Build program object
-  prog:=glCreateProgram;
-  glAttachShader(prog,vsh);
-  glAttachShader(prog,fsh);
-  // TODO: support custom attribute bindings from `extra`, or remove the parameter
-  // from the public API if this path stays unsupported.
- { if extra>'' then begin
-   sa:=splitA(',',extra);
-   for i:=0 to high(sa) do
-    glBindAttribLocation(prog,i,PAnsiChar(sa[i])); // Link attribute index i to attribute named sa[i]
-  end;}
-  glLinkProgram(prog);
-  glGetProgramiv(prog,GL_LINK_STATUS,@res);
-  if res=0 then raise EError.Create('Shader program not linked!');
-  result:=TGLShader.Create(prog);
-  UpdateShaderProgramLabel(result as TGLShader);
+   prog:=glCreateProgram;
+   if prog=0 then raise EError.Create('Cannot create shader program');
+   TrackGLResource(grProgram,1);
+   glAttachShader(prog,vsh);
+   glAttachShader(prog,fsh);
+   glLinkProgram(prog);
+   glGetProgramiv(prog,GL_LINK_STATUS,@res);
+   if res=0 then raise EError.Create('Shader program not linked!');
+   // The linked executable survives detaching both temporary stages.
+   glDetachShader(prog,vsh);
+   glDetachShader(prog,fsh);
+   result:=TGLShader.Create(prog);
+   prog:=0;
+   try
+    UpdateShaderProgramLabel(result as TGLShader);
+   except
+    result.Free;
+    raise;
+   end;
+  finally
+   if prog<>0 then begin
+    glDeleteProgram(prog);
+    TrackGLResource(grProgram,-1);
+   end;
+   if fsh<>0 then begin
+    glDeleteShader(fsh);
+    TrackGLResource(grShader,-1);
+   end;
+   if vsh<>0 then begin
+    glDeleteShader(vsh);
+    TrackGLResource(grShader,-1);
+   end;
+  end;
  end;
 
 procedure TGLShadersAPI.UseCustom(shader:TShader);

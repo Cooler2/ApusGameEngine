@@ -62,6 +62,7 @@ interface
 
    constructor Create;
    destructor Destroy; override;
+   procedure ReleaseThreadResources;
 
    function LoadFont(fname:string;asName:string=''):string; overload; // returns the font name
    function LoadRasterFont(const font:TBuffer;asName:string=''):string; overload; // returns the font name
@@ -729,6 +730,26 @@ constructor TTextDrawer.Create;
   textDrawer:=self;
  end;
 
+procedure TTextDrawer.ReleaseThreadResources;
+ begin
+  // The final frame is complete. Discard any unfinished batch before
+  // dropping the atlas, and leave the shared font registry to Destroy.
+  if (textCache<>nil) and textCache.IsLocked then textCache.Unlock;
+  txtVertCount:=0;
+  textCaching:=false;
+  ClearLink;
+  FreeAndNil(glyphCache);
+  FreeAndNil(altGlyphCache);
+  {$IFDEF FREETYPE}TFreeTypeFont.ReleaseThreadPixels;{$ENDIF}
+  FreeImage(textCache);
+  FreeAndNil(textVB);
+  FreeAndNil(textIB);
+  textMetrics:=nil;
+  txtBuf:=nil;
+  txtInd:=nil;
+  threadStateReady:=false;
+ end;
+
 destructor TTextDrawer.Destroy;
  var
   i:integer;
@@ -736,25 +757,10 @@ begin
   // Should execute before GL context is destroyed: textCache is a GL texture.
   DebugMsg('[LIFECYCLE] Destroy %s',[ClassName]);
   Log.Msg('[LIFECYCLE] Destroy '+ClassName);
-  if (textCache<>nil) and textCache.IsLocked then
-   textCache.Unlock;
-  txtVertCount:=0;
-  ClearLink;
+  ReleaseThreadResources;
   for i:=0 to high(fonts) do
    FreeAndNil(fonts[i]);
   SetLength(fonts,0);
-  FreeAndNil(glyphCache);
-  FreeAndNil(altGlyphCache);
-  FreeImage(textCache);
-  if textVB<>nil then begin
-   textVB.Free;
-   textVB:=nil;
-  end;
-  if textIB<>nil then begin
-   textIB.Free;
-   textIB:=nil;
-  end;
-
   defaultFontHandle:=0;
   // TODO: coordinate txt/textDrawer global reset with graphics-system shutdown
   // so engine teardown cannot leave stale singleton references behind.

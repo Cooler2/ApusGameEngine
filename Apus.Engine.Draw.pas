@@ -118,7 +118,7 @@ TDrawer=class(TInterfacedObject,IDrawer)
  // TODO: implement glyph-cache debug view (txt.WriteW(MAGIC_TEXTCACHE,...)); empty stub
  procedure DebugScreen1;
  procedure Reset;
- procedure ReleaseThreadShaders; // while this thread's GL context is current
+ procedure ReleaseThreadResources; // while this thread's GL context is current
  protected
  neutral:TTexture; // neutral (gray) texture to keep color for non-textured primitives
  procedure EnsureThreadState;
@@ -149,7 +149,7 @@ var
  drawer:TDrawer;
 
 implementation
-uses Apus.Core, Apus.Lib,
+uses SysUtils, Apus.Core, Apus.Lib,
   Apus.Images, Apus.Geom2D, Apus.Colors,
   Apus.Engine.Graphics, Apus.VertexLayout;
 
@@ -465,8 +465,22 @@ procedure TDrawer.EnsureShapeShader;
   shapeParamsLoc:=shapeShader.UniformLocation('p');
  end;
 
-procedure TDrawer.ReleaseThreadShaders;
+procedure TDrawer.ReleaseThreadResources;
  begin
+  FreeAndNil(partBuffer);
+  FreeAndNil(partVB);
+  FreeAndNil(partIB);
+  FreeAndNil(bandIB);
+  FreeAndNil(meshVB);
+  FreeAndNil(meshIB);
+  depthTexture:=nil;
+  partBuf:=nil;
+  partInd:=nil;
+  bandInd:=nil;
+  lineBuf:=nil;
+  lineCount:=0;
+  lineBatching:=false;
+  threadStateReady:=false;
   partShader3D.Free;
   partShader3D:=nil;
   shapeShader.Free;
@@ -484,31 +498,7 @@ destructor TDrawer.Destroy;
    else
     neutral:=nil;
   end;
-  if partBuffer<>nil then begin
-   partBuffer.Free;
-   partBuffer:=nil;
-  end;
-  if partVB<>nil then begin
-   partVB.Free;
-   partVB:=nil;
-  end;
-  if partIB<>nil then begin
-   partIB.Free;
-   partIB:=nil;
-  end;
-  if bandIB<>nil then begin
-   bandIB.Free;
-   bandIB:=nil;
-  end;
-  if meshVB<>nil then begin
-   meshVB.Free;
-   meshVB:=nil;
-  end;
-  if meshIB<>nil then begin
-   meshIB.Free;
-   meshIB:=nil;
-  end;
-  ReleaseThreadShaders;
+  ReleaseThreadResources;
   if drawer=self then drawer:=nil;
   inherited;
  end;

@@ -26,6 +26,8 @@ type
     face:PFT_Face;
     faceName:string;
     globalScale:single;
+    // Release the calling thread's RenderGlyph scratch copy after its last use.
+    class procedure ReleaseThreadPixels; static;
     constructor LoadFromMemory(const data:TBuffer;faceIndex:integer=0);
     constructor LoadFromFile(fname:string;faceIndex:integer=0);
     destructor Destroy; override;
@@ -318,6 +320,11 @@ begin
   cSect.Leave;
  end;
  inherited;
+end;
+
+class procedure TFreeTypeFont.ReleaseThreadPixels;
+begin
+ glyphPixels:=nil;
 end;
 
 function TFreeTypeFont.RenderGlyph(ch:Char32;size:single;flags:integer;out dx,dy,

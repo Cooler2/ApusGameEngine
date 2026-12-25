@@ -2,6 +2,7 @@
 // smoke suites only compile it, run it locally.
 {$APPTYPE CONSOLE}
 program TestImageReload;
+{$I ..\defines.inc}
 uses
  {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
  SysUtils,Types,Apus.Core,Apus.Types,Apus.Images,Apus.Files,Apus.GfxFormats,Apus.EventMan,
@@ -333,6 +334,10 @@ begin
  WriteDDS(path,8,[$F800,$07E0,$07E0,$07E0]);
  tex:=nil; again:=nil;
  try
+  {$IFDEF GLES}
+  tex:=LoadImageFromFile(path,liffTexture or liffMipMaps or liffNoFail);
+  Check(tex=nil,'unmapped DXT1 is rejected during loading');
+  {$ELSE}
   tex:=LoadImageFromFile(path,liffTexture or liffMipMaps);
   Check((tex.PixelFormat=ipfDXT1) and (tex.mipmaps=3),'four levels of DXT1');
   Check(not tex.HasFlag(tfAutoMipMap),'levels come from the file, not generated');
@@ -340,6 +345,7 @@ begin
   Check(again=tex,'a mip-mapped request shares it');
   c:=DrawnSmall(tex);
   Check((c and $FFFFFF)=$00FF00,'file levels are sampled when minified: '+IntToHex(c,8));
+  {$ENDIF}
  finally
   FreeImage(again);
   FreeImage(tex);
@@ -385,6 +391,8 @@ begin
   Check(Drawn(view)=$FF405060,'legacy lookup samples the atlas');
   Check(standalone.parent=nil,'explicit bypass returns a standalone texture');
   Check(Drawn(standalone)=$FFC08040,'explicit bypass samples the separate file');
+  ReleaseAtlases;
+  Check(Drawn(view)=$FF405060,'external clone retains the released atlas');
  finally
   FreeImage(standalone);
   FreeImage(view);

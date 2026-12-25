@@ -92,6 +92,24 @@ everything the asset needs resident on the GPU: run it on the graphics thread, u
 graphics, usually in `Load`. A file texture needs no explicit call: it becomes resident on
 first use, or earlier through `gfx.resMan.MakeOnline`.
 
+**Writing pixels.** A partial `Lock` uses inclusive right and bottom coordinates.
+`data` points at the first pixel of the rectangle and `pitch` is the full row stride in
+bytes. `AddDirtyRect` uses the same convention. `GetRawImage` and `Fill` require the full
+top level. Pair each successful lock with `Unlock` in a `finally` block.
+
+`Clear` fills all allocated levels. `ClearPart` takes a level, origin and positive
+width and height. Both accept an ARGB color. The CPU path encodes it in the target
+format, including normalized red and red-green channels and floating-point RGBA.
+Formats without a defined color conversion reject the operation. For data textures,
+write the desired representation through `Lock`. A level must fit signed 32-bit byte
+offsets, including its row pitch and any power-of-two padding.
+
+A worker calling `TTexture.Upload` must keep its source pixels valid until the call
+returns or raises. The main window processes the request at frame start. A failure
+is reported to that worker. Closing the window cancels pending uploads and refuses
+new ones. Keep the main loop running while workers need it. In particular, waiting on
+a worker from the main render thread can prevent its synchronous upload from running.
+
 **Flags.** `liffSysMem`, `liffTexture`, `liffPow2`, `liffMipMaps` select storage
 properties; `liffAllowChange` asks for a mutable copy; `liffNoFail` returns `nil` instead
 of raising when the file is missing. `defaultLoadImageFlags` supplies the flags when
@@ -253,11 +271,26 @@ A reference that cannot be resolved yet returns `nil` and is retried on the next
   releases one reference of its parent.
 - A freed texture removes itself from the source registry in its destructor. The name
   registry entry is removed with the name.
-- GPU deletion must happen on the render thread. `FreeImage` from another thread posts a
-  `GLIMAGES\DeleteTexture` signal and returns immediately.
+- A worker's `FreeImage` transfers its reference to the main render thread. The manager
+  drains these references at the next outer paint or during graphics shutdown.
+- The window that created a render target owns its framebuffer. Only that context can
+  bind it for drawing. A foreign release defers framebuffer deletion to the owner.
+  Closing a window retires its framebuffers even if another window retains a shared
+  texture for sampling.
+- An array owns its layer adapters. `GetLayer` borrows one for CPU access while the
+  array lives. Use `LockLayer` and `Unlock` for base-level edits. Release the array
+  once with `FreeImage`. Automatic mip generation applies to the whole array.
+- `ReleaseAtlases` drops the atlas lookup table and its references. Existing clones
+  retain their texture. Graphics shutdown releases the table automatically.
 - Freeing a texture twice is a bug: with sharing it steals a reference from another
   holder and leads to a use-after-free in code you did not write. Keep the
   `LoadImage`/`FreeImage` pairs local and obvious.
+
+The Robot API `resources` command starts with the live GL object counts, including
+unnamed resources and a separate count of CPU layer adapters. Compare snapshots
+after the same work has finished in all windows. These counters track names
+acquired and released by the engine. Driver memory usage and deferred physical
+deletion are outside their scope.
 
 ## 10) Reloading file images
 
