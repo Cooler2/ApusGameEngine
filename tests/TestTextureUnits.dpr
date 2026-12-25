@@ -133,6 +133,50 @@ begin
  EndTest;
 end;
 
+procedure TestInterpolation(const mode:String8);
+const
+ first=$C0C02040;
+ second=$4040A0C0;
+var
+ a,b:TTexture;
+ function Blend(factor:single):cardinal;
+ begin
+  shader.TexMode(1,tblInterpolate,tblInterpolate,fltUndefined,factor);
+  draw.DoubleTex(0,RT_SIZE div 2-2,a,b,$80808080);
+  result:=Sample;
+ end;
+begin
+ StartTest('Texture interpolation weights the previous RGBA per stage ('+mode+')');
+ a:=SolidTexture(first,'blendFirst');
+ b:=SolidTexture(second,'blendSecond');
+ try
+  gfx.BeginPaint(rt);
+  try
+   gfx.target.BlendMode(blMove);
+   shader.TexMode(0,tblReplace,tblReplace);
+   Check(Blend(0)=second,'zero selects the new texture');
+   Check(Blend(0.5)=$80806080,'half mixes both colors and alpha');
+   Check(Blend(1)=first,'one preserves the previous result');
+   // The first stage keeps the vertex color, the second averages it with b.
+   shader.TexMode(0,tblInterpolate,tblInterpolate,fltUndefined,1);
+   Check(Blend(0.5)=$606090A0,'independent factors for stages zero and one');
+   shader.TexMode(0,tblInterpolate,tblInterpolate,fltUndefined,0);
+   Check(Blend(0.5)=$80806080,'changing only the first factor');
+   shader.UseTexture(a,2);
+   shader.TexMode(2,tblInterpolate,tblKeep,fltUndefined,0.5);
+   Check(Blend(0)=$40806080,'third stage blends RGB and keeps alpha');
+  finally
+   shader.DefaultTexMode;
+   shader.UseTexture(nil,2);
+   gfx.EndPaint;
+  end;
+ finally
+  FreeImage(b);
+  FreeImage(a);
+ end;
+ EndTest;
+end;
+
 procedure TestEngineUnits(const mode:String8);
 var user,normal,shadowTex,dummy:TTexture;stage3,normalDrawn,shadowDrawn:cardinal;
 begin
@@ -409,9 +453,11 @@ begin
    unitShader:=shader.Build(VERTEX_SRC,FRAGMENT_SRC);
    TestWorkOnTextures(features);
    TestEngineUnits(features);
+   TestInterpolation(features);
    glFeatures:=baseline;
    TestWorkOnTextures('baseline');
    TestEngineUnits('baseline');
+   TestInterpolation('baseline');
    TestCustomMaterial;
    TestClosing;
   finally

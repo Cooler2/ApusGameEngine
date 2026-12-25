@@ -21,15 +21,14 @@ uses Apus.Core, Apus.Engine.Types, Apus.Engine.GpuLayout,
 type
  TGLShaderHandle=integer;
 
+ TTexFactors=array[0..2] of single;
  TTexMode=packed record
   case integer of
-  0:( mode:cardinal;
-      data:cardinal;
-    );
+  0:( mode:cardinal; );
   1:(
     stage:array[0..2] of byte;
     lighting:byte;
-    factor:array[0..3] of byte;
+    factor:TTexFactors; // uniform values, outside the mode word used as a shader key
     );
  end;
 
@@ -59,6 +58,8 @@ type
   pbr:boolean;
   uNormalMap:integer;      // normalMap sampler (TEX_UNIT_NORMALMAP, mesh shaders with LIGHT_NORMALMAP)
   uNormalStrength:integer; // normalStrength float (scales XY of the sampled tangent-space normal)
+  uTexFactors:integer;
+  texFactors:TTexFactors; // last values uploaded to this program
   uAlphaCut:integer; // discard threshold (named "alphaCut"): fragments with lower alpha are dropped
   alphaCut:single;   // value last uploaded to uAlphaCut
   vSrc,fSrc:String8; // shader source code
@@ -520,6 +521,7 @@ constructor TGLShader.Create(h:TGLShaderHandle);
   uMaterialColor:=glGetUniformLocation(h,'materialColor');
   uNormalMap:=glGetUniformLocation(h,'normalMap');
   uNormalStrength:=glGetUniformLocation(h,'normalStrength');
+  uTexFactors:=-1;
   uAlphaCut:=glGetUniformLocation(h,'alphaCut');
   alphaCut:=ALPHA_CUT_UNSET;
   uObject:=-1;
@@ -738,7 +740,7 @@ function BuildFragmentShader(notes:String8;hasColor,hasNormal,hasUV,hasMaterial:
    for i:=1 to texMode.stage[2]-1 do
     AddLine(result,'uniform sampler2D tex'+inttostr(i)+';');
   AddLine(result,'uniform sampler2DShadow texShadowMap;',shadowMap);
-  AddLine(result,'uniform float uFactor;');
+  AddLine(result,'uniform vec3 texFactors;',not customized);
   AddLine(result,'uniform float alphaCut;');
   AddLine(result,'uniform vec3 ambientColor;',Bits.HasAll(texMode.lighting,LIGHT_AMBIENT_ON));
   if Bits.HasAll(texMode.lighting,LIGHT_DIRECT_ON) then begin
@@ -802,7 +804,7 @@ function BuildFragmentShader(notes:String8;hasColor,hasNormal,hasUV,hasMaterial:
       ord(tblModulate2x) : AddLine(result,'   c = (255.0/128.0)*c*vec3(t.r, t.g, t.b);'); // 255/128 makes the neutral 128 level an exact 1.0 gain
       ord(tblAdd)        : AddLine(result,'   c = c+vec3(t.r, t.g, t.b);');
       ord(tblSub)        : AddLine(result,'   c = c-vec3(t.r, t.g, t.b);');
-      ord(tblInterpolate): AddLine(result,'   c = mix(c, vec3(t.r, t.g, t.b), uFactor); ');
+      ord(tblInterpolate): AddLine(result,'   c = mix(t.rgb, c, texFactors['+IntToStr(i)+']);');
      end;
      case alphaMode of
       ord(tblReplace)    : AddLine(result,'   a = t.a; ');
@@ -810,7 +812,7 @@ function BuildFragmentShader(notes:String8;hasColor,hasNormal,hasUV,hasMaterial:
       ord(tblModulate2x) : AddLine(result,'   a = (255.0/128.0)*a*t.a; ');
       ord(tblAdd)        : AddLine(result,'   a = a+t.a; ');
       ord(tblSub)        : AddLine(result,'   a = a-t.a; ');
-      ord(tblInterpolate): AddLine(result,'   a = mix(a, t.a, uFactor); ');
+      ord(tblInterpolate): AddLine(result,'   a = mix(t.a, a, texFactors['+IntToStr(i)+']);');
      end;
     end;
    end;
@@ -1331,6 +1333,8 @@ function TGLShadersAPI.CreateShaderFor:TGLShader;
   // TNamedObject names are global; include GL handle to avoid cross-thread duplicates.
   result.name:=notes+' h'+Conv.ToHex(result.handle);
   UpdateShaderProgramLabel(result);
+  if not Bits.HasAll(curTexMode.lighting,LIGHT_CUSTOMIZED) then
+   result.uTexFactors:=glGetUniformLocation(result.handle,'texFactors');
   result.texMode:=curTexMode.mode;
   result.isCustom:=false;
   result.vSrc:=vSrc;
@@ -1357,6 +1361,8 @@ function TGLShadersAPI.CreateMeshShaderFor(layout:TGpuLayout):TGLShader;
   result:=Build(vSrc,fSrc) as TGLShader;
   result.name:=notes+' h'+Conv.ToHex(result.handle);
   UpdateShaderProgramLabel(result);
+  if not Bits.HasAll(curTexMode.lighting,LIGHT_CUSTOMIZED) then
+   result.uTexFactors:=glGetUniformLocation(result.handle,'texFactors');
   result.texMode:=curTexMode.mode;
   result.isCustom:=false;
   result.vSrc:=vSrc;
@@ -1762,6 +1768,7 @@ procedure TGLShadersAPI.TexMode(stage:byte; colorMode,
   ASSERT(filter=TTexFilter.fltUndefined,'Texture filter per stage not supported, use per texture filter instead');
   if colorMode=tblNone then colorMode:=TTexBlendingMode(curTexMode.stage[stage] and $0F);
   if alphaMode=tblNone then alphaMode:=TTexBlendingMode(curTexMode.stage[stage] shr 4);
+  curTexMode.factor[stage]:=intFactor;
   curTexMode.stage[stage]:=ord(colorMode)+ord(alphaMode) shl 4;
   if colorMode=tblDisable then
    while stage<3 do begin
@@ -2201,6 +2208,12 @@ procedure TGLShadersAPI.ApplyShaderState(shaderChanged:boolean);
    ApplyCustomizedUniforms;
    CheckCustomUniforms;
    custDirty:=false;
+  end;
+  // The factor can change between draws that use the same shader and textures.
+  if (activeShader.uTexFactors>=0) and
+     not Mem.Equal(activeShader.texFactors,curTexMode.factor,SizeOf(TTexFactors)) then begin
+   glUniform3fv(activeShader.uTexFactors,1,@curTexMode.factor[0]);
+   activeShader.texFactors:=curTexMode.factor;
   end;
   // Transparent fragments: dropped, except in blMove where they replace the target
   if activeShader.uAlphaCut>=0 then begin

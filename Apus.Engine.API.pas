@@ -548,7 +548,8 @@ type
 
   // Built-in shader settings
   // ----
-  // Set custom texturing mode
+  // For tblInterpolate, intFactor weights the previous result at this stage (RGB and/or alpha).
+  // 0 selects the sampled texture, 1 keeps the previous result.
   procedure TexMode(stage:byte;colorMode:TTexBlendingMode=tblModulate2X;alphaMode:TTexBlendingMode=tblModulate;
      filter:TTexFilter=fltUndefined;intFactor:single=0.0);
   // Restore default texturing mode: one stage with Modulate2X mode for color and Modulate mode for alpha
