@@ -52,6 +52,8 @@ type
   sdlID:cardinal;              // SDL window ID: events carry it
   events:TSDLEvents;           // events routed to this window, guarded by sdlEvents
   eventCount:integer;
+  mouseFocus:boolean;
+  mousePoint:TPoint; // SDL logical coordinates from the last event pump
   dropList:Strings8;           // files of the drop in progress (SDL_DROPBEGIN..SDL_DROPCOMPLETE)
   customFrame:boolean;         // the window is borderless: the app draws the frame
   configured:boolean;          // Configure was called: the startup state is applied
@@ -258,8 +260,10 @@ procedure TSDLGLWindow.WarpPointer(const canvasPos:TPoint);
   SDL_GetWindowSize(wnd,@logicalWidth,@logicalHeight);
   // SDL expects window coordinates in logical points. Warping within this
   // window also updates SDL's mouse state, unlike a global warp on some backends.
-  SDL_WarpMouseInWindow(wnd,round(p.x*logicalWidth/clientWidth),
-    round(p.y*logicalHeight/clientHeight));
+  mousePoint.x:=round(p.x*logicalWidth/clientWidth);
+  mousePoint.y:=round(p.y*logicalHeight/clientHeight);
+  SDL_WarpMouseInWindow(wnd,mousePoint.x,mousePoint.y);
+  mouseFocus:=SDL_GetMouseFocus=wnd;
  end;
 
 procedure TSDLGLWindow.SampleOSPointer;
@@ -267,23 +271,20 @@ procedure TSDLGLWindow.SampleOSPointer;
   pnt:TPoint;
   logicalWidth,logicalHeight:integer;
  begin
-  // TODO: match WindowsPlatform.SampleOSPointer (deferred until SDL-on-Windows, see
-  // Work/engine_work_ahead.md P1):
-  //  1) gate on SDL_GetMouseFocus<>wnd → off-screen sentinel (clears stale hover when
-  //     our window is covered, fixes cross-read between app windows);
-  //  2) while a button is held, report raw continuous coords (SDL_CaptureMouse /
-  //     relative mode) so a camera-drag does not jump to the sentinel off-window.
-  SDL_GetMouseState(@pnt.x,@pnt.y); // already client-relative to focused window
-  SDL_GetWindowSize(wnd,@logicalWidth,@logicalHeight);
-  if (pnt.x<0) or (pnt.y<0) or
-     (pnt.x>=logicalWidth) or (pnt.y>=logicalHeight) then begin
+  if not mouseFocus then begin
    SetPointerOutside;
    exit;
   end;
-  if (logicalWidth>0) and (logicalHeight>0) then begin
-   pnt.x:=round(pnt.x*clientWidth/logicalWidth);
-   pnt.y:=round(pnt.y*clientHeight/logicalHeight);
+  pnt:=mousePoint;
+  SDL_GetWindowSize(wnd,@logicalWidth,@logicalHeight);
+  if (logicalWidth<=0) or (logicalHeight<=0) then begin
+   SetPointerOutside;
+   exit;
   end;
+  // SDL auto-capture can report negative coordinates. SetPointer clamps a
+  // drag to the canvas edge and clears hover outside it when no button is held.
+  pnt.x:=round(pnt.x*clientWidth/logicalWidth);
+  pnt.y:=round(pnt.y*clientHeight/logicalHeight);
   SetPointer(pnt);
  end;
 
@@ -742,6 +743,10 @@ procedure TSDLGLWindow.ProcessMessages;
     if target=nil then target:=self;
     target.AddEvent(event);
    end;
+   // The mouse position belongs to the focus window. Sample both before
+   // another window can pump events, without taking sdlEvents under LockState.
+   mouseFocus:=SDL_GetMouseFocus=wnd;
+   if mouseFocus then SDL_GetMouseState(@mousePoint.x,@mousePoint.y);
    list:=events;
    count:=eventCount;
    events:=nil;
@@ -766,13 +771,15 @@ procedure TSDLGLWindow.HandleEvent(const event:TSDL_Event);
   case event.type_ of
    SDL_WINDOWEVENT:begin
     case event.window.event of
-     SDL_WINDOWEVENT_FOCUS_GAINED:;
+     // A visible window can regain focus without a SHOWN event (e.g. Tool -> Main).
+     SDL_WINDOWEVENT_FOCUS_GAINED:if not active then Signal('ENGINE\SETACTIVE',1);
      // a drag does not survive switching to another window (SDL 2.0.22+ captures the
      // pointer while a button is held, so a release outside still comes), held keys are
      // released (SDL releases them too: the second release is dropped)
      SDL_WINDOWEVENT_FOCUS_LOST:begin
       PlatformCancelGesture;
       PlatformReleaseKeys;
+      if active then Signal('ENGINE\SETACTIVE',0);
      end;
      SDL_WINDOWEVENT_HIDDEN:begin
       PlatformCancelGesture;
@@ -1288,8 +1295,7 @@ procedure TSDLGLWindow.Configure(params:TGameSettings);
    end;
    {$ENDIF}
 
-   SDL_ShowWindow(wnd);
-//   SDL_SetWindowSize();
+   Show(true);
 
    SDL_GL_GetDrawableSize(wnd,@cw,@ch);
    Log.Msg('Client size: %d %d',[cw,ch]);
@@ -1306,10 +1312,19 @@ procedure TSDLGLWindow.SetCaption(text:string);
 
 procedure TSDLGLWindow.Show(show:boolean);
  begin
-  if show then
-   SDL_ShowWindow(wnd)
-  else
-   SDL_HideWindow(wnd);
+  {$IF defined(LINUX) and not defined(ANDROID)}
+  // X11 waits for MapNotify/UnmapNotify here. PollEvent in a different
+  // window must not consume the notification while SDL is waiting for it.
+  sdlEvents.Enter;
+  try
+  {$ENDIF}
+   if show then SDL_ShowWindow(wnd)
+    else SDL_HideWindow(wnd);
+  {$IF defined(LINUX) and not defined(ANDROID)}
+  finally
+   sdlEvents.Leave;
+  end;
+  {$ENDIF}
  end;
 
 
