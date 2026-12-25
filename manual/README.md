@@ -1,47 +1,61 @@
-# Engine5 manual
+# Apus Engine 5 manual
 
-Writing an application on the engine? Start with [Using Apus Engine: start here](using_the_engine.md)
-(draft) - where the documentation is, which units a typical task needs, conventions and known traps.
+Start with [Your first scene](using_the_engine.md#your-first-scene).
+You will add a button to [ProjectTemplate](../demo/1-start/ProjectTemplate/README.md),
+handle a click, and keep the controls in place when the window changes size.
+If you already have a project, use the [guide to units and examples](using_the_engine.md#2-units-and-examples)
+or browse the [demo inventory](../demo/demo_inventory.md).
 
-The engine5 manual is being written; only these chapters are published so far:
+## Application structure
 
-- [Chapter 18. Application Lifecycle](ch18_application_lifecycle.md) - threads, where
-  state lives (application / window / thread) and which phases the engine calls on your code.
-- [Chapter 21. Resource System: Images and Textures](ch21_resource_system.md) - how
-  images are loaded, found, shared and released.
-- [Stock materials for 3D meshes](model_materials.md) - PBR for procedural meshes
-  and static AEM models, including the shadow pass and the ModelMaterials demo.
-- [Static AEM assets](aem_static_assets.md) - Blender preparation, LOD collections,
-  texture maps, and loading and drawing a model in a game.
-- [Configuration files (CTL3)](config_files.md) - draft for review: the CTL3 syntax,
-  typing rules, layers and the `Apus.Config` interface that replaces `Apus.ControlFiles`.
-- [Gradient fills](gradient_fills.md) - draft for review: `TFill`, the drawing calls that
-  take it, program switches, gradients in UI styles (`fill`, `fill-shade`, transitions)
-  and the limitations.
-- [Optional TextFX captions](ui_textfx_style.md) - button wrappers, caption children,
-  shared content displacement and effect caching.
-- [UI actions](ui_actions.md) - first implementation for API review: scene commands
-  shared by menu lines, buttons and shortcuts, one `UpdateActions` hook for their state.
-- [Color Picker](ui_color_picker.md) - first implementation for API review: color
-  buttons, replaceable editors, preview/commit/cancel and shared recent colors.
-- [Clear daylight sky](Sky.md) - first implementation for API review: gradient,
-  sun halo/disk, current-camera rendering and environment-capture boundaries.
-- [Text size, DPI, and font lifetime](text_and_dpi.md) - the scaling contract,
-  automatic and explicit sizing, custom drawers, handle invalidation, and how to
-  distinguish client mistakes from engine defects.
-- [WebSocket server](websocket_server.md) - WebSocket connections in `THttpServer`:
-  authorization patterns, limits against hostile clients, sending and throttling,
-  keepalive and closing, running behind a reverse proxy.
-- [Engine signal inventory](engine_signal_inventory.md) - snapshot of the signals the
-  engine sends and handles.
+- [Application lifecycle](ch18_application_lifecycle.md) explains what runs during
+  startup, which thread owns a window, and where to load and draw resources.
+  [Scenes](../demo/2-features/Scenes/Scenes.dpr) shows screen transitions and modal dialogs.
+- [Configuration files](config_files.md) covers CTL3 syntax, typed values, layers
+  and the `Apus.Config` interface.
+- [Engine signals](engine_signal_inventory.md) lists the events and commands used
+  by the engine and its widgets.
 
-Until the rest is written, these are the best places to learn the engine:
+## Drawing and text
 
-- [`demo/`](../demo/) and [`demo/demo_inventory.md`](../demo/demo_inventory.md) - working
-  demos with a short description of each; start with `HelloEngine` and
-  [`ProjectTemplate`](../demo/1-start/ProjectTemplate/README.md).
-- [`engine_changes.md`](../engine_changes.md) and [`Base/engine5_changes.md`](../Base/engine5_changes.md) -
-  what changed compared to engine4 in the engine and in the Base library (migration guides).
-- [`robot_api_protocol.md`](../robot_api_protocol.md) - the Robot API for automated
-  testing and tool integration.
-- [`engine5_feature_roadmap.md`](../engine5_feature_roadmap.md) - feature status and plans.
+- [Images and textures](ch21_resource_system.md) covers loading, sharing and releasing
+  images. See [Draw2D](../demo/2-features/Draw2D) for drawing examples.
+- [Gradient fills](gradient_fills.md) explains how to pass `TFill` to drawing calls
+  and set fills in widget styles.
+- [Text size, DPI and font lifetime](text_and_dpi.md) explains how to select a font,
+  measure a caption and keep it readable when the window moves between monitors.
+- [TextFX captions](ui_textfx_style.md) shows how to add effects to button captions
+  and cache the result.
+
+## User interface
+
+Explore widgets and layout in [UILab](../demo/2-features/UILab). Use
+[StyleDemo](../demo/2-features/StyleDemo) to try styles on a running interface.
+
+- [Standard widget themes](using_the_engine.md#standard-widget-themes) lists the
+  style keys for buttons, edit boxes, lists, hints and dialogs.
+- [UI actions](ui_actions.md) shows how to share a command and its state between
+  a menu item, a button and a keyboard shortcut.
+- [Color picker](ui_color_picker.md) covers live previews, accepting or cancelling
+  changes, and sharing recent colors.
+
+## 3D graphics
+
+Start with [Simple3D](../demo/1-start/Simple3D), then use
+[MeshLab](../demo/2-features/MeshLab) to explore meshes and vertex data.
+
+- [Static AEM assets](aem_static_assets.md) takes a model from Blender through
+  export, texture maps and levels of detail to loading and drawing.
+- [Stock materials](model_materials.md) covers PBR materials for procedural meshes
+  and static models, including the shadow pass.
+- [Clear daylight sky](Sky.md) describes the sky gradient, sun and camera setup.
+
+## Networking, testing and migration
+
+- [WebSocket server](websocket_server.md) covers connections in `THttpServer`,
+  authorization, throttling, keepalive and deployment behind a reverse proxy.
+- [Robot API](../robot_api_protocol.md) describes how to simulate input,
+  inspect the UI and capture frames in a running application.
+- For projects using Engine 4, see the migration guides for the
+  [engine](../engine_changes.md) and [Base library](../Base/engine5_changes.md).
+- See the [roadmap](../engine5_feature_roadmap.md) for development plans.

@@ -4,10 +4,9 @@ This guide answers five practical questions: how to load a font, obtain a font
 handle, set the scale, draw text, and use a font in UI widgets. Each example says
 where its code runs and what must happen when the window's DPI changes.
 
-The examples define supported usage. If an application follows them and gets an
-incorrect result, that is an engine defect. A request to change these rules is
-an API/design request. Section 7 distinguishes existing bugs from behavior that
-is intentionally still being redesigned.
+Open [TextDemo](../demo/2-features/TextDemo/TextDemoApp.pas) to compare
+the built-in Open Sans face in a FreeType build with the engine's bitmap font.
+For a side-by-side comparison of scaling paths, see section 7.
 
 The examples use `Apus.Engine.API` (`txt`, `TFontHandle`, font flags),
 `Apus.Engine.GameApp` (application overrides), and `Apus.Engine.UI` /
@@ -19,7 +18,7 @@ The examples use `Apus.Engine.API` (`txt`, `TFontHandle`, font flags),
 The engine already provides a font named `Default`. Use it without loading a file:
 
 ```pascal
-font:=txt.GetFont('Default',9);
+font:=txt.GetFont('Default',9*game.screenScale,fsIgnoreScale);
 ```
 
 To provide another font, override `TGameApplication.LoadFonts`. The engine calls
@@ -80,7 +79,7 @@ application's `SelectFonts` method. For example, add a field
 procedure TMyApp.SelectFonts;
 begin
  inherited; // also selects the engine's message-dialog fonts
- titleFont:=txt.GetFont('Heading',14);
+ titleFont:=txt.GetFont('Heading',14*game.screenScale,fsIgnoreScale);
 end;
 ```
 
@@ -88,15 +87,11 @@ The engine calls this after `LoadFonts`, and calls it again when the window is
 reconfigured. Your method must assign fresh handles on each call. Do not load
 the font files here, and do not draw text here.
 
-The size of `titleFont` should follow the application's automatic UI scale.
-At scale 1 the request is size 14; at scale 2 it is size 28. The engine must
-make the same rule work both at startup and after moving the window.
-
-**Current limitation:** `SelectFonts` runs in different threads at startup and
-after a resize. The resulting scaling bugs and the planned replacement for
-this hook are described in section 7. The hook is usable, but its lifecycle
-is not the final design. Do not share one `titleFont` field between windows
-that need different font sizes.
+At scale 1 this requests size 14, at scale 2 it requests size 28.
+`game.screenScale` follows the main window. The explicit size and
+`fsIgnoreScale` give the same result whether `SelectFonts` runs during
+startup or in a resize callback. If two windows need different sizes,
+keep their handles separately.
 
 ### A scene or custom drawer: obtain the handle where it is used
 
@@ -107,7 +102,7 @@ procedure TMyScene.Render;
 var
  font:TFontHandle;
 begin
- font:=txt.GetFont('Default',9);
+ font:=txt.GetFont('Default',9*game.screenScale,fsIgnoreScale);
  txt.Write(font,20,40,$FFFFFFFF,'Hello world!');
  inherited; // for a TUIScene: draw its widgets too
 end;
@@ -118,9 +113,9 @@ window's render thread, with `window` identifying that window. `GetFont` selects
 a handle from already loaded data; it does not reload a file. Calling it each
 frame is supported. Start with this simple form before adding a cache.
 
-**Trap:** putting `GetFont` in `Load` can make the first screen look correct
-with today's engine bug, because `Load` runs in another thread. It does not fix
-the bug, and `Load` is not called again whenever the DPI changes.
+Use this version for a single window. For a caption inside a widget, use
+the widget's style or its ancestor scale as shown in section 5. `Load` runs
+during scene loading and will not refresh a cached handle on a DPI change.
 
 ## 3. Where and how to configure scales
 
@@ -128,7 +123,10 @@ the bug, and `Load` is not called again whenever the DPI changes.
 
 For a normal application, do not call `txt.SetScale` from every scene.
 The engine's `SetupHighDPI` configures the automatic text factor and the default
-scale of UI roots during startup and when DPI changes.
+scale of UI roots during startup and when DPI changes. The automatic text
+factor belongs to the calling **thread**. Setting it in the control thread
+does not set it in a window's render thread. Use an explicit size when
+the same calculation must work in either thread.
 
 Use one of these two forms, according to who calculates the size:
 
@@ -157,7 +155,7 @@ this flag is present. The flag does not disable the canvas projection.
 | API | Where to use it | What it changes |
 |---|---|---|
 | `windowSetup.scaleForDPI` | `SetupApplication` | Whether the requested initial native window dimensions are enlarged for DPI. It is not a text-size setting |
-| `txt.SetScale(s)` | The application's `SetupHighDPI` override, if a custom automatic factor is needed | The multiplier for subsequent `GetFont` calls without `fsIgnoreScale`. It does not change existing handles or UI geometry |
+| `txt.SetScale(s)` | The application's `SetupHighDPI` override, if a custom automatic factor is needed | The multiplier for subsequent `GetFont` calls in this thread without `fsIgnoreScale`. It does not change existing handles or UI geometry |
 | `SetDefaultUIScale(fullScenes,windowedScenes)` | `SetupHighDPI` | The scale assigned to newly created fullscreen/windowed UI roots. It does not by itself update roots that already exist |
 | `ApplyDefaultUIScale(wnd)` | When applying changed UI defaults to an existing window | Calls `UI.SetScale` on that window's existing UI scenes, using those defaults. The engine calls it after the DPI-change hook |
 | `panel.SetScale(s)` or `scene.UI.SetScale(s)` | During UI construction, or in a callback running in the owning window | The scale of that UI subtree. Descendant widgets lay out and select style fonts using the changed scale |
@@ -195,7 +193,9 @@ end;
 
 Here `game.screenScale` is the engine's default DPI factor: for example, 1 at
 96 DPI and 2 at 192 DPI. The custom factor becomes 1.25 or 2.5 respectively.
-Both direct automatic font requests and newly created UI roots use that factor.
+New UI roots and automatic font requests on the calling thread use that factor.
+For an explicit font that should follow the same preference, use
+`txt.GetFont('Heading',14*scale,fsIgnoreScale)` with the same calculation of `scale`.
 Treat `game.screenScale` as an input; do not assign your preference into it.
 
 This override is reapplied on a DPI change. For a UI-size preference changed
@@ -210,16 +210,10 @@ ApplyDefaultUIScale(window);
 SelectFonts;
 ```
 
-The example override uses a constant 1.25; replace it with your application
-setting if you expose such a preference. This is the current single-window
-mechanism. There is not yet an implemented application-wide setter that safely
-updates independent windows; do not invent an `InitRenderResources` override
-or assume the proposed API in Chapter 18 already exists.
-
-**Important current defect:** `txt.SetScale` is stored per thread despite
-describing application/window scaling. A call during startup currently does
-not reliably establish the render thread's factor. The code above expresses
-supported usage; fixing that propagation is the engine's responsibility.
+When the user can change the zoom, read the same preference in
+`SetupHighDPI` and `SelectFonts`. Each call should compute the full scale
+from the DPI and the preference. Multiplying the previous scale by 1.25
+would make the UI grow again at every resize.
 
 ## 4. How to draw text directly
 
@@ -245,6 +239,15 @@ passed to `GetFont`, and it is not a full line height including descenders.
 For a vector font, size 9 at factor 1 corresponds to an em box of about 16
 canvas units; the visible capitals are smaller. This legacy size convention
 is retained for compatibility. Do not pass 16 expecting a 16-pixel em box.
+
+### Passing zero as the font handle
+
+During a game, `txt.Write(0,...)`, `txt.Width(0,...)` and `txt.Height(0)`
+use `game.defaultFont` at the time of each call. If you change the default
+between measurement and drawing, the new text may no longer fit. Save the
+handle and pass it to both calls when the layout must keep the original size.
+`'Default'` in `GetFont` is the name of a face. It lets you choose a size
+and flags independently of `game.defaultFont`.
 
 ### A saved handle does not change when you change a scale
 
@@ -380,57 +383,18 @@ and moving to another DPI and back. Include a standard widget, your directly
 drawn caption, and the engine's confirmation dialog. When the original scale
 returns, the original text sizes must return too.
 
-## 7. What is stable, what is broken, and what will change
+## 7. Compare text sizes in WindowLab
 
-**Stable usage:** load font data once; obtain numeric handles with `GetFont`;
-apply a size multiplier once; draw from `Render`; use logical style sizes and
-`StyleFont` for UI. A handle describes a selected size and does not automatically
-resize. These rules apply to clients and the engine's built-in dialogs alike.
+Run [WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas) and open
+**Font probe**. Each row draws the same sample with a different source
+for its size.
 
-**Known engine bugs at `f5ffbb54`, checked 2026-11-02:** the initial automatic
-factor is set in the control thread but not consistently in the render thread;
-a resize can then recreate the built-in message fonts with factor 1. Lazy text
-state initialization also unconditionally assigns factor 1; that additional
-reset is confirmed in source, not isolated by the runtime experiment below.
+| Row | What to check |
+|---|---|
+| A, control thread | A saved handle. Check when the application last selected it. |
+| B, render thread | A fresh `GetFont` call each frame. Compare its reported height with A to check whether the two threads use the same automatic scale. |
+| C, UI style | A label. Check the style and the scale of its parent elements. |
 
-On a diagnostic subclass of SimpleDemo, Windows x64/FPC/native GL, the measured
-capital-letter heights were:
-
-| Action performed in the experiment | Hello world: automatic size 7 | Message text: automatic size 8.5 |
-|---|---|---|
-| Start on the 192-DPI monitor | 10 | 23 |
-| Resize the window while staying at 192 DPI | 10 | 12 |
-| Change DPI to 96 and back to 192 | 19 | 23 |
-
-The ordinary `GetFont('Default',7)` in SimpleDemo's `Render` is valid. Its small
-initial text is an engine bug. The shrinking message text is also an engine bug:
-the engine itself replaces those handles in `SelectFonts`. Moving the window
-must not be necessary to repair either caption. The explicit request
-`GetFont('Default',7*2,fsIgnoreScale)` stayed at height 19 at 192 DPI.
-
-PaintRaw's old custom drawers had a separate client error: they supplied
-`size*element.globalScale` without `fsIgnoreScale`. Its `278b3de` correction
-follows section 5. It does not repair the engine-owned confirmation fonts.
-Other demos can hide the initial engine bug by choosing their handles in `Load`
-and keeping them; this does not prove the render-thread automatic path works.
-
-**Planned lifecycle changes, not implemented API:** `SelectFonts` is intended to
-be replaced by a render-resource initialization phase in each window's render
-thread. The automatic factor must belong to the appropriate window, while a
-user's UI-size preference belongs to the application. Per-window derived font
-handles must then be updated when that preference or the window's DPI changes.
-The proposed `InitRenderResources` hook and invalidation generation in
-[Chapter 18](ch18_application_lifecycle.md#8-settings-changes-and-derived-render-resources)
-are not available methods today. The current single-window recipes in sections
-2–3 will need a lifecycle update when that API is introduced.
-
-Do not make one process-global DPI multiplier as a workaround: two windows can
-be on different-DPI monitors. The current `game.screenScale`, shared UI defaults,
-and thread-local `txt.SetScale` do not yet form a complete multi-window scaling
-API. This limitation needs an engine change, not repeated client calls guessing
-which thread should set a multiplier.
-
-The experiment covered startup, size-only resize, a controlled DPI change,
-and a real move between 96/192-DPI monitors. It did not validate Linux/macOS,
-fixed-canvas rendering, or multi-window scaling at runtime.
-
+Use **New probe window** to compare two monitors. Read the canvas DPI as
+well as the monitor DPI before comparing heights. On a fixed canvas the
+projection can enlarge the text even when the reported height stays the same.

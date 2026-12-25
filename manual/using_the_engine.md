@@ -1,14 +1,82 @@
-# Using Apus Engine: start here
+# Using Apus Engine
 
-For developers and coding agents who write an **application on top of the engine** (a game,
-a tool, a test stand). Engine contributors read [`CLAUDE.md`](../CLAUDE.md) instead: it is
-about refactoring the engine itself.
+Start with [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas) to see a
+running scene. [Build and run it](../README.md) and click **Change color**.
+Follow the click from `TMainScene.Load`, where the button is created, to
+`ChangeColor`, which updates `palette`. On the next frame, `Render` uses the
+new palette to draw the orbit and sprites. The same texture is drawn many times.
+`InitGfx` loads it once and `Destroy` releases it.
 
-Read this page first, then follow the links for the task at hand. A consumer project can
-pull it into its agent instructions with one line (see the end of the page).
+## Your first scene
 
-> Draft 2026-11-17. Collected from the first-contact feedback of an application developer;
-> sections marked *(temporary)* describe current defects and go away when they are fixed.
+Copy [ProjectTemplate](../demo/1-start/ProjectTemplate/README.md) and run it
+unchanged first. You should see a blue window with an **Exit** button.
+Keep the entry point and application class. In `ProjectTemplateApp.pas`,
+`SetupApplication` sets window and renderer options. `CreateScenes` creates
+the scene named `Main` and asks the engine to show it.
+
+Add a button that changes the background. The scene needs one bit of state
+and a method to toggle it. Replace the `TMainScene` declaration with this one.
+
+```pascal
+TMainScene=class(TUIScene)
+ dark:boolean;
+ procedure ToggleBackground;
+ procedure Load; override;
+ procedure Render; override;
+end;
+```
+
+Keep the `sceneMain` variable and the application methods. Replace the scene
+methods at the end of the unit with the following code.
+
+```pascal
+procedure TMainScene.Load;
+var
+ btn:TUIButton;
+begin
+ btn:=TUIButton.Create(180,36,UI,'Main\Background').Setup('Change background');
+ btn.Center;
+ btn.onClickMethod:=ToggleBackground;
+
+ btn:=TUIButton.Create(80,30,UI,'Main\Close').Setup('Exit');
+ btn.SetPos(UI.clientWidth-16,16,pivotTopRight).SetAnchors(1,0,1,0);
+ Link('UI\Main\Close\OnClick','Engine\Cmd\Exit');
+end;
+
+procedure TMainScene.ToggleBackground;
+begin
+ dark:=not dark;
+end;
+
+procedure TMainScene.Render;
+begin
+ if dark then gfx.target.Clear($FF16212D)
+  else gfx.target.Clear($FF406080);
+ inherited;
+end;
+```
+
+Rebuild and click **Change background** twice. The window should turn dark,
+then blue again. Resize it. `Center` keeps the first button centered.
+The second button uses its top-right corner as the pivot. Its anchors
+keep it 16 logical units from the top and right edges of the parent.
+
+The two buttons illustrate different ways to handle a click. A method can
+change the state of this particular scene. `Link` connects the other button's
+signal to a command the engine already understands. Click **Exit** to close
+the application.
+
+Keep drawing in `Render`. `Load` builds the controls before the scene is shown
+and can run without a graphics context. In `Render`, `inherited` draws the
+controls over the background. If you clear the screen after that call, you
+paint over the buttons.
+
+For a second screen, see [Scenes](../demo/2-features/Scenes/Scenes.dpr).
+`SceneA` and `SceneB` are instances of the same class. `TTransitionEffect`
+switches between them. `SceneW` is a dialog drawn over the current scene in
+the same OS window. For a separate OS window, see
+[WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas).
 
 ## 1. Where the documentation is
 
@@ -29,7 +97,7 @@ Below that level, the documentation is the comment next to the declaration in th
 interface section. If a comment and the code disagree, or a contract you need is not
 written anywhere, that is a defect of the engine: report it, do not just work around it.
 
-## 2. Task → modules → example
+## 2. Units and examples
 
 | Task | Units | Look at |
 |---|---|---|
@@ -92,12 +160,14 @@ when omitted from an application theme.
   Routing order: the focused element (after its ancestors' `onDescendantKey` filters) →
   UI hotkeys → scene hotkeys (`RegisterHotKey`) → `onKeyDown`. A key the focused element
   consumes never reaches the scene.
-- **Widget events are signals**, not method callbacks: `UI\<name>\ONSELECT` and friends,
-  listed in `engine_signal_inventory.md`. Setting `curItem`/`curTag` of a combo box from
-  code does not send `ONSELECT`.
+- **Widget events.** Use `onClickMethod` for a button handler on an object.
+  A slider calls `onChanging` as the value moves and `onChange` when the user
+  finishes a change. For named signals, see the [signal inventory](engine_signal_inventory.md).
+  Setting `curItem` or `curTag` on a combo box in code does not send `ONSELECT`.
 - **Threads.** GPU work only in the render thread of the window it belongs to. From a UI
   handler or another thread, post the work with `window.QueueCall`. The `window` variable
-  is `nil` in worker threads. Details: ch18, section 10.
+  is `nil` by default in a worker. `onClickAsync` supplies the clicked element's
+  window, but the worker still has no graphics context. See [thread roles](ch18_application_lifecycle.md#1-threads-and-their-roles).
 - **Files go through `Files`**, so packs and extra data roots see them. Third-party
   loaders get data as a memory buffer, not a path.
 - **Resources are reference counted**: free what you loaded (`FreeImage`, `Free`).
@@ -155,20 +225,16 @@ crop over the original rectangle can blur even a stationary window. See
 - The Robot API lets a test drive the running application and query UI elements; when the
   application stops answering robot requests, look at `game.log` first.
 
-## 5. Known traps *(temporary)*
+## 5. Common API choices
 
-Ordered by how long they take to diagnose, most expensive first.
-
-- **A custom shader and `TGpuMesh.Draw`**: `DrawRange` applies the mesh layout through
-  `shader.ApplyMeshLayout`, which replaces the custom program: the mesh silently renders
-  with the stock shader (Racing RQ-41). Until fixed: `shader.Apply(Default(TVertexLayout))`,
-  bind `vertexBuffers[0]`/`indexBuffer` with `gfx.resMan.UseVertexBuffer`/`UseIndexBuffer`,
-  call `renderDevice.DrawMesh(mesh.layout,...)` yourself, then unbind both buffers.
-- **`TUIScrollBar` drag rounds the value to an integer**: a 0..1 range becomes on/off.
-  Use an integer range and scale it, or override `onMouseMove`, until a fractional slider
-  lands (R-14 / Racing RQ-20).
-- **`TTexture.SetFilter(fltBilinear)` keeps mipmaps** (`GL_LINEAR_MIPMAP_NEAREST` when
-  levels exist), contrary to the declaration comment.
+- Call `slider.Setup(0,1,0)` on a `TUISlider` for a continuous value such as volume. The third
+  argument is the step. Use `TUIScrollBar` for a scroll position and a visible
+  range. Its drag position rounds to an integer.
+- After `shader.UseCustom`, call `TGpuMesh.Draw` as usual. The mesh supplies
+  its vertex layout and buffers while the custom program stays selected.
+  Its inputs must match the mesh layout.
+- On a texture with mipmaps, `fltBilinear` selects the nearest mip level and
+  interpolates texels within it. Use `fltTrilinear` to blend adjacent levels.
 
 ## 6. Connecting this page to a consumer project
 

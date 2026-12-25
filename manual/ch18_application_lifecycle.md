@@ -1,22 +1,17 @@
 # Chapter 18. Application Lifecycle
 
-This chapter describes how an Apus application starts, runs, reconfigures itself and
-shuts down. More precisely, it describes three things that are easy to get wrong and
-hard to debug afterwards:
+This chapter follows an Apus Engine application from startup through the
+frame loop to shutdown.
 
-- which **threads** exist and what each of them is allowed to do;
-- where each piece of **state** lives — one per application, one per window, or one
-  per thread;
-- which **phases** the engine calls on your code, what triggers them, and in which
-  thread they run.
+- Which **thread** should load a scene, update its UI or draw a frame?
+- Which **state** belongs to the application, a window or a thread?
+- Which **methods** does the engine call again when a window changes size or DPI?
 
-Like Chapter 21, this chapter is both a user manual and the reference for the intended
-behaviour: where the current code differs from what is written here, the text wins and
-the code is the thing to fix. See "Implementation status" at the end for the exact
-list.
-
-Chapter 22 covers the scene lifecycle in detail and Chapter 31 covers multi-window and
-multi-monitor specifics; both build on the model defined here.
+For a working example, follow [your first scene](using_the_engine.md#your-first-scene)
+and compare [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas) with
+[WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas). Sections 1–10 cover
+the application API. Section 11 records the intended design for future
+resource invalidation separately.
 
 **Why this matters.** With one window on one monitor, a derived value such as "the
 current font scale" works wherever you put it — there is only one answer. With a
@@ -27,7 +22,7 @@ chapter to read first.
 
 ## 1) Threads and their roles
 
-An Apus application runs three kinds of thread. They differ in what they own, not in
+An Apus Engine application runs three kinds of thread. They differ in what they own, not in
 priority.
 
 | Thread | Name | Created by | Owns / drives |
@@ -166,7 +161,7 @@ that is **written by the same thread that renders that window**.
 | transformation matrices (view, projection, object, MVP) | `TTransformationAPI` |
 | glyph caches, text measurement results, text vertex buffers | `Apus.Engine.TextDraw` |
 | mouse dispatch state: `underMouse`, `hooked`, `clipMouse`, cursor coordinates | `Apus.Engine.UITypes` |
-| font handles resolved for drawing | see section 8 |
+| automatic text scale for `GetFont` | `TTextDrawer.globalScale`, see section 8 |
 
 **The trap.** A `threadvar` works as window state only under the "written by the
 rendering thread" condition. State that application code sets from an arbitrary thread
@@ -191,20 +186,17 @@ window reference rather than through the ambient one.
 
 Scale factors are where wrong homes concentrate, so they are worth listing explicitly.
 
-| Value | What it means | Correct home |
+| Value | What it means | Scope |
 |---|---|---|
 | `window.surface.dpi` | physical DPI of the surface this window is on | window |
 | `window.canvasDPI` | DPI of one canvas unit | window (derived) |
-| `game.screenScale` | the UI-scale ladder step (1.0 / 1.2 / 1.5 / 2.0 / 2.5), forced to 1.0 over a fixed canvas | per window — a window on a 96-dpi monitor and a window on a 192-dpi monitor do not share it |
+| `game.screenScale` | the UI-scale ladder step (1.0 / 1.2 / 1.5 / 2.0 / 2.5), forced to 1.0 over a fixed canvas | application-wide, derived from the main window |
 | the "large fonts" preference | a program-wide user setting | application-global |
 | `element.globalScale` | product of the ancestor `scale` factors | UI element |
 
-Two of these are in the wrong home today; section 11 says which, and
-`Work/text_scale_design.md` has the analysis and the migration options.
-
-[Text size, DPI, and font lifetime](text_and_dpi.md) defines the text API contract:
-automatic versus explicit sizing, handle invalidation, and the boundary between
-client mistakes and engine defects.
+When drawing into an extra window, inspect its own `canvasDPI` and the scale
+of its UI elements. [Text size, DPI, and font lifetime](text_and_dpi.md)
+explains how to choose sizes and when to replace a stored handle.
 
 ### 2.5 The ambient `window` and the control thread
 
@@ -218,7 +210,7 @@ from a worker thread must assume `window` is `nil`.
 ## 3) The phase model
 
 A **phase** is a method the engine calls on your code at a defined point, in a defined
-thread. The full set:
+thread. The table lists the main hooks.
 
 | Phase | Override in | Thread | When |
 |---|---|---|---|
@@ -228,7 +220,7 @@ thread. The full set:
 | `SetupGameSettings` | `TGameApplication` | control | once, from `Run`, before the window exists |
 | `ConfigureSurface` | `TGameApplication` | the window's render thread | on **every** surface rebuild, for every window |
 | `InitSound`, `InitCursors`, `LoadFonts`, `InitStyles` | `TGameApplication` | control | once, during startup |
-| `InitRenderResources` (today: `SelectFonts`) | `TGameApplication` | every window render thread | at startup and whenever derived render resources are invalidated (section 8) |
+| `SelectFonts` | `TGameApplication` | control at startup, owning window's render thread on reconfiguration | after `LoadFonts` and on surface changes (section 8) |
 | `CreateScenes` | `TGameApplication` | control | once, after the subsystems are up |
 | `LoadScenes` | `TGameApplication` | control | once, after `CreateScenes` |
 | `onResize` | `TGameApplication` | the window's render thread | after a surface rebuild |
@@ -244,8 +236,8 @@ Three rules follow from the table, and they are the whole point of it:
    the control thread holds no context.
 2. **A phase that runs in a render thread runs once per window.** If it produces a
    value, that value belongs to the window or to the thread — not to a global.
-3. **A phase may run more than once.** `ConfigureSurface` and `InitRenderResources`
-   are called repeatedly by design. Write them idempotent and cheap.
+3. **A phase may run more than once.** `ConfigureSurface` and `SelectFonts`
+   can run repeatedly. Recompute from the inputs on each call.
 
 ## 4) Startup
 
@@ -262,7 +254,7 @@ end;
 ```
 
 `Create` fills the engine defaults into the configuration records
-(`appSetup`, `windowSetup`, `requestGL`, `renderSetup`, `startupScenes`). The project
+(`appSetup`, `requestBackend`, `windowSetup`, `requestGL`, `renderSetup`, `startupScenes`). The project
 overrides `SetupApplication` and sets its values there.
 
 `Prepare` is non-visual and can be called only once. It makes the process DPI-aware
@@ -389,9 +381,9 @@ surface configuration, create the shared graphics context, resolve the surface,
 bootstrap the per-thread graphics state (`gfx.InitThreadContext`), show the window,
 and only then report "ready" — so the first frame is deterministic.
 
-Note what the new thread does **not** do: it does not run the application-level
-startup phases. Anything the project needs per render thread must therefore be part of
-a phase that every render thread runs (section 8), not part of `ControlLoop`.
+The new thread skips the application startup hooks in `ControlLoop`.
+For scene-specific GPU objects, use the scene's `InitGfx`. Keep values
+that depend on this window's size or DPI with its scene or window.
 
 `RemoveWindow` terminates the render thread, waits for it, and frees the window.
 
@@ -429,86 +421,31 @@ window dragged across — see the Font probe page of `demo/2-features/WindowLab`
 
 ## 8) Settings changes and derived render resources
 
-> This section describes the intended contract. Section 11 lists what the code does
-> today.
+### 8.1 Selecting fonts
 
-### 8.1 One phase, two reasons to run it
+At startup the control thread calls `SetupHighDPI`, loads the font faces
+and calls `SelectFonts`. When a running window reports a DPI change,
+`TGameApplication` runs `SetupHighDPI`, `ApplyDefaultUIScale(wnd)` and
+`SelectFonts` in that window's render thread. A surface change also calls
+`onResize`. Its default implementation calls `SelectFonts` while the game
+is running, so one change can select fonts more than once.
 
-Some resources are *derived*: font handles resolved for a given size and DPI, metrics
-and colours taken from the theme, per-thread caches. They depend on inputs that can
-change while the program runs — the DPI of the window they are drawn in, and the
-program-wide UI scale preference.
+For a single window, override `SelectFonts` and calculate each size from
+`game.screenScale` on every call. Use `fsIgnoreScale` when supplying the
+full size. This avoids applying the calling thread's automatic factor twice.
+See the [complete example](text_and_dpi.md#2-where-and-how-to-obtain-font-handles).
 
-There is no separate "settings changed" handler. Instead, **each render thread runs
-again the same basic initialisation phase it runs at startup**. One phase, two reasons
-to enter it: the thread just started, or its derived resources were invalidated.
+In a multi-window application, a field on the application object is shared
+by all windows. Keep a window-specific handle with the scene that uses it,
+or select it at draw time. For a standard widget, let its style select the
+font at the widget's scale.
 
-At the scene level this contract already exists and is correct: `InitGfx` is run by
-the owning window's render thread, lazily, between frames, before the first `Render`,
-gated by `gfxInitialized`, and is never called manually.
+### 8.2 Updating scene resources
 
-### 8.2 The application-level phase
-
-```pascal
-// Rebuild derived render resources: font handles, theme-derived metrics and colours,
-// per-thread caches. Called by EVERY window render thread — at startup and whenever
-// the resources were invalidated. Must be idempotent and cheap.
-// Runs with `window` set to the window being served; `window=mainWindow` tells the
-// main window apart, for resources that only it has to rebuild.
-procedure InitRenderResources; virtual;
-```
-
-The phase takes no parameters: like `Render`, it reads its context from `window`,
-which a render thread always has. An implementation that keeps some resources
-application-wide guards them with `window=mainWindow`:
-
-```pascal
-procedure TMyApp.InitRenderResources;
-begin
- uiFont:=txt.GetFont('Default',10);      // thread-local: every window rebuilds it
- if window=mainWindow then
-  RebuildSharedAtlas;                    // one window is enough
-end;
-```
-
-**Do not use thread identity for this test.** `game.mainThread` looks like the right
-question to ask and is not: it is `nil` on macOS and on iOS, because there the main
-window's loop runs on a thread the engine did not create (section 1.1). A guarded
-`(game.mainThread<>nil) and game.mainThread.IsCurrent` therefore answers *false* in
-the main window's render thread on exactly those platforms — a silent failure on a
-configuration the author never runs. `window=mainWindow` asks what is actually meant
-— "am I drawing the main window?" — and is correct everywhere.
-
-The guarantee this phase gives a project — and the reason it is worth the churn — is
-that it runs **in the thread that will draw with the resources it creates**. Today no
-such guarantee exists.
-
-### 8.3 Invalidation
-
-Invalidation is a generation counter, not a broadcast: `game.renderGen`, incremented
-atomically by anything that invalidates derived resources (the UI scale preference, a
-theme change, a DPI change). Every window render thread keeps its own `lastRenderGen`
-and compares it at the same point in the frame where it already checks
-`gfxInitialized`; if it is behind, it runs the phase — the application hook plus a
-reset of `gfxInitialized` on its own scenes — and catches up.
-
-A counter rather than an event because:
-
-- no delivery is needed to threads that may not exist yet when the setting changes;
-- a window created later starts at the current generation and does not run the phase a
-  second time;
-- there is no "the signal arrived mid-frame" race: the comparison happens at a point
-  where re-initialisation is already legal.
-
-### 8.4 Consequences
-
-- **Font handles become thread-local.** If every render thread runs the phase, its
-  results must be per-thread, otherwise the thread that ran it last overwrites the
-  others' values. A single-window application sees no difference.
-- **Scope.** Only cheap derived things belong in the phase. Heavy loading stays in
-  `Load`, which runs outside the render threads.
-- **Triggers stop calling the phase directly.** A settings change, `SetupHighDPI` and
-  `onResize` bump the generation; they do not call the phase themselves.
+`InitGfx` runs before the first render of a scene. A resize or theme change
+does not rerun it. When a scene caches a render texture, compare its size
+with the window's `surface.renderSize` before use and recreate it when the
+dimensions change. See [offscreen rendering on a scaled canvas](using_the_engine.md#offscreen-rendering-on-a-scaled-canvas).
 
 ## 9) Shutdown
 
@@ -537,15 +474,97 @@ A scene must be frozen before it is destroyed; destroying an active scene raises
 - **Take the window explicitly** when the code can run outside a render thread. The
   ambient `window` is `nil` in worker threads and points at the main window in the
   control thread.
-- **Assume repetition.** `ConfigureSurface`, `onResize` and the render-resource phase
+- **Assume repetition.** `ConfigureSurface`, `onResize` and `SelectFonts`
   run many times; make them idempotent.
 - **Never call `InitGfx` yourself.** The render loop owns it.
 - **Test the multi-DPI path.** Two monitors at different scales, one window dragged
   between them, is a two-second test that covers most of what this chapter is about.
 
-## 11) Implementation status
+## 11) Design notes for engine contributors
 
-The following differ from the contract above and are the things to fix.
+The following design describes the intended resource lifetime. **The proposed
+`InitRenderResources` hook and `game.renderGen` counter are unavailable to
+applications.** Use the hooks in section 8 when writing a scene.
+
+### 11.1 One phase, two reasons to run it
+
+Some resources are *derived*: font handles resolved for a given size and DPI, metrics
+and colours taken from the theme, per-thread caches. They depend on inputs that can
+change while the program runs — the DPI of the window they are drawn in, and the
+program-wide UI scale preference.
+
+There is no separate "settings changed" handler. Instead, **each render thread runs
+again the same basic initialisation phase it runs at startup**. One phase, two reasons
+to enter it: the thread just started, or its derived resources were invalidated.
+
+At the scene level this contract already exists and is correct: `InitGfx` is run by
+the owning window's render thread, lazily, between frames, before the first `Render`,
+gated by `gfxInitialized`, and is never called manually.
+
+### 11.2 The application-level phase
+
+```text
+// Rebuild derived render resources: font handles, theme-derived metrics and colours,
+// per-thread caches. Called by EVERY window render thread — at startup and whenever
+// the resources were invalidated. Must be idempotent and cheap.
+// Runs with `window` set to the window being served; `window=mainWindow` tells the
+// main window apart, for resources that only it has to rebuild.
+procedure InitRenderResources; virtual;
+```
+
+The phase takes no parameters: like `Render`, it reads its context from `window`,
+which a render thread always has. An implementation that keeps some resources
+application-wide guards them with `window=mainWindow`:
+
+```text
+procedure TMyApp.InitRenderResources;
+begin
+ uiFont:=txt.GetFont('Default',10);      // thread-local: every window rebuilds it
+ if window=mainWindow then
+  RebuildSharedAtlas;                    // one window is enough
+end;
+```
+
+**Do not use thread identity for this test.** `game.mainThread` looks like the right
+question to ask and is not: it is `nil` on macOS and on iOS, because there the main
+window's loop runs on a thread the engine did not create (section 1.1). A guarded
+`(game.mainThread<>nil) and game.mainThread.IsCurrent` therefore answers *false* in
+the main window's render thread on exactly those platforms — a silent failure on a
+configuration the author never runs. `window=mainWindow` asks what is actually meant
+— "am I drawing the main window?" — and is correct everywhere.
+
+The guarantee this phase gives a project — and the reason it is worth the churn — is
+that it runs **in the thread that will draw with the resources it creates**. Today no
+such guarantee exists.
+
+### 11.3 Invalidation
+
+Invalidation is a generation counter, not a broadcast: `game.renderGen`, incremented
+atomically by anything that invalidates derived resources (the UI scale preference, a
+theme change, a DPI change). Every window render thread keeps its own `lastRenderGen`
+and compares it at the same point in the frame where it already checks
+`gfxInitialized`; if it is behind, it runs the phase — the application hook plus a
+reset of `gfxInitialized` on its own scenes — and catches up.
+
+A counter rather than an event because:
+
+- no delivery is needed to threads that may not exist yet when the setting changes;
+- a window created later starts at the current generation and does not run the phase a
+  second time;
+- there is no "the signal arrived mid-frame" race: the comparison happens at a point
+  where re-initialisation is already legal.
+
+### 11.4 Consequences
+
+- **Font handles become thread-local.** If every render thread runs the phase, its
+  results must be per-thread, otherwise the thread that ran it last overwrites the
+  others' values. A single-window application sees no difference.
+- **Scope.** Only cheap derived things belong in the phase. Heavy loading stays in
+  `Load`, which runs outside the render threads.
+- **Triggers stop calling the phase directly.** A settings change, `SetupHighDPI` and
+  `onResize` bump the generation; they do not call the phase themselves.
+
+### 11.5 Implementation status
 
 | # | What the code does | What it should do |
 |---|---|---|
@@ -555,6 +574,3 @@ The following differ from the contract above and are the things to fix.
 | 4 | `TTextDrawer.globalScale` is a `class threadvar` carrying both the per-window DPI scale and the program-wide preference | split the two roles; the preference is global, the DPI scale is per-window |
 | 5 | `game.screenScale` is application-global but computed only from `mainWindow` (`UpdateScreenScale` returns early for any other window) | per-window UI scale |
 | 6 | The control thread relies on `window` being set to `mainWindow` for scene and UI setup | pass the window explicitly |
-
-Items 1, 3, 4 and 5 are one piece of work; the analysis, the options and the staged
-plan are in `Work/text_scale_design.md`.
