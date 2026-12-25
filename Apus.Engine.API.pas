@@ -715,6 +715,8 @@ type
  end;
 
  // font handle structure: xxxxxxxx ssssssss yyyyyyyy 00ffffff (f - font object index, s - scale (percents), x - realtime effects, y - renderable effects and styles)
+ // Handle 0 selects game.defaultFont for both drawing and measurement.
+ // Before the game selects a font, the first loaded font is used.
  TFontHandle=Apus.Engine.Types.TFontHandle;
 
  // Text output, fonts (text protocol 2011)

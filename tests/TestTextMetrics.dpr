@@ -49,7 +49,7 @@ procedure LoadFonts;
 var
   name:string;
 begin
-  // the raster font first: a first vector font asks the game for the default size
+  // Load the bitmap face first to exercise the standalone fallback.
   name:=td.LoadRasterFont(TBuffer.CreateFrom(@defaultFont10,length(defaultFont10)),'TestRaster');
   fonts:=[td.GetFont(name,7,fsIgnoreScale+fsStrictMatch)]; // native size: no glyph scaling
   vectorFont:=0;
@@ -58,6 +58,15 @@ begin
   vectorFont:=td.GetFont(name,10,fsIgnoreScale+fsStrictMatch);
   fonts:=fonts+[vectorFont,td.GetFont(name,24,fsIgnoreScale+fsStrictMatch)];
   {$ENDIF}
+end;
+
+procedure TestDefaultFont;
+begin
+  StartTest('Font zero without a game uses the first face at its native size');
+  Check(td.Width(0,'Sample Ag')=td.Width(fonts[0],'Sample Ag'),'width');
+  Check(td.Height(0)=td.Height(fonts[0]),'height');
+  Check(Same(td.Advance(0,'Sample Ag'),td.Advance(fonts[0],'Sample Ag')),'advance');
+  EndTest;
 end;
 
 procedure TestAdvance;
@@ -275,9 +284,12 @@ begin
   td:=TTextDrawer.Create;
   txtIntf:=td;
   LoadFonts;
+  TestDefaultFont;
   TestAdvance;
   TestTabularDigits;
   TestWrap;
   TestFit;
+  writeln('Tests: ',testsTotal,', failed: ',testsFailed);
+  if testsFailed>0 then ExitCode:=1;
   if IsDebuggerPresent then readln;
 end.

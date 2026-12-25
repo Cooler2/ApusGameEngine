@@ -3,11 +3,11 @@
 program TestTextFXStyle;
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
-  SysUtils, Types, Apus.Core, Apus.Types, Apus.Images, Apus.EventMan, Apus.Colors,
+  SysUtils, Types, Apus.Core, Apus.Types, Apus.Strings, Apus.Images, Apus.EventMan, Apus.Colors,
   Apus.Engine.Types, Apus.Engine.API, Apus.Engine.GameApp, Apus.Engine.Scene,
   Apus.Engine.UITypes, Apus.Engine.UIWidgets, Apus.Engine.UIShapes, Apus.Engine.UIRender,
   Apus.Engine.DefaultStyle, Apus.Engine.TextFXStyle, Apus.Engine.TextEffects, Apus.Engine.UIMenu,
-  Apus.Engine.Style;
+  Apus.Engine.Style, Apus.Engine.TextDraw;
 
 {$I ..\Base\tests\Test.inc}
 
@@ -496,6 +496,43 @@ begin
 end;
 function TTestScene.GetArea:TRect;
 begin result:=Rect(0,0,window.canvasWidth,window.canvasHeight); end;
+procedure TestDefaultFont;
+const
+  sample:String8='Sample Ag';
+var
+  saved:TFontHandle;
+  ratio:single;
+ procedure CheckMetrics(font:TFontHandle);
+ var
+  a,b:SingleArray;
+ begin
+  game.defaultFont:=font;
+  Check(txt.Width(0,sample)=txt.Width(font,sample),'default width');
+  Check(txt.Height(0)=txt.Height(font),'default height');
+  Check(txt.Advance(0,sample)=txt.Advance(font,sample),'default advance');
+  txt.PenPositions(0,Str32(sample),a);
+  txt.PenPositions(font,Str32(sample),b);
+  Check(a[High(a)]=b[High(b)],'default pen position');
+  Check(txt.ScaleFont(0,1.5)=txt.ScaleFont(font,1.5),'scaled default font');
+  Check(EqualRect(txt.Measure(0,sample),txt.Measure(font,sample)),'default text bounds');
+ end;
+begin
+  StartTest('Font zero tracks the current game font and pixel ratio');
+  saved:=game.defaultFont;
+  ratio:=textDrawer.pixelRatioOverride;
+  try
+    textDrawer.pixelRatioOverride:=1;
+    CheckMetrics(saved);
+    CheckMetrics(txt.GetFont('TestRaster',14,fsIgnoreScale or fsStrictMatch));
+    textDrawer.pixelRatioOverride:=1.5;
+    CheckMetrics(txt.GetFont('Default',18,fsIgnoreScale or fsStrictMatch));
+  finally
+    textDrawer.pixelRatioOverride:=ratio;
+    game.defaultFont:=saved;
+  end;
+  EndTest;
+end;
+
 procedure TTestScene.Render;
 begin
   gfx.target.Clear($FF202020,-1,-1);
@@ -506,6 +543,7 @@ begin
     img:=TBitmapImage.Create(W,H,ipfARGB);
     root:=TUIElement.Create(W,H,nil);
     try
+      TestDefaultFont;
       TestPlainWrapper;
       TestCaptionSuppression;
       TestContentShift;

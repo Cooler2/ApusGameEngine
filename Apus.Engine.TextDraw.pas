@@ -131,7 +131,7 @@ interface
   textCacheHeight:integer=512;
 
   textDrawer:TTextDrawer;
-  defaultFontHandle:cardinal; // first loaded font (unless overriden), used to substitute 0-handle
+  defaultFontHandle:cardinal; // fallback before the game selects its default font
 
 threadvar
  // Thread-local callbacks for text styling/coloring in multi-window render mode.
@@ -280,6 +280,15 @@ begin
 end;
 {$ENDIF}
 
+// Resolve the complete handle before reading either the face index or the encoded size.
+function ResolveFont(font:TFontHandle):TFontHandle; inline;
+ begin
+  result:=font;
+  if result<>0 then exit;
+  if game<>nil then result:=game.defaultFont;
+  if result=0 then result:=defaultFontHandle;
+ end;
+
 function ScaleFromHandle(font:TFontHandle):single;
  var
   b:byte;
@@ -388,8 +397,10 @@ function TTextDrawer.LoadRasterFont(const font:TBuffer;asName:string=''):string;
    else fontObj.displayName:=string(fontObj.header.FontName);
   result:=fontObj.displayName;
   fonts:=fonts+[fontObj];
-  if defaultFontHandle=0 then
-   defaultFontHandle:=(100 shl 16)+high(fonts);
+  if defaultFontHandle=0 then begin
+   defaultFontHandle:=high(fonts);
+   EncodeScale(1,defaultFontHandle);
+  end;
  end;
 
 function TTextDrawer.LoadVectorFont(const font:TBuffer;asName:string=''):string;
@@ -406,7 +417,7 @@ function TTextDrawer.LoadVectorFont(const font:TBuffer;asName:string=''):string;
    result:=ftf.faceName;
    fonts:=fonts+[ftf];
    if defaultFontHandle=0 then
-     defaultFontHandle:=GetFont(result,8*game.screenScale);
+     defaultFontHandle:=GetFont(result,8,fsIgnoreScale);
    exit;
   {$ENDIF}
   raise EError.Create('FREETYPE required to load vector font');
@@ -522,7 +533,6 @@ function TTextDrawer.GetFontObject(font:TFontHandle):TObject;
  var
   fontIdx:integer;
  begin
-  if font=0 then font:=defaultFontHandle;
   fontIdx:=Bits.GetByte(font,0);
   ASSERT(fontIdx<=high(fonts),'Invalid font handle: '+IntToStr(font));
   result:=fonts[fontIdx];
@@ -533,7 +543,7 @@ procedure TTextDrawer.SetFontOption(handle:TFontHandle;option:cardinal;value:sin
  var
   obj:TObject;
  begin
-  obj:=GetFontObject(handle);
+  obj:=GetFontObject(ResolveFont(handle));
   if obj is TUnicodeFontEx then
    case option of
     foDownscaleFactor:TUnicodeFontEx(obj).downscaleFactor:=value;
@@ -553,10 +563,10 @@ function TTextDrawer.ScaleFont(const font:TFontHandle;scale:single):TFontHandle;
   s,size:single;
   obj:TObject;
  begin
-  s:=ScaleFromHandle(font);
-  obj:=GetFontObject(font);
+  result:=ResolveFont(font);
+  s:=ScaleFromHandle(result);
+  obj:=GetFontObject(result);
   if obj is TFreeTypeFont then begin
-   result:=font;
    EncodeScale(LimitVectorScale(TFreeTypeFont(obj),s*scale),result);
   end else
   if obj is TUnicodeFont then begin
@@ -852,7 +862,7 @@ class function TTextDrawer.PixelRatio:single;
 
 function TTextDrawer.PixelFont(font:TFontHandle;ratio:single):TFontHandle;
  begin
-  if font=0 then font:=defaultFontHandle;
+  font:=ResolveFont(font);
   // ScaleFont of a raster font gives only the face and the size: keep the flags
   result:=ScaleFont(font,ratio) or (font and $FF00FF00);
  end;
@@ -862,7 +872,7 @@ function TTextDrawer.WidthW(font:cardinal;st:String32):integer;
   k:single;
  begin
   k:=PixelRatio;
-  if k=1 then exit(RawWidthW(font,st));
+  if k=1 then exit(RawWidthW(ResolveFont(font),st));
   result:=round(RawWidthW(PixelFont(font,k),st)/k);
  end;
 
@@ -871,7 +881,7 @@ function TTextDrawer.Height(font:cardinal):integer;
   k:single;
  begin
   k:=PixelRatio;
-  if k=1 then exit(RawHeight(font));
+  if k=1 then exit(RawHeight(ResolveFont(font)));
   result:=round(RawHeight(PixelFont(font,k))/k);
  end;
 
@@ -940,7 +950,7 @@ function TTextDrawer.AdvanceW(font:TFontHandle;const st:String32):single;
  var
   k:single;
  begin
-  if font=0 then font:=defaultFontHandle;
+  font:=ResolveFont(font);
   k:=PixelRatio;
   if k=1 then exit(RawAdvanceW(font,st));
   result:=RawAdvanceW(PixelFont(font,k),st)/k;
@@ -952,7 +962,7 @@ procedure TTextDrawer.PenPositions(font:TFontHandle;const st:String32;var pos:Si
   i,n:integer;
   k:single;
  begin
-  if font=0 then font:=defaultFontHandle;
+  font:=ResolveFont(font);
   k:=PixelRatio;
   if k<>1 then font:=PixelFont(font,k);
   n:=length(st);
@@ -971,7 +981,7 @@ function TTextDrawer.HasGlyph(font:TFontHandle;ch:Char32):boolean;
  var
   obj:TObject;
  begin
-  obj:=GetFontObject(font);
+  obj:=GetFontObject(ResolveFont(font));
   result:=false;
   if obj is TUnicodeFont then result:=TUnicodeFont(obj).HasGlyph(ch)
   {$IFDEF FREETYPE}
@@ -1171,7 +1181,6 @@ procedure TTextDrawer.WriteW(font:cardinal;xx,yy:single;color:cardinal;st:String
   end;
   // The projection scales the virtual area up: the text is laid out and rasterized in
   // real pixels, so the glyphs are not stretched; the results go back in virtual pixels
-  if font=0 then font:=game.defaultFont;
   if query<>0 then
    query:=cardinal(round(VirtualToPixel(query and $FFFF,k))) and $FFFF+
      cardinal(round(VirtualToPixel(query shr 16,k))) shl 16;
@@ -1996,7 +2005,7 @@ begin // -----------------------------------------------------------
  if textCaching and not Bits.HasAny(options,toInternalNoBlock) then
   Bits.SetFlag(options,textBlockOptions);
 
- if font=0 then font:=game.defaultFont;
+ font:=ResolveFont(font);
  // Empty or too long string
  if (length(st)=0) or (length(st)>1000) then exit;
 
