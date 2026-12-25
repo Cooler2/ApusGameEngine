@@ -28,7 +28,7 @@ for the projects currently available in the repository.
 | Simple3D | Simple3D | Camera, transforms, OBJ mesh, texture loading. |
 | Scenes (formerly 01-Scenes) | Scenes | Transitions, modal scenes with shadow and blur, and signals. Presentation updated. |
 | Tweenings | Tweenings | Easing curves and smooth interruptions using scalar and vector TTweening. Implemented. |
-| Draw2D | Draw2D | Retain the ten screens. Add a file-loaded nine-patch example and keep useful remaining EngineTest cases. |
+| Draw2D | Draw2D | Ten screens including a deformable textured mesh, two-stage blending and PNG nine-patches at two scales. |
 | TextDemo | TextDemo | Retain the ten screens and give the vector font a self-contained resource path. |
 | UILab (absorbed UI) | UILab | Eleven pages including labels, sliders, UI windows, deep hit testing, color picker, menus and actions. Implemented. |
 | StyleDemo (absorbed UI disabled effects) | StyleDemo | Styles, themes, transitions, runtime editor, disabled-control styling and paired live/reference sketches on separate pages. Implemented. |
@@ -46,10 +46,10 @@ for the projects currently available in the repository.
 
 ## Legacy projects
 
-- Borderless was replaced by the custom-frame scenario in WindowLab. ControllerDemo was absorbed into InputDemo. Remove NinePatch after its remaining file-loaded example has been transferred and verified.
-- Distribute remaining useful EngineTest scenarios to current demos and tests, then remove the monolithic project. Move the font resource used by TextDemo and TestTextFXStyle before removal.
+- Borderless was replaced by the custom-frame scenario in WindowLab. ControllerDemo was absorbed into InputDemo. Draw2D now includes the file-loaded NinePatch example.
+- EngineTest was retired. Draw2D covers its 2D examples, AdvTex shows nested targets and custom shaders, and TextDemo owns the font used by TestTextFXStyle. TestTextureNPOT covers texture formats and dirty regions. TestImageReload covers file loading, resampling and reflection.
 - Keep Billboards, Particles, Shaders and CharAnimation as archived references until the corresponding modern examples are developed.
-- The current video example is a placeholder with its playback code commented out.
+- The retired video placeholder had no working playback code.
 
 ## Implementation order
 

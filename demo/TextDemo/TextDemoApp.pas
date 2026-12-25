@@ -36,6 +36,7 @@ uses
   Types,
   Math,
   Apus.Core,
+  Apus.Files,
   Apus.Conv,
   Apus.Strings,
   Apus.Engine.Keys,
@@ -229,31 +230,22 @@ begin
 end;
 
 procedure TMainScene.TryLoadDemoFonts;
-const
-  TTF_PATHS:array[0..4] of string=(
-    'res\arial.ttf',
-    '..\legacy\EngineTest\res\arial.ttf',
-    'demo\legacy\EngineTest\res\arial.ttf',
-    '..\..\demo\legacy\EngineTest\res\arial.ttf',
-    '..\..\..\demo\legacy\EngineTest\res\arial.ttf'
-  );
 var
-  i:integer;
+  fontPath:String8;
 begin
   vectorFontLoaded:=false;
   rasterFontLoaded:=true;
   vectorFontName:='DefaultVector';
   rasterFontName:='Default';
-
-  for i:=0 to high(TTF_PATHS) do begin
-    if not FileExists(TTF_PATHS[i]) then continue;
-    try
-      vectorFontName:=txt.LoadFont(TTF_PATHS[i],'DemoArial');
-      vectorFontLoaded:=true;
-      break;
-    except
-      // no freetype or broken file, fallback to raster/default
-    end;
+  fontPath:='res/arial.ttf';
+  if not Files.Exists(fontPath) then fontPath:=BaseDir+fontPath;
+  if not Files.Exists(fontPath) then fontPath:=BaseDir+'../demo/TextDemo/res/arial.ttf';
+  if not Files.Exists(fontPath) then exit;
+  try
+    vectorFontName:=txt.LoadFont(fontPath,'DemoArial');
+    vectorFontLoaded:=vectorFontName<>'';
+  except
+    // Keep the raster fallback available without FreeType.
   end;
 end;
 
@@ -756,7 +748,6 @@ begin
     UTF8.Format('frame=%d  fps=%.1f',[window.frameNum,window.timings.smoothFps]),taLeft,toAddBaseline);
   txt.Write(bodyFont,innerR.Left+S(12),innerR.Top+S(54),$FFE5EDF7,
     UTF8.Format('frameStartMs=%.3f  frameDeltaMs=%.3f',[window.frameStartMs,window.frameDeltaMs]),taLeft,toAddBaseline);
-  txt.Write(bodyFont,innerR.Left+S(12),innerR.Top+S(78),$FF90C0E8,'Cache diagnostics from old EngineTest moved here.',taLeft,toAddBaseline);
 end;
 
 procedure TMainScene.DrawUnicodeComplex(const contentRect:TRect);
@@ -777,7 +768,7 @@ begin
     'Inline {L=11}link{/L} + {C=FFE0A080}color tag{/C}.',
     taLeft,toAddBaseline or toComplexText);
   txt.Write(bodyFont,innerR.Left+S(12),innerR.Top+S(90),$FF90C0E8,
-    'Markup parser behavior is inherited from EngineTest coverage.',taLeft,toAddBaseline);
+    'Source: {L=11}link{/L} + {C=FFE0A080}color tag{/C}',taLeft,toAddBaseline);
 
   r:=GridCell(area,1,0,2,2,S(BLOCK_GAP));
   DrawBlock(r,'WriteW + mixed scripts',innerR);
@@ -834,7 +825,6 @@ begin
   DrawBlock(r,'SetFontOption stress',innerR);
   txt.Write(bodyFont,innerR.Left+S(12),innerR.Top+S(34),$FFE5EDF7,'foDownscaleFactor=1.0',taLeft,toAddBaseline);
   txt.Write(bodyFont,innerR.Left+S(12),innerR.Top+S(60),$FFE5EDF7,'foUpscaleFactor=1.0',taLeft,toAddBaseline);
-  txt.Write(bodyFont,innerR.Left+S(12),innerR.Top+S(86),$FF90C0E8,'Mirrors important EngineTest setup.',taLeft,toAddBaseline);
 
   r:=GridCell(area,1,1,2,2,S(BLOCK_GAP));
   DrawBlock(r,'Diagnostic text (raster/vector)',innerR);

@@ -31,6 +31,7 @@ uses
   SysUtils,
   Types,
   Apus.Core,
+  Apus.Files,
   Apus.Images,
   Apus.Colors,
   Apus.Geom2D,
@@ -44,7 +45,7 @@ type
     checkerTex,helperTex,atlasTex:TTexture;
     rampTex:TTexture; // gradient colors for TFill.WithRamp
     atlasPart:TTexture; // cloned part of atlasTex (2x2 cells)
-    stretchPatch,tiledPatch:TNinePatch;
+    stretchPatch,tiledPatch,filePatch:TNinePatch;
     particles:array[0..47] of TParticle;
     bandParts:array[0..15] of TParticle;
     titleFont,menuFont,hintFont,bodyFont:TFontHandle;
@@ -117,11 +118,11 @@ SCREEN_HINTS:array[0..SCREEN_COUNT-1] of string=(
   'Rect / RRect / FillRRect / RoundRect',
   'TFill: linear, edge, stops, spread, units, ramp, Mix',
   'FillTriangle / ShadedRect',
-  'TexturedRect overloads / RotScaled',
+  'TexturedRect overloads / RotScaled / IndexedMesh',
   'Mixed static + animated cases',
   'Image / Centered / ImagePart / Scaled / Cover / DoubleTex',
   'Particles / Band',
-  'TNinePatch stretch / tiled / animated resize',
+  'TNinePatch stretch / tile / resize / PNG markers',
   'gfx.clip rect / BlendMode add vs alpha'
 );
 
@@ -321,7 +322,13 @@ begin
 end;
 
 procedure TMainScene.BuildNinePatches;
+var
+  path:String8;
 begin
+  path:='res/redPatch.png';
+  if not Files.Exists(path) then path:=BaseDir+path;
+  if not Files.Exists(path) then path:=BaseDir+'../demo/Draw2D/res/redPatch.png';
+  if Files.Exists(path) then filePatch:=LoadNinePatch(path);
   // bluish stretchable patch
   stretchPatch:=BuildPatch(40,false,$FF5E86C8,$FF2C4A78,$FFAFD0F4,$FFFFFFFF,'Draw2DPatchStretch');
   // greenish tiled patch with a dotted accent
@@ -834,6 +841,36 @@ begin
   draw.ShadedRect(innerR.Left+S(30),innerR.Top+S(10)+h3*2+S(10),innerR.Right-S(30),innerR.Bottom-S(10),2,$FFD0DCEC,$FF455A72);
 end;
 
+// Each column shares its top and bottom vertices with the next strip.
+procedure DrawWave(const r:TRect;tex:TTexture;time:single);
+const
+  segments=32;
+var
+  vertices:array[0..segments*2+1] of TVertex;
+  indices:array[0..segments*6-1] of word;
+  column,v,i:integer;
+  u,x,offset,height:single;
+begin
+  height:=r.Bottom-r.Top;
+  for column:=0 to segments do begin
+    u:=column/segments;
+    x:=r.Left+(0.04+0.92*u)*(r.Right-r.Left);
+    offset:=0.15*height*u*sin(9*u-time*2);
+    v:=column*2;
+    vertices[v].Init(x,r.Top+height*0.2+offset,0,u,0,$FF808080);
+    vertices[v+1].Init(x,r.Top+height*0.8+offset,0,u,1,$FF808080);
+    if column=segments then break;
+    i:=column*6;
+    indices[i]:=v;
+    indices[i+1]:=v+2;
+    indices[i+2]:=v+3;
+    indices[i+3]:=v;
+    indices[i+4]:=v+3;
+    indices[i+5]:=v+1;
+  end;
+  draw.IndexedMesh(@vertices[0],TVertex.layoutTex,@indices[0],segments*2,length(vertices),tex);
+end;
+
 // screen 4: TexturedRect / RotScaled — 3 blocks
 procedure TMainScene.DrawScreenTextured(const contentRect:TRect);
 var
@@ -856,11 +893,15 @@ begin
     checkerTex,$FFB6F0B0);
 
   // block 1: draw.TexturedRect(UV overload)
-  r:=GridCell(area,1,0,3,1,S(BLOCK_GAP));
+  r:=GridCell(area,1,0,3,2,S(BLOCK_GAP));
   DrawBlock(r,'draw.TexturedRect(UV)',innerR);
   draw.TexturedRect(innerR.Left+S(10),innerR.Top+S(10),innerR.Right-S(10),innerR.Bottom-S(10),
     checkerTex,0,0,1,0,0.5,1,$FFFFFFFF);
   draw.Rect(innerR.Left+S(10),innerR.Top+S(10),innerR.Right-S(10),innerR.Bottom-S(10),$FFEAF3FF);
+
+  r:=GridCell(area,1,1,3,2,S(BLOCK_GAP));
+  DrawBlock(r,'draw.IndexedMesh  [wave]',innerR);
+  DrawWave(innerR,checkerTex,t);
 
   // block 2: draw.RotScaled (animated)
   r:=GridCell(area,2,0,3,1,S(BLOCK_GAP));
@@ -1005,7 +1046,7 @@ begin
   // row 1, col 2: draw.DoubleTex / draw.DoubleTexturedRect / draw.DoubleRotScaled
   // Double* require caller to enable stage 1 via shader.TexMode before drawing.
   r:=GridCell(area,2,1,3,2,S(BLOCK_GAP));
-  DrawBlock(r,'draw.DoubleTex / DoubleTexturedRect / DoubleRotScaled',innerR);
+  DrawBlock(r,'DoubleTex: multiply / add / rotate',innerR);
   cx:=(innerR.Left+innerR.Right) div 2;
   shader.TexMode(1,tblModulate,tblModulate);
   draw.DoubleTex(cx-S(104),innerR.Top+S(10),checkerTex,helperTex,$FFE8F8FF);
@@ -1014,8 +1055,10 @@ begin
   uv[0,0]:=c; uv[0,1]:=sn;
   uv[1,0]:=-sn; uv[1,1]:=c;
   uv[2,0]:=0.5-0.5*(c-sn); uv[2,1]:=0.5-0.5*(sn+c);
+  shader.TexMode(1,tblAdd,tblKeep);
   draw.DoubleTexturedRect(cx+S(8),innerR.Top+S(10),cx+S(103),innerR.Top+S(105),
-    checkerTex,IdentMat32,atlasPart,uv,$FFE8F8FF);
+    checkerTex,IdentMat32,atlasPart,uv,$FF404040);
+  shader.TexMode(1,tblModulate,tblModulate);
   draw.DoubleRotScaled(cx,(innerR.Top+innerR.Bottom) div 2+S(60),
     1.0,1.0,1.2,0.8,animTime*1.8,checkerTex,helperTex,$FFE8F8FF);
   shader.DefaultTexMode;
@@ -1064,7 +1107,9 @@ procedure TMainScene.DrawScreenNinePatch(const contentRect:TRect);
 var
   area,r,innerR:TRect;
   t,k:single;
-  dw,dh,by2,bh2:integer;
+  dw,dh,by2,bh2,i,y,h:integer;
+const
+  scales:array[0..1] of string=('1.0x','1.5x');
   procedure Patch(p:TNinePatch;x,y,w,h:integer);
   begin
     if p=nil then exit;
@@ -1090,19 +1135,31 @@ begin
   Patch(tiledPatch,innerR.Left+S(16),innerR.Top+S(78),innerR.Right-innerR.Left-S(32),S(52));
   Patch(tiledPatch,innerR.Left+S(16),innerR.Top+S(144),S(150),innerR.Bottom-innerR.Top-S(164));
 
-  // block 2: animated resize of both patches
-  r:=GridCell(area,2,0,3,1,S(BLOCK_GAP));
+  r:=GridCell(area,2,0,3,2,S(BLOCK_GAP));
   DrawBlock(r,'patch.Draw  [animated resize]',innerR);
   k:=0.5+0.5*sin(t*1.6);
   dw:=SRound(k*(innerR.Right-innerR.Left-S(130)));
-  dh:=SRound((0.5+0.5*sin(t*1.1))*S(120));
-  // upper band: stretched patch (max height = 46 + 120 div 3 = 86, scaled)
-  Patch(stretchPatch,innerR.Left+S(16),innerR.Top+S(16),S(70)+dw,S(46)+(dh div 3));
-  // lower band: tiled patch, placed below the stretch band so they never overlap
-  by2:=innerR.Top+S(16)+S(86)+S(20);
-  bh2:=S(60)+dh;
-  if by2+bh2>innerR.Bottom-S(8) then bh2:=innerR.Bottom-S(8)-by2;
+  dh:=SRound((0.5+0.5*sin(t*1.1))*S(90));
+  Patch(stretchPatch,innerR.Left+S(16),innerR.Top+S(12),S(70)+dw,S(40)+dh div 3);
+  by2:=innerR.Top+S(94);
+  bh2:=ClampI(S(50)+dh,0,innerR.Bottom-S(8)-by2);
   if bh2>0 then Patch(tiledPatch,innerR.Left+S(16),by2,S(90)+dw,bh2);
+
+  // The marker border defines the stretchable ranges. Scale changes the corners.
+  r:=GridCell(area,2,1,3,2,S(BLOCK_GAP));
+  DrawBlock(r,'LoadNinePatch  [redPatch.png]',innerR);
+  if filePatch=nil then begin
+    txt.Write(bodyFont,innerR.Left,innerR.Top+S(24),$FFFFAAAA,'Missing res/redPatch.png');
+    exit;
+  end;
+  for i:=0 to 1 do begin
+    y:=innerR.Top+i*(innerR.Bottom-innerR.Top) div 2;
+    h:=(innerR.Bottom-innerR.Top) div 2-S(18);
+    if h<=0 then exit;
+    txt.Write(bodyFont,innerR.Left+S(8),y+h div 2+S(12),$FFEAF2FC,scales[i]);
+    draw.FillRect(innerR.Left+S(56),y+S(4),innerR.Right-S(8),y+h+S(14),$FFDCE6F0);
+    filePatch.Draw(innerR.Left+S(62),y+S(9),innerR.Right-innerR.Left-S(76),h,1+i*0.5);
+  end;
 end;
 
 // screen 9: Clipping && Blend — absorbs EngineTest clip + blend-mode 2D cases (2 blocks)

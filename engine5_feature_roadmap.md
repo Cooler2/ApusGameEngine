@@ -28,7 +28,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-12 | Graphics: Text + Streaming Buffers | planned | ~5% | Ring-buffer streaming, persistent text cache, profiling |
 | R-13 | Robot API Input Simulation | in-progress | ~90% | Virtual mouse and keyboard (holds, modifiers, text, ordered queue, physical-input isolation) checked by tests and Racing. `-ROBOT=VIRTUAL` starts without taking focus on native Windows (RQ-13). Left: `ui.focus`; SDL activation behavior is platform-dependent. Element-level shortcuts are optional |
 | R-14 | UI Widget Expansion | in-progress | ~20% | Table and file dialog shipped and accepted by PaintRaw. Edge resize and splitter landed (PaintRaw E-10), including resizable navigation and favorites/recent Places in the file dialog. Color picker shipped and checked in Racing (RQ-40). Value slider `TUISlider` shipped (2026-12-09, linear/log/cubic scale; first consumer: the R-42 tuner). Left: window frame via style boxes, table callbacks, panel stack and sidebar/dock host, Color Combo and other widget types |
-| R-15 | Demo Suite Restructuring | in-progress | ~80% | December 20: 23 demos initially audited; introductory, UI, window and input examples consolidated, SoundDemo GUI and selected graphics improvements complete (20 active projects). Approved target in demo/demo_plan.md. Left: legacy distribution, directory restructure and compiler/platform acceptance |
+| R-15 | Demo Suite Restructuring | in-progress | ~85% | December 25: 23 demos initially audited; introductory, UI, window and input examples consolidated, SoundDemo GUI and selected graphics improvements complete (20 active projects). Approved target in demo/demo_plan.md. Left: directory restructure and compiler/platform acceptance |
 | R-16 | Console Modernization | in-progress | ~90% | Wheel scrolling and following the newest line landed with R-42. Left: runtime acceptance on native Windows and SDL (Enter/Escape already handled in `TUIEditBox.onKey`, title-bar DPI fixed) |
 | R-17 | 3D Game Architecture Probe | design | ~5% | Seam-ordered probe plan exists (`Work/R-17_probe_plan_seam_ordered.md`): realistic multiplicity, several cameras/passes/materials, inline baseline, written abstraction verdicts. Racing findings are input, not acceptance |
 | R-18 | Debug Draw Primitives (3D Gizmos) | in-progress | ~95% | `Apus.Engine.DebugDraw` with solid + line sets, `materialColor` tint, MeshLab showcase and NormalMap port committed and author-verified; demos build on Linux CI. Left: Delphi compile check. Follow-ups: unit-global GPU-mesh cache/session lifetime, multi-window and context recreation |
@@ -305,7 +305,7 @@ Two tiers, not a version ladder:
 - Next (2026-11-01, `Work/R-05_drawers_rework.md`): the window frame through the shared style box path with a soft shadow (PaintRaw E-32 p. 3, E-39 p. 21; frame geometry agrees with the drag/resize zones of `GetAreaType`) as the first consumer of the drawer rework; a cell/row callback for `TUITable` (E-39 p. 17); a dialog request with roles in `MessageScene` (E-32 p. 6); an engine icon set (E-39 p. 20).
 
 ### [R-15] Demo Suite Restructuring
-- Status: in-progress (~80%) | Priority: P1 | Area: Tooling
+- Status: in-progress (~85%) | Priority: P1 | Area: Tooling
 - Value: Coherent, progressive demo suite for onboarding, API reference, and CI validation.
 - Done: `InputDemo`, `Draw2D`, `TextDemo` created and integrated.
 - 2026-12-19: audited all 23 active projects, reviewed the legacy examples and agreed the 20-project target suite. Fixed the ProjectTemplate DPI positioning, Networking event handling, Draw2D depth example and UI contrast issues. See [Demo Plan](demo/demo_plan.md) and [Demo Inventory](demo/demo_inventory.md).
@@ -314,13 +314,13 @@ Two tiers, not a version ladder:
   - [x] HelloEngine demo (replaces SimpleDemo); Scenes and Tweenings revised.
   - [x] Text demo with font/Unicode/formatting showcase (`TextDemo`)
   - [x] Draw2D with NinePatch (procedural stretch/tiled/animated) and clip/blend screens (10 screens).
-  - [ ] File-loaded nine-patch example, remaining EngineTest graphics/resource cases, shared font resource.
+  - [x] File-loaded nine-patch example, remaining EngineTest graphics/resource cases, shared font resource.
   - [x] Merge UI into UILab, transfer disabled styling examples to StyleDemo (verified Win64 FPC).
   - [x] InputDemo merges keyboard/mouse diagnostics and ControllerDemo, including four device slots and D-pad navigation (verified Win64 native, SDL and virtual SDL devices).
   - [x] WindowLab combines MultiWindow, UIScaleDPI, WindowFrame and the legacy Borderless example (verified Win64 native and SDL).
   - [x] MeshLab focus framing; MeshStress (VertexBuffer), cascaded shadows in ShadowMap and nested render targets in AdvTex.
   - [x] SoundDemo GUI with console-script compatibility.
-  - [ ] EngineTest fully distributed and removed
+  - [x] Retired EngineTest and NinePatch after transferring the useful cases to active demos and tests.
   - [ ] All demos compile FPC+Delphi; CI builds all
 - Plan: `demo/demo_plan.md`
 

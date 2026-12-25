@@ -12,8 +12,6 @@ see [`../../legacy/README.md`](../../legacy/README.md)).
 |---|---|
 | `Billboards` | 3D billboards, camera/zoom |
 | `CharAnimation` | animated IQM character |
-| `EngineTest` | large old set of manual graphics/resource tests |
-| `NinePatch` | nine-patch rendering (covered by `demo/Draw2D` now) |
 | `Particles` | 2D/3D and soft particles |
 | `Shaders` | custom shader snippets |
 

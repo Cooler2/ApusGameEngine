@@ -486,7 +486,7 @@ begin
   inherited;
   // Reuse the vector font fixture used by TextDemo; raster fallback can hide
   // justification differences, so this check explicitly selects a vector font.
-  txt.LoadFont(ExtractFilePath(ParamStr(0))+'../demo/legacy/EngineTest/res/arial.ttf','TestTextFXVector');
+  txt.LoadFont(ExtractFilePath(ParamStr(0))+'../demo/TextDemo/res/arial.ttf','TestTextFXVector');
 end;
 procedure TTestApp.CreateScenes;
 begin

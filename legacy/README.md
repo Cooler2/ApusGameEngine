@@ -57,4 +57,4 @@ For geometry and static 3D content use the engine5 units `Apus.Engine.Mesh`,
 - `Apus.Engine.Sound` uses `SoundImx` under `{$IFDEF IMX}` - kept as is.
 - `tools/legacy/TreeGen` uses `Model3D` and does not build until it is migrated
   (the other non-building tools are in `tools/legacy/` too).
-- `demo/legacy/CharAnimation` and `demo/legacy/EngineTest` use the 3D units.
+- `demo/legacy/CharAnimation` uses the 3D units.

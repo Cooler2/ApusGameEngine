@@ -1,6 +1,6 @@
 ﻿# Demo Inventory
 
-Last reviewed 2026-12-20. The [Demo Plan](demo_plan.md) describes the agreed target layout and project consolidation.
+Last reviewed 2026-12-25. The [Demo Plan](demo_plan.md) describes the agreed target layout and project consolidation.
 
 ## Active projects
 
@@ -14,7 +14,7 @@ Build from the repository root with `build.cmd <Name>` on Windows or `./build.sh
 | [HelloEngine](HelloEngine) | First interactive example: scene setup, sprite, drawing, text, buttons and optional audio. |
 | [Scenes](Scenes) | Interactive gallery of fullscreen transitions and reversible modal effects, with shadow, blur and slow playback. |
 | [Tweenings](Tweenings) | Easing curve comparison, scalar and vector tweens, smooth retargeting. |
-| [Draw2D](Draw2D) | Drawing primitives, fills and gradients, textures and image helpers, particles, nine-patch, clipping and blending. |
+| [Draw2D](Draw2D) | Drawing primitives, fills and gradients, texture blending, mesh deformation, image helpers, particles, procedural and PNG nine-patches, clipping and blending. |
 | [TextDemo](TextDemo) | Text rendering and layout, bitmap/vector fonts, Unicode, SML, metrics, links, cache, effects and fit/wrap. |
 | [UILab](UILab) | Eleven pages of layouts, widget states, input, scrollbars/sliders, clipping and hit testing, hints, table, files, labels and UI windows, color picker and menus/actions, in two themes. |
 | [StyleDemo](StyleDemo) | Named styles and palette tokens, runtime editor, disabled effects and live versus custom-drawn button sketches. |
@@ -39,7 +39,5 @@ These are historical projects awaiting migration or removal. They depend on reti
 |---|---|
 | [Billboards](legacy/Billboards) | Camera-oriented sprites in 3D. |
 | [CharAnimation](legacy/CharAnimation) | Skeletal IQM animation; awaits the native animated model pipeline. |
-| [EngineTest](legacy/EngineTest) | Monolithic historical rendering and resource checks. |
-| [NinePatch](legacy/NinePatch) | Nine-patch drawing and stress cases. |
 | [Particles](legacy/Particles) | 3D, galaxy and soft particles. |
 | [Shaders](legacy/Shaders) | Custom shader and shape drawing experiments. |
