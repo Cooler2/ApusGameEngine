@@ -872,9 +872,6 @@ procedure EngineEventHandler(event:TEventStr;tag:TTag);
   wnd:TWindow;
  begin
   if app=nil then exit;
-  // ControlLoop sets its own thread-local text scale. A resize can also call
-  // SelectFonts on the render thread before the first DPI change.
-  if event.Same('Engine\AfterInitGraph') then txt.SetScale(game.screenScale);
   if event.Same('Engine\BeforeDoneGraph') then FreeImage(TLoadingScene.tex);
   if event='ENGINE\SURFACECHANGED' then begin
    wnd:=TWindow(UIntPtr(tag));
@@ -1073,8 +1070,10 @@ procedure TGameApplication.SaveOptions;
 
 procedure TGameApplication.SelectFonts;
   begin
-   msgMainFont:=txt.GetFont('Default',8.5);
-   msgTitleFont:=txt.GetFont('Default',11);
+   // Startup and resize can select these shared fonts on different threads.
+   // Apply the UI scale once, independent of the calling thread's text scale.
+   msgMainFont:=txt.GetFont('Default',8.5*game.screenScale,fsIgnoreScale);
+   msgTitleFont:=txt.GetFont('Default',11*game.screenScale,fsIgnoreScale);
    Signal('GAMEAPP\SelectFonts');
   end;
 
