@@ -68,7 +68,7 @@ palette. Standard widgets resolve their style tokens when drawing. The theme swi
 | Combo box | Same default box as the edit box. `arrow-color` defaults to the caption color. Use `frame.style` for the popup box and `popup.style` for the rows. |
 | List box | `fill` for the background, `color` for the rows, `row-hover-fill` and `row-hover-color` for the hovered row, `selection-fill` and `selection-color` for the selected row. Explicit color fields override the row styles or paint `bgColor` over the box. Set a field to `clDefault` to use the style. |
 | Scrollbar | `color` for the thumb, `track-color` for the track, `:hover { color: ... }` for a hovered thumb, and `active-color` while dragging. |
-| Simple hint | `hint-fill`, `border-color`, and `color`. A hint picks up the palette when shown. |
+| Simple hint | Both themes use a pale yellow background with dark text, a thin dark border and a 1 px corner radius. Override the background with `hint-fill`, the border with `border-color` and the text with `color`. |
 | `MessageScene` | The `message-dialog` named style supplies the box and `color`. `title-color` can override the title separately. |
 
 Use `element.style.SetAttr` to change individual keys on a stock widget. Assigning
@@ -101,6 +101,38 @@ when omitted from an application theme.
 - **Files go through `Files`**, so packs and extra data roots see them. Third-party
   loaders get data as a memory buffer, not a path.
 - **Resources are reference counted**: free what you loaded (`FreeImage`, `Free`).
+
+### Offscreen rendering on a scaled canvas
+
+**Allocate render textures in physical pixels.** A 1120×720 canvas displayed at
+2240×1440 needs a 2240×1440 texture for a full-resolution copy. A 1120×720
+texture loses detail when stretched back onto the screen. Text and thin borders
+make the loss especially visible. For a simple overlay such as a tooltip, draw
+directly on the canvas when possible.
+
+For a full-canvas effect, allocate `buffer` at `wnd.surface.renderSize` and
+recheck its dimensions after a resize or DPI change. `gfx.BeginPaint(buffer)`
+starts with one canvas unit per texel, so `gfx.target.pixelRatio` inside the
+block initially reports 1. Restore the original canvas mapping before measuring
+or drawing text.
+
+```pascal
+gfx.BeginPaint(buffer);
+try
+  gfx.target.Viewport(0,0,buffer.width,buffer.height,wnd.canvasWidth,wnd.canvasHeight);
+  // Draw in the same canvas coordinates as on screen.
+finally
+  gfx.EndPaint;
+end;
+```
+
+For a **cropped region** at fractional scale, map both edges of each axis to
+physical pixels. Round the left and top down and the right and bottom up.
+Keep the full viewport shifted by the negative crop origin, then sample the
+exact, unrounded bounds when drawing the texture back. Stretching the rounded
+crop over the original rectangle can blur even a stationary window. See
+`TShowWindowEffect.UpdateBuffer` and `DrawScene` in
+[`Apus.Engine.SceneEffects.pas`](../Apus.Engine.SceneEffects.pas).
 
 ## 4. When something goes wrong
 

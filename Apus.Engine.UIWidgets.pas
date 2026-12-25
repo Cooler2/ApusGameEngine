@@ -92,7 +92,12 @@ interface
   // Tooltip popup. Usually created partially filled; creator or drawer may complete it.
   TUIHint=class(TUIImage)
    simpleText:String8; // plain caption text
-   active:boolean;     // active hint: not cached, may contain child elements
+   // Simple hint layout in canvas units, local to this window's hint.
+   hintLines:Strings8;
+   hintFont:cardinal;
+   lineHeight,textInset:integer;
+   hintRatio:single;
+   active:boolean;     // active hint: may contain child elements
    created:int64;      // creation timestamp in ms
    adjusted:boolean;   // drawer may set this after adjusting hint parameters
    hiding:boolean;     // hint is currently hiding

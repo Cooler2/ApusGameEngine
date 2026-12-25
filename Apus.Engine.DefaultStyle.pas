@@ -143,7 +143,7 @@ implementation
     Apus.Lib, Apus.Utils, Apus.Strings, Apus.Threads;
 
  var
-  hintImage,tickImage:TTexture;
+  tickImage:TTexture;
   //imgHash:TObjectMap;  // hash of loaded images: filename -> TTexture
   // shared by the render threads of all windows: guarded by imageLock (a leaf lock,
   // images are loaded outside it)
@@ -512,59 +512,50 @@ implementation
    end;
   end;
 
- procedure BuildSimpleHint(hnt:TUIHint);
+ procedure LayoutSimpleHint(hnt:TUIHint);
   var
-   lines:Strings8;
-   i,h,iWidth,iHeight,dw,lw:integer;
-   font:TFontHandle;
+   i,w:integer;
+   st:String8;
+  begin
+   with hnt do begin
+    hintFont:=StyleFont;
+    if hintFont=0 then hintFont:=defaultHintFont;
+    if hintFont=0 then hintFont:=txt.GetFont('Default',7);
+    hintRatio:=gfx.target.pixelRatio;
+    st:=StringReplace(simpleText,'\n',#10,[rfReplaceAll]);
+    st:=StringReplace(st,'~',#10,[rfReplaceAll]);
+    hintLines:=st.Split(#10);
+    lineHeight:=round(txt.Height(hintFont)*1.5);
+    w:=0;
+    for i:=0 to high(hintLines) do
+     w:=Max(w,txt.Measure(hintFont,hintLines[i],toComplexText).Width);
+    textInset:=txt.Width(hintFont,'M');
+    size.Init((w+4+textInset)/globalScale,(lineHeight*length(hintLines)+9)/globalScale);
+   end;
+  end;
+
+ // Draw directly on the canvas so text uses the same physical pixels as other widgets.
+ procedure PaintSimpleHint(hnt:TUIHint;x,y:integer;opacity:single);
+  var
+   i,r,b:integer;
    bodyColor,shadowColor:cardinal;
   begin
-   font:=hnt.StyleFont;
-   if font=0 then font:=defaultHintFont;
-   if font=0 then font:=txt.GetFont('Default',7);
    with hnt do begin
-    // line breaks: '~' or a literal '\n' sequence -> a real newline char.
-    hnt.simpleText:=StringReplace(hnt.simpleText,'\n',#10,[rfReplaceAll]);
-    hnt.simpleText:=StringReplace(hnt.simpleText,'~',#10,[rfReplaceAll]);
-    lines:=hnt.simpleText.Split(#10);
-    h:=round(txt.Height(font)*1.5);
-    iHeight:=h*length(lines)+9;
-    iWidth:=0;
-    for i:=0 to high(lines) do begin
-     lw:=txt.Measure(font,lines[i],toComplexText).Width; // SML-aware width via the real layout path
-     if iWidth<lw then iWidth:=lw;
-    end;
-    dw:=txt.Width(font,'M');
-    inc(iWidth,4+dw);
-    if (hintImage=nil) or (hintImage.width<>iWidth) or (hintImage.height<>iHeight) then begin
-     Log.Debug('[Re]alloc hint image');
-     if HintImage<>nil then FreeImage(HintImage);
-     hintImage:=AllocImage(iWidth,iHeight,pfRenderTargetAlpha,aiTexture+aiRenderTarget,'UI_HintImage');
-     if hintImage=nil then
-       raise EError.Create('Failed to alloc hint image!');
-    end;
-    size.Init(iWidth/globalScale,iHeight/globalScale);
-    gfx.BeginPaint(hintImage);
-    try
-     gfx.target.Mask(true,true); // may potentially break drawing of the following elements
-     gfx.target.Clear(0,-1,-1);
-     draw.FillRect(0,0,iwidth-3,iheight-3,GetStyleColor('hint-fill',ThemeColor('surface-alt',$FFFFFFD0)));
-     draw.Rect(0,0,iwidth-3,iheight-3,GetStyleColor('border-color',ThemeColor('control-border',clBlack)));
-     // shadow
-     shadowColor:=ThemeColor('shadow',$50000000);
-     draw.Line(1,iHeight-2,iwidth-2,iheight-2,shadowColor);
-     draw.Line(iwidth-2,iheight-2,iwidth-2,0.5,shadowColor);
-     shadowColor:=Color.Scale(shadowColor,0.5);
-     draw.Line(2,iHeight-1,iwidth-1,iheight-1,shadowColor);
-     draw.Line(iwidth-1,iheight-2,iwidth-1,1.5,shadowColor);
-     gfx.target.UnMask;
-     // SML markup can override the text color for individual runs.
-     bodyColor:=GetStyleColor('color',ThemeColor('text',$D0000000));
-     for i:=0 to high(lines) do
-      txt.Write(font,1+dw div 2,round(2+h div 7+(i+0.75)*h),bodyColor,lines[i],taLeft,toComplexText);
-    finally
-     gfx.EndPaint;
-    end;
+    r:=x+round(size.x*globalScale)-3;
+    b:=y+round(size.y*globalScale)-3;
+    draw.RoundRect(x,y,r,b,1,1,
+      Color.Scale(GetStyleColor('border-color',$FF585850),opacity),
+      Color.Scale(GetStyleColor('hint-fill',$FFFFFFD0),opacity));
+    shadowColor:=Color.Scale($50000000,opacity);
+    draw.Line(x+1,b+1,r+1,b+1,shadowColor);
+    draw.Line(r+1,b+1,r+1,y+0.5,shadowColor);
+    shadowColor:=Color.Scale(shadowColor,0.5);
+    draw.Line(x+2,b+2,r+2,b+2,shadowColor);
+    draw.Line(r+2,b+1,r+2,y+1.5,shadowColor);
+    bodyColor:=Color.Scale(GetStyleColor('color',$FF202020),opacity);
+    for i:=0 to high(hintLines) do
+     txt.Write(hintFont,x+1+textInset div 2,y+round(2+lineHeight div 7+(i+0.75)*lineHeight),
+       bodyColor,hintLines[i],taLeft,toComplexText);
    end;
   end;
 
@@ -597,54 +588,33 @@ implementation
  procedure DrawUIHint(control:TUIHint;x1,y1,x2,y2:integer);
   var
    v:integer;
-   c:cardinal;
-   savePos:TVec2;
   begin
-    with control as TUIHint do begin
-     if pfRenderTargetAlpha=ipfNone then exit;
-     if not adjusted then begin
-      // initialize hint contents before the first draw
-      Log.Debug('InitHint '+inttohex(UIntPtr(control),SizeOf(UIntPtr)*2));
-      if not active then try
-       BuildSimpleHint(control as TUIHint);
-      except
-       on e:exception do begin
-        Log.Warn('Failed to build simple hint - deleted');
-        control.flags.visible:=false;
-        exit;
-       end;
-      end;
-      // adjust the on-screen position (so it is always visible)
-      savePos:=position;
-      AdjustHint(x1,y1,control as TUIHint);
-      savePos.Sub(position);
-      inc(x1,round(savepos.x));
-      inc(y1,round(savepos.y));
-      control.globalRect:=control.GetPosOnScreen;
-      x1:=control.globalRect.Left;
-      y1:=control.globalRect.Top;
-     end;
-     if not hiding then
-      v:=(CoreTime.Ticks-created)*2
-     else begin
-      v:=256-(CoreTime.Ticks-created) div 2;
-      if v<=0 then begin
-        {FreeImage(HintImage);
-        HintImage:=nil;}
-        control.flags.visible:=false;
-        exit;
-      end;
-     end;
-     if hintImage=nil then begin
-      Log.Force('Hint has no image! '+inttohex(UIntPtr(control),SizeOf(UIntPtr)*2));
+   with control do begin
+    if not active and (not adjusted or (hintRatio<>gfx.target.pixelRatio)) then
+     LayoutSimpleHint(control);
+    if not adjusted then begin
+     AdjustHint(x1,y1,control);
+     globalRect:=GetPosOnScreen;
+     x1:=globalRect.Left;
+     y1:=globalRect.Top;
+    end;
+    if not hiding then
+     v:=(CoreTime.Ticks-created)*2
+    else begin
+     v:=256-(CoreTime.Ticks-created) div 2;
+     if v<=0 then begin
+      flags.visible:=false;
       exit;
      end;
-     if v>256 then v:=256;
-     c:=Color.Scale(clNeutral,v/256);
-     gfx.clip.Nothing;
-     draw.Image(x1,y1,HintImage,c);
+    end;
+    if active then exit;
+    gfx.clip.Nothing;
+    try
+     PaintSimpleHint(control,x1,y1,Min(v,256)/256);
+    finally
      gfx.clip.Restore;
     end;
+   end;
   end;
 
  procedure DrawUILabel(control:TUILabel);

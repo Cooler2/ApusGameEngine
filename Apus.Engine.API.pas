@@ -369,7 +369,8 @@ type
   procedure Clear(color:cardinal;zbuf:single=0;stencil:integer=-1);
   // Clear depth buffer and (optionally) stencil buffer. Don't clear the color buffer
   procedure ClearDepth(zbuf:single=0;stencil:integer=-1);
-  // Setup viewport (output position) for the current render target
+  // Origin and VP dimensions are in physical pixels. renderWidth/renderHeight
+  // specify canvas units and default to the corresponding VP dimensions.
   // After viewport change don't forget to update projection and clipping
   procedure Viewport(oX,oY,VPwidth,VPheight:integer;renderWidth:integer=0;renderHeight:integer=0);
   // Setup depth test and/or write mask. TDepthTest.Keep / TDepthWrite.Keep leave that axis unchanged.
@@ -390,8 +391,7 @@ type
   function width:integer;  //< width of the render area in virtual pixels
   function height:integer; //< height of the render area in virtual pixels
   function aspect:single; // width/height
-  // Real pixels per virtual pixel: >1 when the projection scales the virtual area up
-  // (a canvas smaller than the render surface), 1 otherwise
+  // Horizontal pixels per canvas unit of the current target (VPwidth/renderWidth).
   function pixelRatio:single;
 
   procedure Backbuffer; //< Render to the backbuffer
@@ -920,6 +920,8 @@ type
   function txt:ITextDrawer;
 
   // Start drawing block using the specified render target (nil - use default target)
+  // A texture starts at 1:1. For a scaled canvas allocate it in physical pixels
+  // and set target.Viewport with the canvas dimensions before drawing text.
   procedure BeginPaint(target:TTexture=nil);
   // Finish drawing block
   procedure EndPaint;
