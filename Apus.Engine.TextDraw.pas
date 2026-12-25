@@ -322,7 +322,8 @@ procedure TTextDrawer.EnsureThreadState;
   pw:^word;
  begin
   if threadStateReady then exit;
-  globalScale:=1.0;
+  // SetupHighDPI can run before this thread needs its first text buffers.
+  if globalScale=0 then globalScale:=1.0;
   if not Assigned(textLinkStyleProc) then
    textLinkStyleProc:=DefaultTextLinkStyle;
   textCache:=nil;
@@ -439,7 +440,6 @@ function TTextDrawer.LinkRect: TRect;
 
 procedure TTextDrawer.SetScale(scale:single);
  begin
-  if globalScale=0 then globalScale:=1.0;
   globalScale:=scale;
  end;
 
@@ -747,6 +747,7 @@ procedure TTextDrawer.ReleaseThreadResources;
   textMetrics:=nil;
   txtBuf:=nil;
   txtInd:=nil;
+  globalScale:=0;
   threadStateReady:=false;
  end;
 

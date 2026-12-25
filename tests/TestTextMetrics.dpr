@@ -60,6 +60,22 @@ begin
   {$ENDIF}
 end;
 
+procedure TestInitialScale;
+var
+  font:TFontHandle;
+begin
+  StartTest('Text scale before thread initialization');
+  td.ReleaseThreadResources;
+  td.SetScale(2);
+  font:=td.GetFont('TestRaster',7);
+  td.BeginBlock;
+  td.EndBlock;
+  Check(td.GetFont('TestRaster',7)=font,'first text block preserves the selected scale');
+  td.SetScale(1);
+  Check(td.GetFont('TestRaster',7)<>font,'the probe distinguishes 1x and 2x');
+  EndTest;
+end;
+
 procedure TestAdvance;
 var
   f,i:integer;
@@ -275,6 +291,7 @@ begin
   td:=TTextDrawer.Create;
   txtIntf:=td;
   LoadFonts;
+  TestInitialScale;
   TestAdvance;
   TestTabularDigits;
   TestWrap;

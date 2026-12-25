@@ -872,6 +872,9 @@ procedure EngineEventHandler(event:TEventStr;tag:TTag);
   wnd:TWindow;
  begin
   if app=nil then exit;
+  // ControlLoop sets its own thread-local text scale. A resize can also call
+  // SelectFonts on the render thread before the first DPI change.
+  if event.Same('Engine\AfterInitGraph') then txt.SetScale(game.screenScale);
   if event.Same('Engine\BeforeDoneGraph') then FreeImage(TLoadingScene.tex);
   if event='ENGINE\SURFACECHANGED' then begin
    wnd:=TWindow(UIntPtr(tag));
