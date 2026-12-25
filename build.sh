@@ -4,7 +4,7 @@
 # and CI. It is not a build system for projects on the engine - such a project
 # writes its own build script around build.cfg (see build.cfg).
 # Usage: ./build.sh <Name|path> [extra fpc options...]
-#   <Name>  - a demo folder name, e.g. HelloEngine (-> demo/HelloEngine)
+#   <Name>  - a demo folder name, e.g. HelloEngine (-> demo/1-start/HelloEngine)
 #   <path>  - a program folder or .dpr in the repository, e.g. tools/upgrade5.dpr
 # The program is <folder>/<folder>.dpr, or the only .dpr in the folder.
 # Options come from build.cfg (engine-wide) and <folder>/build.cfg (if present).
@@ -25,9 +25,16 @@ if [ -f "$target" ]; then
 else
   if [ -d "$target" ]; then
     dir="$(cd "$target" && pwd)"
-  elif [ -d "$ROOT/demo/$target" ]; then
-    dir="$ROOT/demo/$target"
   else
+    dir=""
+    for group in "$ROOT"/demo/[1-3]-*; do
+      if [ -d "$group/$target" ]; then
+        dir="$group/$target"
+        break
+      fi
+    done
+  fi
+  if [ -z "$dir" ]; then
     echo "ERROR: project not found: $target" >&2
     exit 2
   fi

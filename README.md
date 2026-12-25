@@ -42,12 +42,12 @@ On Linux, install SDL2 and FreeType development packages (on Debian or Ubuntu, `
 
 ```sh
 ./build.sh HelloEngine
-./demo/HelloEngine/HelloEngine
+./demo/1-start/HelloEngine/HelloEngine
 ```
 
-In Delphi, open [HelloEngine.dproj](demo/HelloEngine/HelloEngine.dproj). In Lazarus, open [HelloEngine.lpi](demo/HelloEngine/HelloEngine.lpi).
+In Delphi, open [HelloEngine.dproj](demo/1-start/HelloEngine/HelloEngine.dproj). In Lazarus, open [HelloEngine.lpi](demo/1-start/HelloEngine/HelloEngine.lpi).
 
-To start your own project, copy [ProjectTemplate](demo/ProjectTemplate/README.md). Compiler settings are collected in [build.cfg](build.cfg). The template explains how to set up a project outside the engine repository.
+To start your own project, copy [ProjectTemplate](demo/1-start/ProjectTemplate/README.md). Compiler settings are collected in [build.cfg](build.cfg). The template explains how to set up a project outside the engine repository.
 
 ## What to explore
 
@@ -55,14 +55,14 @@ Each demo is a small Pascal project showing a part of the engine. With FPC, buil
 
 | Demo | What it shows |
 | --- | --- |
-| [Draw2D](demo/Draw2D), [TextDemo](demo/TextDemo) | 2D drawing, textures, gradients, blending, Unicode fonts and text effects |
-| [UILab](demo/UILab), [StyleDemo](demo/StyleDemo) | Widgets, layout, color picker, menus, actions, dialogs and state-dependent styles |
-| [MeshLab](demo/MeshLab), [ModelMaterials](demo/ModelMaterials) | Procedural meshes, OBJ, static AEM models, PBR materials and normal mapping |
-| [ShadowMap](demo/ShadowMap) | Shadow mapping and the runtime variable tuner |
-| [Scenes](demo/Scenes), [Tweenings](demo/Tweenings) | Scene transitions, modal windows and smooth value interpolation |
-| [WindowLab](demo/WindowLab) | Multiple windows, custom frames and DPI-aware layouts |
-| [InputDemo](demo/InputDemo), [TouchDemo](demo/TouchDemo) | Keyboard, mouse, gamepads (SDL) and touch |
-| [SoundDemo](demo/SoundDemo), [Networking](demo/Networking) | SDL_mixer audio and HTTP-based game client/server |
+| [Draw2D](demo/2-features/Draw2D), [TextDemo](demo/2-features/TextDemo) | 2D drawing, textures, gradients, blending, Unicode fonts and text effects |
+| [UILab](demo/2-features/UILab), [StyleDemo](demo/2-features/StyleDemo) | Widgets, layout, color picker, menus, actions, dialogs and state-dependent styles |
+| [MeshLab](demo/2-features/MeshLab), [ModelMaterials](demo/2-features/ModelMaterials) | Procedural meshes, OBJ, static AEM models, PBR materials and normal mapping |
+| [ShadowMap](demo/3-advanced/ShadowMap) | Shadow mapping and the runtime variable tuner |
+| [Scenes](demo/2-features/Scenes), [Tweenings](demo/2-features/Tweenings) | Scene transitions, modal windows and smooth value interpolation |
+| [WindowLab](demo/2-features/WindowLab) | Multiple windows, custom frames and DPI-aware layouts |
+| [InputDemo](demo/2-features/InputDemo), [TouchDemo](demo/2-features/TouchDemo) | Keyboard, mouse, gamepads (SDL) and touch |
+| [SoundDemo](demo/2-features/SoundDemo), [Networking](demo/2-features/Networking) | SDL_mixer audio and HTTP-based game client/server |
 
 | Draw2D — fills and gradients | ModelMaterials — PBR materials |
 | --- | --- |

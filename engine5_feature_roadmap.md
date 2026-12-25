@@ -28,7 +28,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-12 | Graphics: Text + Streaming Buffers | planned | ~5% | Ring-buffer streaming, persistent text cache, profiling |
 | R-13 | Robot API Input Simulation | in-progress | ~90% | Virtual mouse and keyboard (holds, modifiers, text, ordered queue, physical-input isolation) checked by tests and Racing. `-ROBOT=VIRTUAL` starts without taking focus on native Windows (RQ-13). Left: `ui.focus`; SDL activation behavior is platform-dependent. Element-level shortcuts are optional |
 | R-14 | UI Widget Expansion | in-progress | ~20% | Table and file dialog shipped and accepted by PaintRaw. Edge resize and splitter landed (PaintRaw E-10), including resizable navigation and favorites/recent Places in the file dialog. Color picker shipped and checked in Racing (RQ-40). Value slider `TUISlider` shipped (2026-12-09, linear/log/cubic scale; first consumer: the R-42 tuner). Left: window frame via style boxes, table callbacks, panel stack and sidebar/dock host, Color Combo and other widget types |
-| R-15 | Demo Suite Restructuring | in-progress | ~85% | December 25: 23 demos initially audited; introductory, UI, window and input examples consolidated, SoundDemo GUI and selected graphics improvements complete (20 active projects). Approved target in demo/demo_plan.md. Left: directory restructure and compiler/platform acceptance |
+| R-15 | Demo Suite Restructuring | in-progress | ~90% | 20 active projects grouped by learning stage. See demo/demo_plan.md. Remaining work: compiler and platform acceptance. |
 | R-16 | Console Modernization | in-progress | ~90% | Wheel scrolling and following the newest line landed with R-42. Left: runtime acceptance on native Windows and SDL (Enter/Escape already handled in `TUIEditBox.onKey`, title-bar DPI fixed) |
 | R-17 | 3D Game Architecture Probe | design | ~5% | Seam-ordered probe plan exists (`Work/R-17_probe_plan_seam_ordered.md`): realistic multiplicity, several cameras/passes/materials, inline baseline, written abstraction verdicts. Racing findings are input, not acceptance |
 | R-18 | Debug Draw Primitives (3D Gizmos) | in-progress | ~95% | `Apus.Engine.DebugDraw` with solid + line sets, `materialColor` tint, MeshLab showcase and NormalMap port committed and author-verified; demos build on Linux CI. Left: Delphi compile check. Follow-ups: unit-global GPU-mesh cache/session lifetime, multi-window and context recreation |
@@ -40,7 +40,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-24 | Android Platform Revival | in-progress | ~50% | TouchDemo runs immersive fullscreen on the ARM64 emulator with GLES 3, packaged PNG, primary-touch drag and logcat; mobile audio deferred. Left: lifecycle/pause-resume and GLES context restore, text/IME input, clean exit, physical-device acceptance, reproducible CI compile/package gate |
 | R-25 | Immediate Mode GUI API Wrapper | design | ~5% | API design and acceptance checklist in `Work/R-25_immediate_mode_gui.md`; left: review, retained-backed ImUI MVP (identity/reuse/pruning), demo |
 | R-26 | Mouse/Pointer Input Pipeline Unification | done | 100% | Window-level mouse dispatch (single hit-test/frame), `TMoveKind`, capture-aware button delivery; mouse-side analogue of R-23 |
-| R-27 | Networking Demo + Server-Side Code (Astral Heroes server as base) | in-progress | ~85% | Stages A-D merged (2026-06-29): `Apus.HttpServer` (Base), `Apus.Engine.HttpGameServer`, loopback test in CI, multi-process `demo/Networking`; extraction/transport decisions recorded. Left: finalize the assessment write-up, demo acceptance and operational checks (loopback does not prove the 1000-connection envelope), optional real AH-server check |
+| R-27 | Networking Demo + Server-Side Code (Astral Heroes server as base) | in-progress | ~85% | Stages A-D merged (2026-06-29): `Apus.HttpServer` (Base), `Apus.Engine.HttpGameServer`, loopback test in CI, multi-process `demo/2-features/Networking`; extraction/transport decisions recorded. Left: finalize the assessment write-up, demo acceptance and operational checks (loopback does not prove the 1000-connection envelope), optional real AH-server check |
 | R-28 | Audio Subsystem Activation | in-progress | ~70% | Level 1 on SDL2_mixer, file playback, `sound:ISoundSystem`, loop points, pitch, procedural streams, click-free stop and GUI SoundDemo for the implemented capabilities. Left: audibly smooth volume/pan slides (SDL: ~23 ms steps), music crossfade and its GUI example (needs miniaudio), diagnostics and backend/platform capability map (T6) |
 | R-29 | macOS Desktop Support (SDL2/GL) | in-progress | ~95% | Base+demos on macOS CI, Original SimpleDemo via SDL2/OpenGL with Robot-API smoke (updated to HelloEngine; revalidation pending), distributable `.app` bundle, storage dirs out of the read-only bundle, `SIZE_CHANGED` handled. Left: Retina finding #1 (Linux HiDPI gating), real-hardware Retina/monitor-transfer acceptance, fullscreen/VSync/capture runtime checks (multi-window under R-02) |
 | R-30 | iOS Platform Support | in-progress | ~40% | Gate-zero compile+link half proven by `platform/ios/shell/` (FPC trunk static archive in Xcode target, SDL2 UIKit lifecycle, GLES 3.0); engine TouchDemo renders on the iOS Simulator (2026-07-12) as a bring-up checkpoint. Left: HiDPI drawable size, touch and text/IME input, lifecycle, orientation/safe area, clean launch/exit on a physical iPhone |
@@ -192,14 +192,14 @@ Two tiers, not a version ladder:
 ### [R-06] 3D Material Pipeline: Normal Mapping
 - Status: done | Priority: P1 | Area: Render
 - Value: Per-pixel normal mapping in the stock mesh shader for static `TMesh`/`TGpuMesh` geometry.
-- Implemented (committed on `engine5`, T1–T3): `MeshOps.ComputeNormals`/`ComputeTangents` co-located in `Apus.Engine.Mesh` (as a `MeshOps` class with static methods, not a bare proc — minor deviation from the locked design, but co-located in the unit as decided); normal-map branch in stock mesh shader (`LIGHT_NORMALMAP` flag, TBN reconstruction with Gram-Schmidt + `vTangent.w` handedness, `normalMap`/`normalStrength` uniforms, bound to unit 3); `shader.NormalMap(tex;strength)` / `NormalMapOff` state; `demo/NormalMap` ported onto `TMesh`+`MeshShapes.Box`+stock shader with computed/analytic toggle (key C); handedness fix (`35a79c5`/`33c698e`).
+- Implemented (committed on `engine5`, T1–T3): `MeshOps.ComputeNormals`/`ComputeTangents` co-located in `Apus.Engine.Mesh` (as a `MeshOps` class with static methods, not a bare proc — minor deviation from the locked design, but co-located in the unit as decided); normal-map branch in stock mesh shader (`LIGHT_NORMALMAP` flag, TBN reconstruction with Gram-Schmidt + `vTangent.w` handedness, `normalMap`/`normalStrength` uniforms, bound to unit 3); `shader.NormalMap(tex;strength)` / `NormalMapOff` state; `demo/3-advanced/NormalMap` ported onto `TMesh`+`MeshShapes.Box`+stock shader with computed/analytic toggle (key C); handedness fix (`35a79c5`/`33c698e`).
 - Scope: see Implemented above.
 - Out of scope: full PBR (→ R-41); `TMaterial` type (→ R-17/R-41); skinned-model tangents; procedural texture baking.
 - Acceptance Criteria:
   - [x] `ComputeTangents(mesh)` in `Apus.Engine.Mesh` (`MeshOps.ComputeTangents`).
   - [x] Headless test: degenerate UV does not NaN; handedness sign correctness — `tests/TestMeshOps.dpr`, 9 checks, passes FPC x86+x64; no bugs found.
   - [x] Stock mesh shader does TBN normal mapping when normal map bound + mesh carries tangents; non-mapped draws unchanged.
-  - [x] `demo/NormalMap` ported onto stock shader + ComputeTangents (TMesh SoA + MeshShapes.Box + MeshShapes.Torus).
+  - [x] `demo/3-advanced/NormalMap` ported onto stock shader + ComputeTangents (TMesh SoA + MeshShapes.Box + MeshShapes.Torus).
   - [x] Tangent handedness validated on real surface — algebraically covered by TestMeshOps + guard test `TangentFrameMatchesShader`; visual sign-off passed (generated/computed paths identical, 2026-06-19).
   - [x] `TestMeshOps` wired into engine CI smoke (`tests/linux_smoke.sh` + `tests/windows_smoke.ps1`) — runs Win+Linux.
 - Plan: `Work/R-06_normal_mapping_plan.md`
@@ -294,10 +294,10 @@ Two tiers, not a version ladder:
   5. **TUIMenu** — menu bar + popup/context menus with keyboard nav
   6. **TUISpinner** — numeric EditBox with ▲▼ step buttons
   7. **TUITreeView** — hierarchical list with expand/collapse
-  8. **TUIColorPicker** — shipped 2026-11-15 (`Apus.Engine.UIColorPicker`). Color button with a replaceable picker, optional alpha, RGB/HEX readouts, a shared five-color ARGB MRU and preview/commit/cancel. `demo/UILab` includes a custom HEX editor. Racing checked the picker under RQ-40. Color Combo remains open. See [Color Picker](manual/ui_color_picker.md).
+  8. **TUIColorPicker** — shipped 2026-11-15 (`Apus.Engine.UIColorPicker`). Color button with a replaceable picker, optional alpha, RGB/HEX readouts, a shared five-color ARGB MRU and preview/commit/cancel. `demo/2-features/UILab` includes a custom HEX editor. Racing checked the picker under RQ-40. Color Combo remains open. See [Color Picker](manual/ui_color_picker.md).
   9. **TUIFileDialog** — modal open/save (own module, custom UI not OS-native; done, merged into engine5 2026-11-01)
   10. **TUITable** — columns, sorting, single selection (own module `UITable`, done, merged into engine5 2026-11-01; the file dialog lists folders with it)
-  11. **TUISlider** — shipped 2026-12-09 (`UIWidgets`). Horizontal value slider: min/max/step, linear, logarithmic or cubic scale (`TVarScale` of `Apus.Publics`), `onChanging` while dragging and `onChange` at the end, Shift for a fine drag, Left/Right/Home/End. A value set by code is not clamped. `tests/TestUISlider`, three sliders in `demo/UILab`. Not yet: `linkedValue:PSingle`, vertical orientation.
+  11. **TUISlider** — shipped 2026-12-09 (`UIWidgets`). Horizontal value slider: min/max/step, linear, logarithmic or cubic scale (`TVarScale` of `Apus.Publics`), `onChanging` while dragging and `onChange` at the end, Shift for a fine drag, Left/Right/Home/End. A value set by code is not clamped. `tests/TestUISlider`, three sliders in `demo/2-features/UILab`. Not yet: `linkedValue:PSingle`, vertical orientation.
 - Label/button enhancements: icon support (texture region beside text), Ctrl+C text copy from focused static labels.
 - Module split: `UIWidgets` (primitives) + `UIComposite` (composites that own child widgets) + `UIColorPicker` + `UIFileDialog`.
 - Out of scope: animation on Section; TreeView drag-drop; OS-native file dialog.
@@ -305,12 +305,12 @@ Two tiers, not a version ladder:
 - Next (2026-11-01, `Work/R-05_drawers_rework.md`): the window frame through the shared style box path with a soft shadow (PaintRaw E-32 p. 3, E-39 p. 21; frame geometry agrees with the drag/resize zones of `GetAreaType`) as the first consumer of the drawer rework; a cell/row callback for `TUITable` (E-39 p. 17); a dialog request with roles in `MessageScene` (E-32 p. 6); an engine icon set (E-39 p. 20).
 
 ### [R-15] Demo Suite Restructuring
-- Status: in-progress (~85%) | Priority: P1 | Area: Tooling
+- Status: in-progress (~90%) | Priority: P1 | Area: Tooling
 - Value: Coherent, progressive demo suite for onboarding, API reference, and CI validation.
 - Done: `InputDemo`, `Draw2D`, `TextDemo` created and integrated.
 - 2026-12-19: audited all 23 active projects, reviewed the legacy examples and agreed the 20-project target suite. Fixed the ProjectTemplate DPI positioning, Networking event handling, Draw2D depth example and UI contrast issues. See [Demo Plan](demo/demo_plan.md) and [Demo Inventory](demo/demo_inventory.md).
 - Remaining:
-  - [ ] Directory structure → `1-start/`, `2-features/`, `3-advanced/`
+  - [x] Directory structure → `1-start/`, `2-features/`, `3-advanced/`
   - [x] HelloEngine demo (replaces SimpleDemo); Scenes and Tweenings revised.
   - [x] Text demo with font/Unicode/formatting showcase (`TextDemo`)
   - [x] Draw2D with NinePatch (procedural stretch/tiled/animated) and clip/blend screens (10 screens).
@@ -356,13 +356,13 @@ Two tiers, not a version ladder:
   - **Lines** (exception): `Grid`, `Arrow2D`, `BoxWire`, `Line` — immediate `draw.Line3D`.
   - **Session model**: `SetupRender`/`Flush`; no retained queue. Batching deferred to R-09 Track C.
   - `materialColor` tint uniform: implements `shader.Material` colour in mesh-path only; painter untouched; default white = no-op.
-  - Showcase folded into `demo/MeshLab` (no separate demo/DebugDraw).
+  - Showcase folded into `demo/2-features/MeshLab` (no separate demo/DebugDraw).
 - Out of scope: 3D line batching (→ R-09 Track C); retained draw queue with per-shape duration; oriented box `BoxM`; specular in `shader.Material`.
 - Acceptance Criteria:
   - [ ] `Apus.Engine.DebugDraw` provides solid set + line set without modifying `IDrawer`/`TDrawer`.
   - [ ] Solid shapes rendered as cached `TGpuMesh` via stock mesh shader + `materialColor` tint.
-  - [ ] `demo/NormalMap` `DrawGrid` ported onto `DebugDraw` with equivalent visuals.
-  - [ ] `demo/MeshLab` showcases all primitives.
+  - [ ] `demo/3-advanced/NormalMap` `DrawGrid` ported onto `DebugDraw` with equivalent visuals.
+  - [ ] `demo/2-features/MeshLab` showcases all primitives.
   - [ ] Compiles FPC+Delphi, Win/Linux.
 - Implementation plan (T1–T5): `Work/R-18_implementation_plan.md`. Design: `Work/R-18_debug_shapes.md`.
 
@@ -601,7 +601,7 @@ Two tiers, not a version ladder:
 - Status: in-progress (~60%) | Priority: P2 | Area: UI / Input
 - Goal: one action object - execute, availability (enabled), checked, caption/icon, shortcut - shared by buttons, menu items and keys. Hotkeys bind to actions, each binding has an explicit scope: focused subtree, element, scene, window, application.
 - Value: editors (a 4X map editor, a texture editor) and game dialogs get one consistent command system: Undo keeps working when the toolbar is hidden, a button shows its action's shortcut and state, commands without a UI element use the same mechanism as element-bound ones.
-- Done (2026-11-22, `9b567f22`). Scene-owned `TUIAction` shares the handler and state across menu items, buttons and exact-match shortcuts. `UpdateActions` refreshes availability and check marks. See the [UI actions guide](manual/ui_actions.md), the Menus / actions page in `demo/UILab` and the action cases in `TestVirtualMouse`.
+- Done (2026-11-22, `9b567f22`). Scene-owned `TUIAction` shares the handler and state across menu items, buttons and exact-match shortcuts. `UpdateActions` refreshes availability and check marks. See the [UI actions guide](manual/ui_actions.md), the Menus / actions page in `demo/2-features/UILab` and the action cases in `TestVirtualMouse`.
 - The existing scene and element hotkey APIs are still available. Element hotkeys use a synchronized registry filtered by window and modal root. Scene shortcuts and element hotkeys both use exact modifier matching.
 - Remaining work includes action bindings for focused subtrees, elements, windows and the application, plus dispatch and conflict rules across those scopes. The keyboard routing design covers text focus, key ownership, release and cancellation. Robot action inspection is also pending.
 - Design references: `Work/R-36_actions_step1.md` documents what shipped. `Work/R-36_actions_menus_design.md` covers the proposed input routing and scopes. `Work/R-36_ui_actions.md` records the initial use cases.
@@ -677,14 +677,14 @@ Two tiers, not a version ladder:
 - Value: tune game and render parameters live (e.g. shadow cascade width and PCF radii during a race) with editors chosen by type, instead of typing console commands; the console and the tuner edit the same value.
 - Shape: tuning descriptions (group, caption, hint, units, a linear/logarithmic/cubic range, read-only, apply-on-release, changed flag) live in `Apus.Publics` as a table by name, set at `PublishVar` through chained setters or later by `DescribeVar`; a description opts the variable into the tuner. `SetPublicValue` writes by name (`SetValue` + the owner's changed flag) and is shared by the console and the tuner, so a change that needs re-initialization works from both. `DebugScene` replaces the console scene and hosts independent tool windows (console Win+~, tuner Ctrl+~), one visible at a time, each with its own geometry. Active groups are set by the app (`SetTunerGroups`); rows are refreshed by polling.
 - Keyboard: no new API. UI already consumes key events; a game that polls `IsKeyDown` checks `FocusedElement` itself.
-- Removed: `Apus.Engine.TweakScene`, `startupScenes.tweaker`, the `gF0..gC3` globals and `SetGlobals` contexts in `Apus.Publics` (`demo/ShadowMap` moves to its own described variables).
+- Removed: `Apus.Engine.TweakScene`, `startupScenes.tweaker`, the `gF0..gC3` globals and `SetGlobals` contexts in `Apus.Publics` (`demo/3-advanced/ShadowMap` moves to its own described variables).
 - Out of scope (first version): writes from another thread, persistence, graphs and texture views (future tool windows), a separate engine window for post-effect tuning (the tuner core does not depend on its host).
 - Acceptance Criteria:
   - [x] Interface reviewed (`Work/R-42_runtime_tuning.md`).
-  - [x] Stage 1: descriptions and `SetPublicValue` in `Apus.Publics`, the console writes through it, Tweaker removed, `demo/ShadowMap` on described variables; `Base/tests/TestPublics` (x86/x64, CI).
+  - [x] Stage 1: descriptions and `SetPublicValue` in `Apus.Publics`, the console writes through it, Tweaker removed, `demo/3-advanced/ShadowMap` on described variables; `Base/tests/TestPublics` (x86/x64, CI).
   - [x] Dependency: `TUISlider` with a linear, logarithmic or cubic scale and events on drag and on release — shipped in R-14.
   - [x] Stage 2: `DebugScene` hosts the tuner window and console. `TestTuner` covers the editors, polling, filters and window focus.
-  - [x] Console and tuner UI polish (`e0ea2e1f`), reviewed in `demo/ShadowMap`. Wheel scrolling, thumb drag, tuner resize and light/dark styling were checked locally.
+  - [x] Console and tuner UI polish (`e0ea2e1f`), reviewed in `demo/3-advanced/ShadowMap`. Wheel scrolling, thumb drag, tuner resize and light/dark styling were checked locally.
   - [ ] Client acceptance, starting with Racing shadow parameters during a race and a replay (RQ-53).
     - Console and tuner changes are visible to each other. Both set the changed flag, and one shared flag gives one re-initialization.
     - Check box, enum, slider and exact input work with live parameters. Invalid numbers or enum values keep the old value and show the reason. App updates preserve unconfirmed input.

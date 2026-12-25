@@ -94,9 +94,9 @@ fi
 
 if [ "$SCOPE" = "all" ] || [ "$SCOPE" = "demos" ]; then
   # Every demo folder with a project file, built the way users build it
-  # (build.sh: build.cfg + demo/<Name>/build.cfg), compile-only. Demos that
+  # (build.sh: build.cfg + demo/<group>/<Name>/build.cfg), compile-only. Demos that
   # don't compile yet live in demo/legacy/ and are skipped.
-  for dir in demo/*/; do
+  for dir in demo/[1-3]-*/*/; do
     compgen -G "${dir}*.dpr" > /dev/null || continue
     name="$(basename "$dir")"
     log="$OUTDIR/demo_$name.log"

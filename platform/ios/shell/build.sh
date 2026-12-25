@@ -88,7 +88,7 @@ ENGINE_UNITS=(
   "-Fu$ROOT/Base/extra"
   "-Fu$ROOT/extra"
   "-Fu$ROOT/extra/sdl2"
-  "-Fu$ROOT/demo/TouchDemo"
+  "-Fu$ROOT/demo/2-features/TouchDemo"
   "-Fi$ROOT"
 )
 
@@ -134,10 +134,10 @@ ditto "$SDL_FRAMEWORK" "$APP/Frameworks/SDL2.framework"
 cmp "$SDL_FRAMEWORK/SDL2" "$APP/Frameworks/SDL2.framework/SDL2"
 
 # Bundle the TouchDemo assets at the .app root. BaseDir resolves to the bundle's
-# resource dir on iOS, and the app's `../demo/TouchDemo` source-tree fallback is
+# resource dir on iOS, and the app's `../demo/2-features/TouchDemo` source-tree fallback is
 # absent there, so the demo loads these copies.
 for asset in sprite.png game.ctl; do
-  cp "$ROOT/demo/TouchDemo/$asset" "$APP/$asset"
+  cp "$ROOT/demo/2-features/TouchDemo/$asset" "$APP/$asset"
 done
 
 echo "Built unsigned shell ($TARGET): $APP"

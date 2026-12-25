@@ -200,7 +200,7 @@ where it does not build until migrated:
   `SoundBass`, `SoundImx`, `UDict`, `BitmapStyle`, `ComplexText`,
   `Objects`, `SpritePacker`) and `legacy/Base/` (old TCP demo, ListFonts);
   see `legacy/README.md`.
-- `demo/legacy/` - 8 demos; see `demo/legacy/README.md` and `demo/demo_inventory.md`.
+- `demo/legacy/` - 4 demos; see `demo/legacy/README.md` and `demo/demo_inventory.md`.
 - `tools/legacy/` - 7 tools; see `tools/legacy/README.md`.
 
 Checked with `grep -rlE "\bApus\.(Common|CrossPlatform)\b"` over `*.pas`, `*.dpr`,

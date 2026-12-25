@@ -1,7 +1,7 @@
-# Demo Plan (Target State)
+# Demo Plan
 
-Revised 2026-12-19 for the Engine 5 preview release.
-The target suite has 20 active projects. See [Demo Inventory](demo_inventory.md)
+Revised 2026-12-26 for the Engine 5 preview release.
+The suite has 20 active projects. See [Demo Inventory](demo_inventory.md)
 for the projects currently available in the repository.
 
 ## Goals
@@ -10,7 +10,7 @@ for the projects currently available in the repository.
 - Give developers focused, readable source examples of the engine APIs.
 - Make each demo buildable through the normal scripts and testable through Robot API.
 
-## Target layout
+## Layout
 
 | Directory | Projects |
 |---|---|
@@ -51,13 +51,9 @@ for the projects currently available in the repository.
 - Keep Billboards, Particles, Shaders and CharAnimation as archived references until the corresponding modern examples are developed.
 - The retired video placeholder had no working playback code.
 
-## Implementation order
+## Release acceptance
 
-1. Fix defects identified in the December demo review and verify the affected examples.
-2. Prepare the introductory examples, consolidate UI and window examples, extend InputDemo and SoundDemo.
-3. Complete the selected graphics improvements and transfer remaining useful legacy cases.
-4. Move the projects into the target layout. Preserve short-name and explicit-path builds, update CI discovery, project and asset paths, platform packaging, manual links and README.
-5. Validate from a clean checkout on the supported desktop targets with FPC and Delphi, and update the inventory.
+Validate the grouped projects from a clean checkout on the supported desktop targets with FPC and Delphi.
 
 ## Future advanced examples
 

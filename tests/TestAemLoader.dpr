@@ -1,5 +1,5 @@
 ﻿// Headless test for AEM material parameters: version 0.0 defaults, the exported
-// samples in demo/ModelMaterials (AEM 0.1), rejection of invalid parameters and
+// samples in demo/2-features/ModelMaterials (AEM 0.1), rejection of invalid parameters and
 // the CPU side of stock materials.
 {$APPTYPE CONSOLE}
 program TestAemLoader;
@@ -14,7 +14,7 @@ uses
 {$I ..\Base\tests\Test.inc}
 
 const
-  SAMPLES='demo/ModelMaterials/res/models/';
+  SAMPLES='demo/2-features/ModelMaterials/res/models/';
   CUBE_V0='tests/fixtures/cube_static.aem';
 
 var

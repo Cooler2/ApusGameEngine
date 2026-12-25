@@ -54,9 +54,9 @@ fi
 cd "$ROOT"
 if ! "$FPC" \
   -dSDL -dOPENGL -MDelphi -Sd -Sa \
-  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/HelloEngine \
+  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/1-start/HelloEngine \
   "-Fl$sdl2LibDir" "-FU$OUTDIR/units" "-FE$ROOT/bin64" \
-  -oHelloEngine_macos demo/HelloEngine/HelloEngine.dpr > "$BUILD_LOG" 2>&1; then
+  -oHelloEngine_macos demo/1-start/HelloEngine/HelloEngine.dpr > "$BUILD_LOG" 2>&1; then
   echo "Build failed" >&2
   tail -n 80 "$BUILD_LOG"
   exit 1

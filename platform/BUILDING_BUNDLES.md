@@ -29,13 +29,13 @@ absolute paths to Homebrew libraries that only exist on the build machine. The
 
 ### 1. Build the executable
 
-Either build in Lazarus (`demo/HelloEngine/HelloEngine.lpi`) or with FPC directly:
+Either build in Lazarus (`demo/1-start/HelloEngine/HelloEngine.lpi`) or with FPC directly:
 
 ```sh
 fpc -dSDL -dOPENGL -MDelphi -Sd \
-  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/HelloEngine \
+  -Fu. -Fuextra -Fuextra/sdl2 -FuBase -FuBase/extra -Fudemo/1-start/HelloEngine \
   "-Fl$(brew --prefix sdl2)/lib" -FEbin64 \
-  -oHelloEngine_macos demo/HelloEngine/HelloEngine.dpr
+  -oHelloEngine_macos demo/1-start/HelloEngine/HelloEngine.dpr
 ```
 
 This produces `bin64/HelloEngine_macos`.

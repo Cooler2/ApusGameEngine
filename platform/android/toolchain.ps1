@@ -236,7 +236,7 @@ if ($Engine) {
     "-Fu$(Join-Path $repoRoot 'extra/sdl2')",
     "-Fu$(Join-Path $repoRoot 'Base')",
     "-Fu$(Join-Path $repoRoot 'Base/extra')",
-    "-Fu$(Join-Path $repoRoot 'demo/TouchDemo')"
+    "-Fu$(Join-Path $repoRoot 'demo/2-features/TouchDemo')"
   )
 }
 foreach ($unitDirectory in $fpcUnitDirectories) {

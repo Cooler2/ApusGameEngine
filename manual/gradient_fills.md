@@ -273,7 +273,7 @@ there:
 
 ## See also
 
-- `demo/Draw2D` - screen 3 (`-screen=3`) shows every fill feature: angles, stops, spread,
+- `demo/2-features/Draw2D` - screen 3 (`-screen=3`) shows every fill feature: angles, stops, spread,
   edge fills, units, transparency, ramps, `Mix` and a cross-fade; screen 2 - `RoundRect`
   with gradients and per-corner radii.
 - `tests/TestFill.dpr` (CPU), `tests/TestFillShapes.dpr`, `tests/TestStyleFill.dpr` (GL) -

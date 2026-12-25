@@ -1,16 +1,16 @@
 #!/bin/bash
 # End-to-end smoke of the virtual mouse (Robot API input.* and mouse.* commands) on a real engine
-# window: builds demo/UILab, starts it with -ROBOT and drives it through robot_in.txt.
+# window: builds demo/2-features/UILab, starts it with -ROBOT and drives it through robot_in.txt.
 # Needs a GL 3.3 display (DISPLAY, e.g. Xvfb + Mesa); xdotool (optional) sends real X
 # pointer events to check that they are ignored in the virtual mode and work again after.
 # Not part of CI (no display there) - run locally:
 #   Xvfb :99 -screen 0 1280x1024x24 & DISPLAY=:99 bash tests/robot_mouse_smoke.sh
-# A prebuilt demo/UILab can be run instead (no build then), e.g. the Win64 one under Wine:
+# A prebuilt demo/2-features/UILab can be run instead (no build then), e.g. the Win64 one under Wine:
 #   APP_DIR=<folder with UILab.exe and the DLLs> APP_CMD="wine UILab.exe" bash tests/robot_mouse_smoke.sh
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEMO="${APP_DIR:-$ROOT/demo/UILab}"
+DEMO="${APP_DIR:-$ROOT/demo/2-features/UILab}"
 failed=0
 
 if [ -z "${DISPLAY:-}" ]; then

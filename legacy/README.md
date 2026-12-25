@@ -30,8 +30,8 @@ of API changes is in [`engine_changes.md`](../engine_changes.md) (engine) and
 
 For geometry and static 3D content use the engine5 units `Apus.Engine.Mesh`,
 `Apus.Engine.GpuMesh`, `Apus.Engine.MeshShapes` and `Apus.Engine.OBJLoader` (see
-`demo/Simple3D`, `demo/ShadowMap`, `demo/MeshLab`). For networking use `Base/Apus.Socket` and
-`Apus.Engine.HttpGameClient` / `HttpGameServer` (see `demo/Networking`).
+`demo/1-start/Simple3D`, `demo/3-advanced/ShadowMap`, `demo/2-features/MeshLab`). For networking use `Base/Apus.Socket` and
+`Apus.Engine.HttpGameClient` / `HttpGameServer` (see `demo/2-features/Networking`).
 
 ## Base
 

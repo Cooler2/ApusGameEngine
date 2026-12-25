@@ -15,8 +15,8 @@ see [`../../legacy/README.md`](../../legacy/README.md)).
 | `Particles` | 2D/3D and soft particles |
 | `Shaders` | custom shader snippets |
 
-When a demo is migrated and builds again, move it back to `demo/` and add it to the CI demo
-lists (see `demo_inventory.md`).
+When a demo is migrated and builds again, move it into an active group for automatic CI
+builds (see `demo_inventory.md`).
 
 For working examples use the demos in [`demo/`](../) - start with `HelloEngine` or
-[`ProjectTemplate`](../ProjectTemplate/README.md).
+[`ProjectTemplate`](../1-start/ProjectTemplate/README.md).

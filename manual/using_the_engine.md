@@ -33,20 +33,20 @@ written anywhere, that is a defect of the engine: report it, do not just work ar
 
 | Task | Units | Look at |
 |---|---|---|
-| Application skeleton, scenes | `Apus.Engine.GameApp` (`TGameApplication`), `Apus.Engine.Scene`, `Apus.Engine.UIScene` | `demo/ProjectTemplate`, `demo/HelloEngine`, `demo/Scenes` |
+| Application skeleton, scenes | `Apus.Engine.GameApp` (`TGameApplication`), `Apus.Engine.Scene`, `Apus.Engine.UIScene` | `demo/1-start/ProjectTemplate`, `demo/1-start/HelloEngine`, `demo/2-features/Scenes` |
 | Global drawing objects | `Apus.Engine.API`: `game`, `gfx`, `draw`, `txt`, `shader`, `transform` | ch18 |
-| UI elements and widgets | `Apus.Engine.UITypes` (`TUIElement`), `Apus.Engine.UIWidgets` (button, combo, scrollbar, edit box...), `Apus.Engine.UILayout` | `demo/UILab`, `demo/WindowLab`, `demo/StyleDemo` |
+| UI elements and widgets | `Apus.Engine.UITypes` (`TUIElement`), `Apus.Engine.UIWidgets` (button, combo, scrollbar, edit box...), `Apus.Engine.UILayout` | `demo/2-features/UILab`, `demo/2-features/WindowLab`, `demo/2-features/StyleDemo` |
 | A custom-drawn UI element in the stock look | `Apus.Engine.DefaultStyle`: `DrawElementBox`, `ResolveUITextStyle`, `WriteUIText`; text alignment `TTextAlignment` is in `Apus.Engine.Types` | `text_and_dpi.md` (custom drawers) |
-| Commands shared by menus, toolbar buttons and shortcuts (Undo, Save...) | `Apus.Engine.Actions` (`TUIAction`), `TGameScene.AddAction`/`UpdateActions`, `TUIPopupMenu.Add(action)`, `TUIButton.action` | `manual/ui_actions.md`, `demo/UILab` (Menus / actions) |
-| Keyboard, mouse, controllers and gamepad navigation | `Apus.Engine.Keys`, `Apus.Engine.Window`, `Apus.Engine.Controller`, `TGameBase.DPadCustomPoint` | `demo/InputDemo` (SDL backend for controllers) |
+| Commands shared by menus, toolbar buttons and shortcuts (Undo, Save...) | `Apus.Engine.Actions` (`TUIAction`), `TGameScene.AddAction`/`UpdateActions`, `TUIPopupMenu.Add(action)`, `TUIButton.action` | `manual/ui_actions.md`, `demo/2-features/UILab` (Menus / actions) |
+| Keyboard, mouse, controllers and gamepad navigation | `Apus.Engine.Keys`, `Apus.Engine.Window`, `Apus.Engine.Controller`, `TGameBase.DPadCustomPoint` | `demo/2-features/InputDemo` (SDL backend for controllers) |
 | Messages to the user (result, refusal, error) | `Apus.Engine.Notifications`: `ShowToast(text, kind)` | |
-| Text and fonts | `Apus.Engine.TextDraw` (`txt`) | `demo/TextDemo`, `text_and_dpi.md` |
-| 2D primitives, gradients | `Apus.Engine.Draw` (`draw`) | `demo/Draw2D`, `gradient_fills.md` |
-| Images, textures, sampling | `Apus.Engine.Resources` (`TTexture`, `LoadImage` flags) | `demo/AdvTex`, ch21 |
-| Custom shaders | `shader` (`IShader.Build`, `UseCustom`), `Apus.Engine.ShadersGL` | `demo/NormalMap`, `demo/ShadowMap` |
-| Meshes, procedural shapes, OBJ | `Apus.Engine.Mesh`, `Apus.Engine.GpuMesh`, `Apus.Engine.MeshShapes`, `Apus.Engine.OBJLoader` | `demo/MeshLab`, `demo/Simple3D` |
-| Debug lines and gizmos in 3D | `Apus.Engine.DebugDraw` | `demo/MeshLab` |
-| Sound (opt-in, `-dSDLMIX`) | `Apus.Engine.Sound`, `Apus.Engine.SoundSDL` | `demo/SoundDemo` |
+| Text and fonts | `Apus.Engine.TextDraw` (`txt`) | `demo/2-features/TextDemo`, `text_and_dpi.md` |
+| 2D primitives, gradients | `Apus.Engine.Draw` (`draw`) | `demo/2-features/Draw2D`, `gradient_fills.md` |
+| Images, textures, sampling | `Apus.Engine.Resources` (`TTexture`, `LoadImage` flags) | `demo/3-advanced/AdvTex`, ch21 |
+| Custom shaders | `shader` (`IShader.Build`, `UseCustom`), `Apus.Engine.ShadersGL` | `demo/3-advanced/NormalMap`, `demo/3-advanced/ShadowMap` |
+| Meshes, procedural shapes, OBJ | `Apus.Engine.Mesh`, `Apus.Engine.GpuMesh`, `Apus.Engine.MeshShapes`, `Apus.Engine.OBJLoader` | `demo/2-features/MeshLab`, `demo/1-start/Simple3D` |
+| Debug lines and gizmos in 3D | `Apus.Engine.DebugDraw` | `demo/2-features/MeshLab` |
+| Sound (opt-in, `-dSDLMIX`) | `Apus.Engine.Sound`, `Apus.Engine.SoundSDL` | `demo/2-features/SoundDemo` |
 | Config / experiment description | `Apus.Config` | `config_files.md` |
 | Any file access | `Apus.Files`: `Files.Exists`, `Files.LoadAsBytes`, `Files.Save`... | |
 | Application folders | `Apus.Core`: `BaseDir` (read-only resources; the `.app` Resources on macOS), `AppDataDir`, `LogDir`, `TempDir` | |
@@ -58,7 +58,7 @@ written anywhere, that is a defect of the engine: report it, do not just work ar
 
 Call `ApplyTheme('dark')` or `ApplyTheme('light')` from `Apus.Engine.Style` to select the
 palette. Standard widgets resolve their style tokens when drawing. The theme switch in
-`demo/UILab` applies both palettes to the same controls.
+`demo/2-features/UILab` applies both palettes to the same controls.
 
 | Widget | Style keys |
 | --- | --- |

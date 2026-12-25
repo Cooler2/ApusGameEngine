@@ -3,43 +3,43 @@
         <ProjectGuid>{0A44A2B6-B2C3-43C4-83A4-4487D821B7C3}</ProjectGuid>
     </PropertyGroup>
     <ItemGroup>
-        <Projects Include="HelloEngine\HelloEngine.dproj">
+        <Projects Include="1-start\HelloEngine\HelloEngine.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="Simple3D\Simple3D.dproj">
+        <Projects Include="1-start\Simple3D\Simple3D.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="NormalMap\NormalMap.dproj">
+        <Projects Include="3-advanced\NormalMap\NormalMap.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="ShadowMap\ShadowMap.dproj">
+        <Projects Include="3-advanced\ShadowMap\ShadowMap.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="MeshStress\MeshStress.dproj">
+        <Projects Include="3-advanced\MeshStress\MeshStress.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="WindowLab\WindowLab.dproj">
+        <Projects Include="2-features\WindowLab\WindowLab.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="Draw2D\Draw2D.dproj">
+        <Projects Include="2-features\Draw2D\Draw2D.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="InputDemo\InputDemo.dproj">
+        <Projects Include="2-features\InputDemo\InputDemo.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="TextDemo\TextDemo.dproj">
+        <Projects Include="2-features\TextDemo\TextDemo.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="MeshLab\MeshLab.dproj">
+        <Projects Include="2-features\MeshLab\MeshLab.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="UILab\UILab.dproj">
+        <Projects Include="2-features\UILab\UILab.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="StyleDemo\StyleDemo.dproj">
+        <Projects Include="2-features\StyleDemo\StyleDemo.dproj">
             <Dependencies/>
         </Projects>
-        <Projects Include="Networking\Networking.dproj">
+        <Projects Include="2-features\Networking\Networking.dproj">
             <Dependencies/>
         </Projects>
     </ItemGroup>
@@ -51,121 +51,121 @@
         </BorlandProject>
     </ProjectExtensions>
     <Target Name="HelloEngine">
-        <MSBuild Projects="HelloEngine\HelloEngine.dproj"/>
+        <MSBuild Projects="1-start\HelloEngine\HelloEngine.dproj"/>
     </Target>
     <Target Name="HelloEngine:Clean">
-        <MSBuild Projects="HelloEngine\HelloEngine.dproj" Targets="Clean"/>
+        <MSBuild Projects="1-start\HelloEngine\HelloEngine.dproj" Targets="Clean"/>
     </Target>
     <Target Name="HelloEngine:Make">
-        <MSBuild Projects="HelloEngine\HelloEngine.dproj" Targets="Make"/>
+        <MSBuild Projects="1-start\HelloEngine\HelloEngine.dproj" Targets="Make"/>
     </Target>
     <Target Name="Simple3D">
-        <MSBuild Projects="Simple3D\Simple3D.dproj"/>
+        <MSBuild Projects="1-start\Simple3D\Simple3D.dproj"/>
     </Target>
     <Target Name="Simple3D:Clean">
-        <MSBuild Projects="Simple3D\Simple3D.dproj" Targets="Clean"/>
+        <MSBuild Projects="1-start\Simple3D\Simple3D.dproj" Targets="Clean"/>
     </Target>
     <Target Name="Simple3D:Make">
-        <MSBuild Projects="Simple3D\Simple3D.dproj" Targets="Make"/>
+        <MSBuild Projects="1-start\Simple3D\Simple3D.dproj" Targets="Make"/>
     </Target>
     <Target Name="NormalMap">
-        <MSBuild Projects="NormalMap\NormalMap.dproj"/>
+        <MSBuild Projects="3-advanced\NormalMap\NormalMap.dproj"/>
     </Target>
     <Target Name="NormalMap:Clean">
-        <MSBuild Projects="NormalMap\NormalMap.dproj" Targets="Clean"/>
+        <MSBuild Projects="3-advanced\NormalMap\NormalMap.dproj" Targets="Clean"/>
     </Target>
     <Target Name="NormalMap:Make">
-        <MSBuild Projects="NormalMap\NormalMap.dproj" Targets="Make"/>
+        <MSBuild Projects="3-advanced\NormalMap\NormalMap.dproj" Targets="Make"/>
     </Target>
     <Target Name="ShadowMap">
-        <MSBuild Projects="ShadowMap\ShadowMap.dproj"/>
+        <MSBuild Projects="3-advanced\ShadowMap\ShadowMap.dproj"/>
     </Target>
     <Target Name="ShadowMap:Clean">
-        <MSBuild Projects="ShadowMap\ShadowMap.dproj" Targets="Clean"/>
+        <MSBuild Projects="3-advanced\ShadowMap\ShadowMap.dproj" Targets="Clean"/>
     </Target>
     <Target Name="ShadowMap:Make">
-        <MSBuild Projects="ShadowMap\ShadowMap.dproj" Targets="Make"/>
+        <MSBuild Projects="3-advanced\ShadowMap\ShadowMap.dproj" Targets="Make"/>
     </Target>
     <Target Name="MeshStress">
-        <MSBuild Projects="MeshStress\MeshStress.dproj"/>
+        <MSBuild Projects="3-advanced\MeshStress\MeshStress.dproj"/>
     </Target>
     <Target Name="MeshStress:Clean">
-        <MSBuild Projects="MeshStress\MeshStress.dproj" Targets="Clean"/>
+        <MSBuild Projects="3-advanced\MeshStress\MeshStress.dproj" Targets="Clean"/>
     </Target>
     <Target Name="MeshStress:Make">
-        <MSBuild Projects="MeshStress\MeshStress.dproj" Targets="Make"/>
+        <MSBuild Projects="3-advanced\MeshStress\MeshStress.dproj" Targets="Make"/>
     </Target>
     <Target Name="WindowLab">
-        <MSBuild Projects="WindowLab\WindowLab.dproj"/>
+        <MSBuild Projects="2-features\WindowLab\WindowLab.dproj"/>
     </Target>
     <Target Name="WindowLab:Clean">
-        <MSBuild Projects="WindowLab\WindowLab.dproj" Targets="Clean"/>
+        <MSBuild Projects="2-features\WindowLab\WindowLab.dproj" Targets="Clean"/>
     </Target>
     <Target Name="WindowLab:Make">
-        <MSBuild Projects="WindowLab\WindowLab.dproj" Targets="Make"/>
+        <MSBuild Projects="2-features\WindowLab\WindowLab.dproj" Targets="Make"/>
     </Target>
     <Target Name="Draw2D">
-        <MSBuild Projects="Draw2D\Draw2D.dproj"/>
+        <MSBuild Projects="2-features\Draw2D\Draw2D.dproj"/>
     </Target>
     <Target Name="Draw2D:Clean">
-        <MSBuild Projects="Draw2D\Draw2D.dproj" Targets="Clean"/>
+        <MSBuild Projects="2-features\Draw2D\Draw2D.dproj" Targets="Clean"/>
     </Target>
     <Target Name="Draw2D:Make">
-        <MSBuild Projects="Draw2D\Draw2D.dproj" Targets="Make"/>
+        <MSBuild Projects="2-features\Draw2D\Draw2D.dproj" Targets="Make"/>
     </Target>
     <Target Name="InputDemo">
-        <MSBuild Projects="InputDemo\InputDemo.dproj"/>
+        <MSBuild Projects="2-features\InputDemo\InputDemo.dproj"/>
     </Target>
     <Target Name="InputDemo:Clean">
-        <MSBuild Projects="InputDemo\InputDemo.dproj" Targets="Clean"/>
+        <MSBuild Projects="2-features\InputDemo\InputDemo.dproj" Targets="Clean"/>
     </Target>
     <Target Name="InputDemo:Make">
-        <MSBuild Projects="InputDemo\InputDemo.dproj" Targets="Make"/>
+        <MSBuild Projects="2-features\InputDemo\InputDemo.dproj" Targets="Make"/>
     </Target>
     <Target Name="TextDemo">
-        <MSBuild Projects="TextDemo\TextDemo.dproj"/>
+        <MSBuild Projects="2-features\TextDemo\TextDemo.dproj"/>
     </Target>
     <Target Name="TextDemo:Clean">
-        <MSBuild Projects="TextDemo\TextDemo.dproj" Targets="Clean"/>
+        <MSBuild Projects="2-features\TextDemo\TextDemo.dproj" Targets="Clean"/>
     </Target>
     <Target Name="TextDemo:Make">
-        <MSBuild Projects="TextDemo\TextDemo.dproj" Targets="Make"/>
+        <MSBuild Projects="2-features\TextDemo\TextDemo.dproj" Targets="Make"/>
     </Target>
     <Target Name="MeshLab">
-        <MSBuild Projects="MeshLab\MeshLab.dproj"/>
+        <MSBuild Projects="2-features\MeshLab\MeshLab.dproj"/>
     </Target>
     <Target Name="MeshLab:Clean">
-        <MSBuild Projects="MeshLab\MeshLab.dproj" Targets="Clean"/>
+        <MSBuild Projects="2-features\MeshLab\MeshLab.dproj" Targets="Clean"/>
     </Target>
     <Target Name="MeshLab:Make">
-        <MSBuild Projects="MeshLab\MeshLab.dproj" Targets="Make"/>
+        <MSBuild Projects="2-features\MeshLab\MeshLab.dproj" Targets="Make"/>
     </Target>
     <Target Name="UILab">
-        <MSBuild Projects="UILab\UILab.dproj"/>
+        <MSBuild Projects="2-features\UILab\UILab.dproj"/>
     </Target>
     <Target Name="UILab:Clean">
-        <MSBuild Projects="UILab\UILab.dproj" Targets="Clean"/>
+        <MSBuild Projects="2-features\UILab\UILab.dproj" Targets="Clean"/>
     </Target>
     <Target Name="UILab:Make">
-        <MSBuild Projects="UILab\UILab.dproj" Targets="Make"/>
+        <MSBuild Projects="2-features\UILab\UILab.dproj" Targets="Make"/>
     </Target>
     <Target Name="StyleDemo">
-        <MSBuild Projects="StyleDemo\StyleDemo.dproj"/>
+        <MSBuild Projects="2-features\StyleDemo\StyleDemo.dproj"/>
     </Target>
     <Target Name="StyleDemo:Clean">
-        <MSBuild Projects="StyleDemo\StyleDemo.dproj" Targets="Clean"/>
+        <MSBuild Projects="2-features\StyleDemo\StyleDemo.dproj" Targets="Clean"/>
     </Target>
     <Target Name="StyleDemo:Make">
-        <MSBuild Projects="StyleDemo\StyleDemo.dproj" Targets="Make"/>
+        <MSBuild Projects="2-features\StyleDemo\StyleDemo.dproj" Targets="Make"/>
     </Target>
     <Target Name="Networking">
-        <MSBuild Projects="Networking\Networking.dproj"/>
+        <MSBuild Projects="2-features\Networking\Networking.dproj"/>
     </Target>
     <Target Name="Networking:Clean">
-        <MSBuild Projects="Networking\Networking.dproj" Targets="Clean"/>
+        <MSBuild Projects="2-features\Networking\Networking.dproj" Targets="Clean"/>
     </Target>
     <Target Name="Networking:Make">
-        <MSBuild Projects="Networking\Networking.dproj" Targets="Make"/>
+        <MSBuild Projects="2-features\Networking\Networking.dproj" Targets="Make"/>
     </Target>
     <Target Name="Build">
         <CallTarget Targets="HelloEngine;Simple3D;NormalMap;ShadowMap;MeshStress;WindowLab;Draw2D;InputDemo;TextDemo;MeshLab;UILab;StyleDemo;Networking"/>

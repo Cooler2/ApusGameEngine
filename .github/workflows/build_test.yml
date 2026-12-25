@@ -221,13 +221,13 @@ jobs:
           fpc -iV
 
       # Every demo folder with a project file is built - demos that don't compile
-      # yet live in demo/legacy/ (no project at that level, so they are skipped).
-      # Options come from build.cfg (+ demo/<Name>/build.cfg), same as for users.
+      # yet live in demo/legacy/.
+      # Options come from build.cfg (+ demo/<group>/<Name>/build.cfg), same as for users.
       - name: Compile demos (Linux)
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          for dir in demo/*/; do
+          for dir in demo/[1-3]-*/*/; do
             compgen -G "${dir}*.dpr" > /dev/null || continue
             echo "::group::${dir}"
             ./build.sh "$dir"
@@ -238,7 +238,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           # executables go to bin64/bin (build.cmd), next to the committed DLLs
-          foreach($dir in Get-ChildItem demo -Directory){
+          foreach($dir in Get-ChildItem 'demo/[1-3]-*/*' -Directory){
             if(-not (Get-ChildItem $dir.FullName -Filter *.dpr)){ continue }
             cmd /c build.cmd $dir.FullName
             if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }
@@ -285,7 +285,7 @@ jobs:
           SDL_AUDIODRIVER: dummy
         run: |
           set -uo pipefail
-          cd demo/SoundDemo
+          cd demo/2-features/SoundDemo
           sound_exit=0
           ./SoundDemo 5 w300 1 w800 11 12 w500 12 w3500 check:played=1 12 w500 13 w800 check:played=1 14 5 w300 2 w1500 check:music 4 w300 || sound_exit=$?
           echo '--- SoundDemo.log ---'
@@ -327,7 +327,7 @@ jobs:
           path: |
             demo/**/lib/
             demo/**/*.compiled
-            demo/SoundDemo/SoundDemo.log
+            demo/2-features/SoundDemo/SoundDemo.log
             tests/_demo_smoke/*.log
           if-no-files-found: ignore
 

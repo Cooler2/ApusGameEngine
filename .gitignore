@@ -31,10 +31,15 @@
 /demo/*/*
 !/demo/*/*.*
 !/demo/*/*/
+/demo/[1-3]-*/*/*
+!/demo/[1-3]-*/*/*.*
+!/demo/[1-3]-*/*/*/
 # ...except IDE-generated Delphi resources/objects there (model .obj files live
 # in subfolders and are not affected)
 /demo/*/*.res
 /demo/*/*.obj
+/demo/[1-3]-*/*/*.res
+/demo/[1-3]-*/*/*.obj
 
 # Delphi compiler-generated binaries (safe to delete)
 *.exe
@@ -138,12 +143,12 @@ log.txt
 # FPC leftovers and per-demo build output
 ppas.bat
 ppas.sh
-demo/*/_fpc*/
+demo/**/_fpc*/
 tests/_fpc/
-demo/*/_gles/
-demo/*/_desktop/
-demo/*/lib/
-demo/*/_dbg.txt
+demo/**/_gles/
+demo/**/_desktop/
+demo/**/lib/
+demo/**/_dbg.txt
 # FPC linker scripts left in the build directory
 link*.res
 # output of the CI smoke scripts in tests/

@@ -101,7 +101,7 @@ composite during a transition. This preserves blending at partially covered pixe
 
 ## Showcase and validation
 
-Build demo/StyleDemo/StyleDemo.dpr with build.cmd or build.sh. The first two buttons
+Build demo/2-features/StyleDemo/StyleDemo.dpr with build.cmd or build.sh. The first two buttons
 show a wrapper and an icon plus caption child; the disabled sample uses the wrapper
 as well. Inspect them with the Robot API or the physical mouse.
 

@@ -425,7 +425,7 @@ so dragging a window between monitors produces `WM_DPICHANGED`; the platform lay
 turns it into `RequestDPI`; the window thread applies it on the next frame and emits
 one `ENGINE\SURFACECHANGED` with `TSurfaceChange.dpi` in the diff. This is the
 cheapest way to test multi-DPI behaviour: two monitors at different scales and a
-window dragged across — see the Font probe page of `demo/WindowLab`.
+window dragged across — see the Font probe page of `demo/2-features/WindowLab`.
 
 ## 8) Settings changes and derived render resources
 

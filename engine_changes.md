@@ -1318,7 +1318,7 @@ only canonical keys — the old spellings are silently ignored (no aliases).
   and returns instead of raising. An explicit backend request (`slSDL`,
   `slIMixer`) still raises, as before.
 - Builds that need sound: put `-dSDLMIX` in the project's `build.cfg` (as
-  `demo/SoundDemo/build.cfg` does) or pass it to `build.cmd`/`build.sh`.
+  `demo/2-features/SoundDemo/build.cfg` does) or pass it to `build.cmd`/`build.sh`.
 
 ## R-31 working surface model, stage B (2026-08-25)
 
