@@ -3,7 +3,7 @@
 program TestTextFXStyle;
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
-  SysUtils, Types, Apus.Core, Apus.Images, Apus.EventMan, Apus.Colors,
+  SysUtils, Types, Apus.Core, Apus.Types, Apus.Images, Apus.EventMan, Apus.Colors,
   Apus.Engine.Types, Apus.Engine.API, Apus.Engine.GameApp, Apus.Engine.Scene,
   Apus.Engine.UITypes, Apus.Engine.UIWidgets, Apus.Engine.UIShapes, Apus.Engine.UIRender,
   Apus.Engine.DefaultStyle, Apus.Engine.TextFXStyle, Apus.Engine.TextEffects, Apus.Engine.UIMenu,
@@ -231,8 +231,8 @@ begin
     Check(EqualPixels(first,expected),'label vertical offset differs from the base drawer');
     labelView.caption:='Justified label text';
     labelView.align:=taJustify;
-    labelView.style.Assign('font:TestTextFXVector; font-size:12; text-glow-blur:3;');
-    labelView.size.x:=txt.Width(txt.GetFont('TestTextFXVector',12),labelView.caption)+8;
+    labelView.style.Assign('font:Default; font-size:12; text-glow-blur:3;');
+    labelView.size.x:=txt.Width(txt.GetFont('Default',12),labelView.caption)+8;
     first:=Capture(labelView,true);
     expected:=Capture(labelView,false);
     Check(EqualPixels(first,expected),'justified label fallback differs from the base drawer');
@@ -289,9 +289,9 @@ begin
       actual:=Capture(child,true);
       Check(EqualPixels(actual,expected),'local state override ignored for '+stateNames[i]);
       // Isolate typography from effects so a correct glow cannot hide font errors.
-      child.style.Assign(base+':'+stateNames[i]+' { font:TestTextFXVector; font-size:20; }');
+      child.style.Assign(base+':'+stateNames[i]+' { font:TestRaster; font-size:20; }');
       actual:=Capture(child,true);
-      child.style.Assign(base+'font:TestTextFXVector; font-size:20;');
+      child.style.Assign(base+'font:TestRaster; font-size:20;');
       expected:=Capture(child,true);
       Check(not EqualPixels(basePixels,expected),'font state fixture must change rendered pixels');
       Check(EqualPixels(actual,expected),'child font state override ignored for '+stateNames[i]);
@@ -481,12 +481,12 @@ begin
   requestBackend.graphicsAPI:=gaOpenGL2;
   windowSetup.size:=MakeSize(320,200);
 end;
+{$I ../defaultFont12.inc}
 procedure TTestApp.LoadFonts;
 begin
   inherited;
-  // Reuse the vector font fixture used by TextDemo; raster fallback can hide
-  // justification differences, so this check explicitly selects a vector font.
-  txt.LoadFont(ExtractFilePath(ParamStr(0))+'../demo/2-features/TextDemo/res/arial.ttf','TestTextFXVector');
+  // Keep the state override visually distinct from the default Open Sans face.
+  txt.LoadRasterFont(TBuffer.CreateFrom(@defaultFont12,Length(defaultFont12)),'TestRaster');
 end;
 procedure TTestApp.CreateScenes;
 begin

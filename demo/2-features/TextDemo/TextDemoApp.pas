@@ -24,6 +24,7 @@ type
   TMainApp=class(TGameApplication)
     procedure SetupApplication; override;
     procedure SetupGameSettings(var settings:TGameSettings); override;
+    procedure LoadFonts; override;
     procedure CreateScenes; override;
   end;
 
@@ -36,7 +37,7 @@ uses
   Types,
   Math,
   Apus.Core,
-  Apus.Files,
+  Apus.Types,
   Apus.Conv,
   Apus.Strings,
   Apus.Engine.Keys,
@@ -53,8 +54,6 @@ type
     uiScale:single; // game.screenScale the metrics are built for
     menuWidth,menuTop,menuItemHeight,contentPadding,screenTopOffset:integer;
     baseOpt:cardinal;
-    vectorFontName,rasterFontName:string;
-    vectorFontLoaded,rasterFontLoaded:boolean;
     lastLink:integer;
     deltaHist:array[0..9] of integer;
     deltaHistPos,deltaHistCount:integer;
@@ -68,7 +67,6 @@ type
     function S(v:integer):integer;
     procedure UpdateMetrics;
     procedure RebuildFonts;
-    procedure TryLoadDemoFonts;
     procedure HandleInput;
     procedure DrawMenu(const menuRect:TRect);
     procedure DrawScreenTitle(const contentRect:TRect;const title,subtitle:string);
@@ -134,7 +132,7 @@ const
   WRAP_TEXT_RU:String8='Перенос работает и для кириллицы: строка режется только '+
     'на границе знака, UTF-8 не портится. Строки выровнены по центру '+
     'по ширинам, которые WrapText отдаёт вместе со строками.';
-  FIT_PATH:String8='C:\Games\Apus\demo\2-features\TextDemo\res\fonts\DemoArial.ttf';
+  FIT_PATH:String8='C:\Games\Apus\demo\2-features\TextDemo\res\fonts\Example.ttf';
   FIT_INPUT:String8='Text typed into an edit box: the tail stays visible';
   FIT_TEXT_RU:String8='Длинная подпись сокращается с многоточием';
 
@@ -173,6 +171,22 @@ begin
   settings.mode:=dmFixedWindow;
 end;
 
+{$IFDEF FREETYPE}
+  {$I ../../../defaultFont12.inc}
+  const rasterFontName='DemoRaster';
+{$ELSE}
+  const rasterFontName='Default';
+{$ENDIF}
+
+procedure TMainApp.LoadFonts;
+begin
+  inherited;
+  {$IFDEF FREETYPE}
+  // Default is Open Sans. Load the engine's bitmap font for side-by-side samples.
+  txt.LoadRasterFont(TBuffer.CreateFrom(@defaultFont12,Length(defaultFont12)),rasterFontName);
+  {$ENDIF}
+end;
+
 procedure TMainApp.CreateScenes;
 begin
   inherited;
@@ -189,15 +203,10 @@ begin
     if SameText(copy(ParamStr(i),1,8),'-screen=') then
       currentScreen:=EnsureRange(StrToIntDef(copy(ParamStr(i),9,3),1)-1,0,SCREEN_COUNT-1);
   baseOpt:=toDontTranslate;
-  vectorFontLoaded:=false;
-  rasterFontLoaded:=false;
-  vectorFontName:='Default';
-  rasterFontName:='Default';
   deltaHistPos:=0;
   deltaHistCount:=0;
   FillChar(deltaHist,SizeOf(deltaHist),0);
   UpdateMetrics;
-  TryLoadDemoFonts;
   RebuildFonts;
   loaded:=true;
 end;
@@ -229,26 +238,6 @@ begin
   txt.Write(hintFont,S(12),y,$FFE6F0FA,st,taLeft,toWithShadow or toDontTranslate);
 end;
 
-procedure TMainScene.TryLoadDemoFonts;
-var
-  fontPath:String8;
-begin
-  vectorFontLoaded:=false;
-  rasterFontLoaded:=true;
-  vectorFontName:='DefaultVector';
-  rasterFontName:='Default';
-  fontPath:='res/arial.ttf';
-  if not Files.Exists(fontPath) then fontPath:=BaseDir+fontPath;
-  if not Files.Exists(fontPath) then fontPath:=BaseDir+'../demo/2-features/TextDemo/res/arial.ttf';
-  if not Files.Exists(fontPath) then exit;
-  try
-    vectorFontName:=txt.LoadFont(fontPath,'DemoArial');
-    vectorFontLoaded:=vectorFontName<>'';
-  except
-    // Keep the raster fallback available without FreeType.
-  end;
-end;
-
 // Layout sizes are given for 96 DPI: scaled by the UI scale, as the text is
 function TMainScene.S(v:integer):integer;
 begin
@@ -272,17 +261,11 @@ begin
   menuFont:=txt.GetFont('Default',10);
   hintFont:=txt.GetFont('Default',8);
   rasterFont:=txt.GetFont(rasterFontName,8,fsStrictMatch);
-  if rasterFont=0 then rasterFont:=txt.GetFont('Default',8);
-  vectorFont:=0;
-  if vectorFontLoaded then
-    vectorFont:=txt.GetFont(vectorFontName,8,fsStrictMatch);
-  if vectorFont=0 then vectorFont:=rasterFont;
-  bodyFont:=rasterFont;
+  vectorFont:=txt.GetFont('Default',8,fsStrictMatch);
+  bodyFont:=vectorFont;
   monoFont:=txt.GetFont('Default',7);
   txt.SetFontOption(rasterFont,foDownscaleFactor,1.0);
   txt.SetFontOption(rasterFont,foUpscaleFactor,1.0);
-  if vectorFontLoaded then
-    txt.SetFontOption(vectorFont,foGlobalScale,1.0);
 end;
 
 function TMainScene.Process:boolean;
@@ -400,7 +383,6 @@ end;
 procedure TMainScene.DrawOverview(const contentRect:TRect);
 var
   area,r,innerR:TRect;
-  srcV,srcR:string;
   c,leftX,rightX,anchorX:integer;
 begin
   area:=Rect(contentRect.Left+S(10),contentRect.Top+screenTopOffset,contentRect.Right-S(10),contentRect.Bottom-S(20));
@@ -471,18 +453,16 @@ begin
   // 5) Runtime and FT status
   r:=GridCell(area,2,1,3,2,S(BLOCK_GAP));
   DrawBlock(r,'Runtime & FreeType Status',innerR);
-  if vectorFontLoaded then srcV:='loaded' else srcV:='fallback';
-  if rasterFontLoaded then srcR:='loaded' else srcR:='fallback';
-  txt.Write(bodyFont,innerR.Left+S(10),innerR.Top+S(28),$FFE5EDF7,'Raster font: '+rasterFontName+' ('+srcR+')',taLeft,toAddBaseline);
-  txt.Write(bodyFont,innerR.Left+S(10),innerR.Top+S(50),$FFE5EDF7,'Vector font: '+vectorFontName+' ('+srcV+')',taLeft,toAddBaseline);
-  {$IFNDEF FREETYPE}
+  txt.Write(bodyFont,innerR.Left+S(10),innerR.Top+S(28),$FFE5EDF7,'Raster font: '+rasterFontName,taLeft,toAddBaseline);
+  {$IFDEF FREETYPE}
+    txt.Write(bodyFont,innerR.Left+S(10),innerR.Top+S(50),$FFE5EDF7,'Vector font: Open Sans (Default)',taLeft,toAddBaseline);
+    txt.Write(bodyFont,innerR.Left+S(10),innerR.Top+S(82),$FF9DE0B0,'FreeType support: compiled',taLeft,toAddBaseline);
+  {$ELSE}
     r:=Rect(innerR.Left+S(10),innerR.Top+S(74),innerR.Right-S(10),innerR.Top+S(130));
     draw.FillRRect(r.Left,r.Top,r.Right,r.Bottom,$C0402040,S(8));
     draw.RRect(r.Left,r.Top,r.Right,r.Bottom,1,S(8),$FFFF8080);
     txt.Write(bodyFont,r.Left+S(10),r.Top+S(12),$FFFF8080,'ALERT: FREETYPE is NOT compiled in this build!',taLeft,toAddBaseline or toWithShadow);
     txt.Write(bodyFont,r.Left+S(10),r.Top+S(34),$FFFFB0B0,'Vector text path is unavailable.',taLeft,toAddBaseline);
-  {$ELSE}
-    txt.Write(bodyFont,innerR.Left+S(10),innerR.Top+S(82),$FF9DE0B0,'FreeType support: compiled',taLeft,toAddBaseline);
   {$ENDIF}
   txt.Write(bodyFont,innerR.Left+S(10),innerR.Bottom-S(54),$FFE5EDF7,UTF8.Format('DPI=%d scale=%.2f',[window.surface.dpi,uiScale]),taLeft,toAddBaseline);
   txt.Write(bodyFont,innerR.Left+S(10),innerR.Bottom-S(32),$FFE5EDF7,UTF8.Format('FPS=%.1f smooth=%.1f',[window.timings.fps,window.timings.smoothFps]),taLeft,toAddBaseline);
@@ -501,11 +481,12 @@ begin
   r:=GridCell(area,0,0,2,2,S(BLOCK_GAP));
   DrawBlock(r,'txt.Write(String8)',innerR);
   txt.Write(bodyFont,innerR.Left+S(10),innerR.Top+S(24),$FFECE8A8,'ASCII + UTF8 path',taLeft,toAddBaseline);
-  txt.Write(rasterFont,innerR.Left+S(10),innerR.Top+S(52),$FFDCEBFF,'Raster(Default): Water Elemental',taLeft,toAddBaseline);
-  if vectorFontLoaded then
-    vfLabel:='Vector(TTF): Water Elemental'
-  else
-    vfLabel:='Vector(TTF): fallback to raster';
+  txt.Write(rasterFont,innerR.Left+S(10),innerR.Top+S(52),$FFDCEBFF,'Raster: Water Elemental',taLeft,toAddBaseline);
+  {$IFDEF FREETYPE}
+  vfLabel:='Vector (Open Sans): Water Elemental';
+  {$ELSE}
+  vfLabel:='Vector (TTF): fallback to raster';
+  {$ENDIF}
   txt.Write(vectorFont,innerR.Left+S(10),innerR.Top+S(80),$FFDCEBFF,vfLabel,taLeft,toAddBaseline);
 
   r:=GridCell(area,1,0,2,2,S(BLOCK_GAP));
