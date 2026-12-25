@@ -520,7 +520,7 @@ begin
  zoomPreview.flags.dontClipChildren:=false;
  grid:=TUIScrollable.Create(zoomPreview.clientWidth-14,-1,zoomPreview,'DPI\CardGrid');
  grid.layout:=TGridLayout.Create(8,8,12,12,true);
- grid.SetAnchors(anchorTop);
+ grid.SetAnchors(anchorAll);
  scroll:=TUIScrollBar.CreateV(12,-1,zoomPreview,'DPI\Scroll');
  scroll.SetPos(zoomPreview.clientWidth-12,0);
  scroll.SetAnchors(1,0,1,1);
