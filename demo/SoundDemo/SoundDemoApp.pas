@@ -9,15 +9,27 @@ interface
  procedure RunSoundDemo;
 
 implementation
- uses SysUtils,Apus.Core,Apus.Conv,Apus.Files,Apus.Log,Apus.EventMan,
+ uses {$IFDEF SDLMIX}SDL2,{$ENDIF}
+  SysUtils,Apus.Core,Apus.Conv,Apus.Files,Apus.Log,Apus.EventMan,
   Apus.Engine.GameApp,Apus.Engine.API,Apus.Engine.Types,Apus.Engine.UI,
   Apus.Engine.Style,Apus.Engine.Sound,Apus.Engine.UIWidgets,SoundDemoCommon;
 
  const
   musicNames:array[0..4] of String8=('TestOGG','TestMP3','TestMOD','TestLoop','TestLoopBad');
   musicCaptions:array[0..4] of String8=('OGG','MP3','MOD','Seamless loop','Clicking loop');
+  musicHints:array[0..4] of String8=(
+   'Play an OGG track on repeat.',
+   'Play the MP3 track once.',
+   'Play a tracker module (MOD).',
+   'Play the intro once, then loop from 0.5 seconds.',
+   'The loop starts 2 ms late. Listen for a click each second.');
   sampleNames:array[0..3] of String8=('Sample','Stereo','Low','Wav');
   sampleCaptions:array[0..3] of String8=('Mono OGG','Stereo OGG','Low rate','WAV');
+  sampleHints:array[0..3] of String8=(
+   'Play a mono sample. Move Pan to place it left or right.',
+   'Play a stereo sample with separate left and right channels.',
+   'Compare this low sample rate recording with the other samples.',
+   'Play a WAV sample using the settings below.');
   fileNames:array[0..1] of String8=('sampleStereo.ogg','sample.ogg');
 
  type
@@ -32,7 +44,7 @@ implementation
    sampleButtons:array[0..3] of TUIButton;
    fileButtons:array[0..1] of TUIButton;
    musicVolume,soundsVolume,level,pan,speed,duck,frequency:TUISlider;
-   musicState,sampleState,fileState,fileCount,toneState:TUILabel;
+   musicState,sampleState,fileState,fileCount,duckInfo,toneState:TUILabel;
    musicValue,soundsValue,levelValue,panValue,speedValue,duckValue,freqValue:TUILabel;
    transition,exclusive:TUICheckBox;
    pauseButton:TUIToggleButton;
@@ -92,16 +104,16 @@ implementation
     raise EError.Create('Sound configuration not found: '+soundConfigFile);
    sound.Init(slDefault,mainWindow.GetHandle);
    audioReady:=true;
-   audioStatus:='SDL2_mixer ready';
+   audioStatus:='Audio backend: SDL2_mixer    Output driver: '+String8(SDL_GetCurrentAudioDriver);
    SetEventHandler('SOUND\FILEPLAYED',OnFilePlayed,emInstant);
   except
    on e:Exception do begin
-    audioStatus:='Audio unavailable - see log';
+    audioStatus:='Audio backend: SDL2_mixer unavailable - see log';
     Log.Force('[SoundDemo] '+ExceptionMsg(e));
    end;
   end;
   {$ELSE}
-  audioStatus:='Build with -dSDLMIX to enable audio';
+  audioStatus:='Audio backend: disabled - build with -dSDLMIX';
   {$ENDIF}
  end;
 
@@ -149,15 +161,20 @@ implementation
  end;
 
  function SliderAt(parent:TUIElement;const title,name:String8;x,y,w,minValue,maxValue,
-   step,initial:single;handler:TUISliderEvent;out valueLabel:TUILabel):TUISlider;
+   step,initial:single;handler:TUISliderEvent;out valueLabel:TUILabel;const hint:String8):TUISlider;
+ var
+  titleLabel:TUILabel;
  begin
-  LabelAt(parent,title,'',x,y,146);
+  titleLabel:=LabelAt(parent,title,'',x,y,146);
+  titleLabel.hint:=hint;
   result:=TUISlider.Create(w-226,24,parent,name).Setup(minValue,maxValue,step);
   result.SetPos(x+146,y);
   result.value:=initial;
   result.onChanging:=handler;
+  result.hint:=hint;
   result.flags.enabled:=audioReady;
   valueLabel:=LabelAt(parent,'',name+'Value',x+w-70,y,70,10,'#9ADCF4');
+  valueLabel.hint:=hint;
  end;
 
  procedure TSoundScene.Load;
@@ -165,11 +182,12 @@ implementation
   p:TUIElement;
   i:integer;
  begin
-  LabelAt(UI,'SoundDemo','Title',20,8,600,22,'#FFFFFF');
+  LabelAt(UI,'SoundDemo','Title',20,8,490,22,'#FFFFFF');
   LabelAt(UI,'Playback, mixing and procedural audio','',22,52,640,11,'#B3C9DB');
-  LabelAt(UI,audioStatus,'AudioStatus',710,20,390,11,'#9ADCF4');
+  LabelAt(UI,audioStatus,'AudioStatus',530,20,570,11,'#9ADCF4');
   pauseButton:=TUIToggleButton.Create(176,30,UI,'PauseAll').Setup('Pause playback');
   pauseButton.SetPos(920,51);
+  pauseButton.hint:='Pause or resume all audio.~Starting a new sound also resumes playback.';
   pauseButton.onClickMethod:=PauseAll;
   pauseButton.flags.enabled:=audioReady;
 
@@ -177,45 +195,65 @@ implementation
   LabelAt(p,'Configured tracks and music transitions','',16,48,500,10,'#A9BED2');
   for i:=0 to 2 do
    musicButtons[i]:=ButtonAt(p,musicCaptions[i],musicNames[i],16+i*126,80,116,PlayMusic);
-  ButtonAt(p,'Stop','StopMusic',394,80,124,StopMusic);
+  ButtonAt(p,'Stop','StopMusic',394,80,124,StopMusic).hint:=
+   'Fade out the music over a quarter of a second.';
   for i:=3 to 4 do
    musicButtons[i]:=ButtonAt(p,musicCaptions[i],musicNames[i],16+(i-3)*252,122,244,PlayMusic);
+  for i:=0 to high(musicButtons) do musicButtons[i].hint:=musicHints[i];
   transition:=CheckAt(p,'Fade between tracks','Transition',16,164,470,true,nil);
+  transition.hint:='Fade out the current track, then fade in the next.~Each fade takes half a second.';
   musicState:=LabelAt(p,'Stopped','MusicState',16,202,502,11,'#9ADCF4');
   musicVolume:=SliderAt(p,'Music volume','MusicVolume',16,246,502,0,100,1,70,
-   SliderChanging,musicValue);
+   SliderChanging,musicValue,
+   'Set the normal music volume.~File playback can temporarily lower it.');
   LabelAt(p,'Loop WAV: compare exact and deliberately offset loop points.','',16,294,502,9,'#A9BED2');
 
   p:=Panel(UI,'Sound effects','Samples',566,94,534,340);
   LabelAt(p,'Play sound events and adjust the latest instance live.','',16,48,502,10,'#A9BED2');
   for i:=0 to 3 do
    sampleButtons[i]:=ButtonAt(p,sampleCaptions[i],sampleNames[i],16+i*126,80,118,PlaySample);
+  for i:=0 to high(sampleButtons) do sampleButtons[i].hint:=sampleHints[i];
   soundsVolume:=SliderAt(p,'SFX volume','SoundsVolume',16,126,502,0,100,1,80,
-   SliderChanging,soundsValue);
+   SliderChanging,soundsValue,
+   'Set the overall volume of samples, files and the sine wave.');
   level:=SliderAt(p,'Sample level','SampleLevel',16,160,502,0,100,1,100,
-   SliderChanging,levelValue);
-  pan:=SliderAt(p,'Pan','Pan',16,194,502,-100,100,1,0,SliderChanging,panValue);
-  speed:=SliderAt(p,'Speed / pitch','Speed',16,228,502,50,200,5,100,SliderChanging,speedValue);
+   SliderChanging,levelValue,
+   'Adjust the latest sample relative to SFX volume.~New samples start at this level too.');
+  pan:=SliderAt(p,'Pan','Pan',16,194,502,-100,100,1,0,SliderChanging,panValue,
+   'Move the latest sample left (-100) or right (+100).~Zero centers the sound.');
+  speed:=SliderAt(p,'Speed / pitch','Speed',16,228,502,50,200,5,100,SliderChanging,speedValue,
+   '100% plays at the original speed and pitch.~200% doubles the speed and raises pitch by one octave.');
   sampleState:=LabelAt(p,'No sample selected','SampleState',16,265,502,10,'#9ADCF4');
-  ButtonAt(p,'Pitch sweep','Sweep',16,296,244,SweepSample);
-  ButtonAt(p,'Stop latest','StopSample',268,296,250,StopSample);
+  ButtonAt(p,'Pitch sweep','Sweep',16,296,244,SweepSample).hint:=
+   'Play the stereo sample at normal speed,~then double its speed over one second.';
+  ButtonAt(p,'Stop latest','StopSample',268,296,250,StopSample).hint:=
+   'Stop only the most recent sample. Earlier samples keep playing.';
 
   p:=Panel(UI,'File playback and groups','Files',20,448,534,252);
-  LabelAt(p,'Play files directly, without defining a sound event.','',16,48,502,10,'#A9BED2');
+  duckInfo:=LabelAt(p,'','DuckInfo',16,48,502,10,'#A9BED2');
   fileButtons[0]:=ButtonAt(p,'Stereo file','StereoFile',16,80,158,PlayFile);
   fileButtons[1]:=ButtonAt(p,'Mono file','MonoFile',182,80,158,PlayFile);
-  ButtonAt(p,'Stop group','StopGroup',348,80,170,StopGroup);
-  duck:=SliderAt(p,'Ducked volume','Duck',16,122,502,0,100,1,20,SliderChanging,duckValue);
+  fileButtons[0].hint:='Play or restart the stereo file.~Listen for the change in music volume.';
+  fileButtons[1].hint:='Play or restart the mono file.~Listen for the change in music volume.';
+  ButtonAt(p,'Stop group','StopGroup',348,80,170,StopGroup).hint:=
+   'Stop both files and restore the usual music level.';
+  duck:=SliderAt(p,'Keep music at','Duck',16,122,502,0,100,1,20,SliderChanging,duckValue,
+   'Start music, then play a file here to hear ducking.~0% mutes music. 100% keeps it unchanged.~Music returns to normal after the last file ends.');
   exclusive:=CheckAt(p,'Exclusive (one file at a time)','Exclusive',16,150,500,true,UpdateGroup);
+  exclusive.hint:='On: starting one file stops the other.~Off: stereo and mono files can play together.';
   fileState:=LabelAt(p,'No active files','FileState',16,184,502,10,'#9ADCF4');
   fileCount:=LabelAt(p,'Files completed: 0','FileCount',16,214,502,10,'#A9BED2');
+  fileCount.hint:='Counts files that reached the end.~Stopping or restarting a file skips the count.';
 
   p:=Panel(UI,'Procedural sound','Procedural',566,448,534,252);
   LabelAt(p,'A sine wave generated in the audio callback.','',16,48,502,10,'#A9BED2');
   frequency:=SliderAt(p,'Frequency','Frequency',16,80,502,110,880,10,440,
-   SliderChanging,freqValue);
-  ButtonAt(p,'Play 3 s tone','Tone',16,122,244,PlayTone);
-  ButtonAt(p,'Stop tone','StopTone',268,122,250,StopTone);
+   SliderChanging,freqValue,
+   'Set the pitch of the next tone in hertz.~A tone already playing keeps its pitch.');
+  ButtonAt(p,'Play 3 s tone','Tone',16,122,244,PlayTone).hint:=
+   'Generate a three-second sine wave at the selected frequency.';
+  ButtonAt(p,'Stop tone','StopTone',268,122,250,StopTone).hint:=
+   'Fade out the current tone to prevent a click.';
   toneState:=LabelAt(p,'Idle','ToneState',16,170,502,11,'#9ADCF4');
   LabelAt(p,'Stop ramps the stream down to avoid a click.','',16,214,502,10,'#A9BED2');
 
@@ -362,6 +400,9 @@ implementation
    sound.SetChannelSpeed(lastSample,sender.value/100,0.05);
   end else if sender=duck then begin
    duckValue.caption:=valueText+'%';
+   if sender.value=0 then duckInfo.caption:='Music fades to silence while a file plays.'
+   else if sender.value=100 then duckInfo.caption:='Music stays at its usual volume while a file plays.'
+   else duckInfo.caption:='While a file plays, music fades to '+valueText+'% of its usual volume.';
    UpdateGroup;
   end else if sender=frequency then
    freqValue.caption:=valueText+' Hz';
