@@ -15,7 +15,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | ID | Feature | Status | Readiness | Remaining |
 |----|---------|--------|-----------|-----------|
 | R-01 | Core GL Pipeline Modernization | done | 100% | — |
-| R-02 | Multi-Window / Multi-Monitor / DPI | in-progress | ~75% | Window locking, cross-thread entry and hot DPI change (UI scale + text follow without lag) landed; UI style caches safe for window render threads (2026-11-01). Mutable GL programs are isolated per render context (2026-11-30). Left: multi-monitor placement/fullscreen and live DPI acceptance; F-9 (scene/UI lifetime after window close), F-11 (SDL second `AddWindow` hang), F-14 (intermittent lock timeout), F-15 (cross-window texture lifetime), F-27 (DPI monitor move shrinks a fixed window); overlay refresh bug |
+| R-02 | Multi-Window / Multi-Monitor / DPI | in-progress | ~75% | Window locking, cross-thread entry and hot DPI change (UI scale + text follow without lag) landed; UI style caches safe for window render threads (2026-11-01). Mutable GL programs are isolated per render context (2026-11-30). Extra windows release their scenes on close (ab15a068). Repeated window creation and teardown passed on Win64 native and SDL. Remaining checks include multi-monitor placement, fullscreen, mixed-DPI transfers, cross-window texture lifetime and overlay refresh on focus changes. |
 | R-03 | Native AEM Pipeline + Blender Export | in-progress | ~50% | Static AEM 0.1 verified in ModelMaterials and on the Racing grandstand across all three LODs (Win64/OpenGL), rendered with the stock PBR shader (R-41). Stock materials prepare on the CPU and upload on the graphics thread. Left: mobile GLES, Delphi, skeletal export and runtime, compact encoding |
 | R-04 | Robot Interaction Layer | done | 100% | — |
 | R-05 | CSS-Like UI Style System | in-progress | ~70% | Token/theme foundation, selective key inheritance and skin/content keys landed; partial real-screen validation (port B-16). Drawer rework agreed 2026-11-01 (`Work/R-05_drawers_rework.md`, PaintRaw E-38/E-39); stage 1 done 2026-11-02: element states with a fixed priority and transitions (`:checked` apart from `:pressed`), blended values, a style box for any drawer (`ResolveStyleBox`/`DrawStyleBox`/`DrawElementBox`), parts (`header { }`), default tokens, `PixelWidth`. Next: underlay/overlay drawing phases, variants, text by style, style sheets in files. Left also: distinct `selected` state, resolver profiling/caching if needed, broader real-project acceptance, automated visual regression |
@@ -29,7 +29,7 @@ This file captures what remains to be done. Completed stage notes live in Work/.
 | R-13 | Robot API Input Simulation | in-progress | ~90% | Virtual mouse and keyboard (holds, modifiers, text, ordered queue, physical-input isolation) checked by tests and Racing. `-ROBOT=VIRTUAL` starts without taking focus on native Windows (RQ-13). Left: `ui.focus`; SDL activation behavior is platform-dependent. Element-level shortcuts are optional |
 | R-14 | UI Widget Expansion | in-progress | ~20% | Table and file dialog shipped and accepted by PaintRaw. Edge resize and splitter landed (PaintRaw E-10), including resizable navigation and favorites/recent Places in the file dialog. Color picker shipped and checked in Racing (RQ-40). Value slider `TUISlider` shipped (2026-12-09, linear/log/cubic scale; first consumer: the R-42 tuner). Left: window frame via style boxes, table callbacks, panel stack and sidebar/dock host, Color Combo and other widget types |
 | R-15 | Demo Suite Restructuring | in-progress | ~95% | All 20 demos built and launched on Windows (FPC and Delphi) and Linux (FPC). Remaining work: macOS and CI acceptance. |
-| R-16 | Console Modernization | in-progress | ~90% | Wheel scrolling and following the newest line landed with R-42. Left: runtime acceptance on native Windows and SDL (Enter/Escape already handled in `TUIEditBox.onKey`, title-bar DPI fixed) |
+| R-16 | Console Modernization | in-progress | ~90% | Wheel scrolling and following the newest line landed with R-42. Console input and Enter passed with virtual input on Win64 native and SDL. Physical keyboard and scrolling checks remain. |
 | R-17 | 3D Game Architecture Probe | design | ~5% | Seam-ordered probe plan exists (`Work/R-17_probe_plan_seam_ordered.md`): realistic multiplicity, several cameras/passes/materials, inline baseline, written abstraction verdicts. Racing findings are input, not acceptance |
 | R-18 | Debug Draw Primitives (3D Gizmos) | in-progress | ~95% | `Apus.Engine.DebugDraw` with solid + line sets, `materialColor` tint, MeshLab showcase and NormalMap port committed and author-verified; demos build on Linux CI. Left: Delphi compile check. Follow-ups: unit-global GPU-mesh cache/session lifetime, multi-window and context recreation |
 | R-19 | Mesh Representation Unification & Rework | done | 100% | — |
@@ -147,9 +147,10 @@ Two tiers, not a version ladder:
 - Remaining:
   - [ ] Window placement and fullscreen behavior validated on multiple monitors.
   - [ ] Runtime DPI change triggers correct viewport/UI scaling without restart.
-  - [x] Style caches safe for window render threads (2026-11-01): the fill cache (`Apus.Engine.Style`) and the `url()`/unsupported image lists (`Apus.Engine.DefaultStyle`) are guarded by leaf locks, `transpBgnd`/`blendModeChanged` are per render thread. Left: the shared hint render target `hintImage` and the lazy `tickImage` in DefaultStyle; style catalog/token changes during rendering.
+  - [x] Style caches safe for window render threads (2026-11-01): the fill cache (`Apus.Engine.Style`) and the `url()`/unsupported image lists (`Apus.Engine.DefaultStyle`) are guarded by leaf locks, `transpBgnd`/`blendModeChanged` are per render thread. Hints now draw directly on the canvas (`0896ec62`). Left: the lazy `tickImage` in DefaultStyle and style catalog/token changes during rendering.
   - [x] Isolate mutable GL programs per render context (2026-11-30, `acc51da1`). `TestWindowSceneShow` checks that the main and secondary windows use distinct shape programs.
-  - Known open bug: main-window debug overlay refresh incorrect in multi-window mode (secondary updates fine).
+  - WindowLab on Win64 FPC (2026-12-26): three cycles of opening two tool windows together, updating both counters and closing each window passed on native Windows and SDL. The earlier hang and lock timeout did not recur.
+  - The debug overlay follows the last activated window (`c5ae624e`). FPS was visible on the main window after closing the tools. Verify refresh when switching focus back while a tool remains open.
 - Plan: `Work/R-02_multiwindow_plan.md`
 
 ### [R-03] Native AEM Pipeline + Blender Export
@@ -332,8 +333,8 @@ Two tiers, not a version ladder:
 - Done: Console.pas dissolved; ConsoleScene owns log buffer; two-tier filter, timestamp toggle, `clear`/`loglevel`, Ctrl+C clipboard, DPI-scaled font, per-source colors. Merged to master.
 - Scroll rework: R-42 restored wheel scrolling. The console follows new lines when at the bottom and computes the end position from the rendered viewport height (`e0ea2e1f`).
 - Remaining:
-  - [ ] SDL: editbox Enter key
-  - [ ] Build-GUI-mode: window title-bar DPI; editbox Enter
+  - [ ] SDL: verify Enter on a physical keyboard. The virtual keyboard submitted `clear` on Win64 (2026-12-26).
+  - [ ] GUI build: verify title-bar scaling across monitors and physical Enter. The Win64 FPC GUI build submitted `clear` with virtual input at 192 DPI.
 - Plan: `Work/R-16_console_modernization.md`
 
 ### [R-17] 3D Game Architecture Probe (Skeleton-First)
