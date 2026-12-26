@@ -83,11 +83,11 @@ Import this unit at the call site for the helpers. `String8` uses one-based byte
 | Scope | Operations | Usage |
 |---|---|---|
 | `UTF8` | `IsValid`, `HasBOM`, `CharCount`, `Decode`, `Encode`, `ToWide`, `FromWide`, `ToUpper`, `ToLower`, `Format` | `Decode` yields `String32`. `CharCount` counts code points, which can differ from both bytes and displayed glyphs. |
-| `String8Helper` search | `Length`, `IsEmpty`, `AnsiCharAt`, `LastAnsiChar`, `Substr`, `Left`, `Right`, `IndexOf`, `LastIndexOf`, `Contains`, `StartsWith`, `EndsWith`, `Compare`, `Same`, `CountChar` | `IndexOf` returns zero on a miss. Its case-insensitive search folds ASCII. |
+| `String8Helper` search | `Length`, `IsEmpty`, `AnsiCharAt`, `LastAnsiChar`, `Substr`, `Left`, `Right`, `IndexOf`, `LastIndexOf`, `Contains`, `StartsWith`, `EndsWith`, `Compare`, `Same`, `CountChar` | `IndexOf` returns zero on a miss or an empty pattern. Its case-insensitive search folds ASCII. |
 | Editing | `ToUpper`, `ToLower`, `Trim`, `TrimLeft`, `TrimRight`, `PadLeft`, `PadRight`, `Insert`, `Remove`, `Replace`, `ReplaceAll`, `Append`, `Reverse`, `Duplicate`, `Printable`, `Extract` | For arbitrary Unicode boundaries decode first. |
 | Fields and escapes | `Split`, `SplitLines`, `SplitOutsideQuotes`, `SplitEscaped`, `Join`, `Quote`, `Unquote`, `Escape`, `Unescape`, `UrlEncode`, `UrlDecode`, `HtmlEscape`, `HtmlUnescape` | `SplitOutsideQuotes` keeps the quotes and spaces. `SplitEscaped` consumes escape characters. |
 | Numeric helpers | `ToInteger`, `ToInt64`, `ToDouble`, `ToBoolean` | See [Conv](#apusconv) for defaults, formatting and wire encodings. |
-| `String32Helper` | `CharAt`, `TryAnsiChar`, `AnsiChar`, `FirstChar`, `LastChar`, `Substring`, `Equals` and search, trim, split and case operations | `IndexOf` returns -1 on a miss. Zero is a valid match here. |
+| `String32Helper` | `CharAt`, `TryAnsiChar`, `AnsiChar`, `FirstChar`, `LastChar`, `Substring`, `Equals` and search, trim, split and case operations | `IndexOf` returns -1 on a miss or an empty pattern. Zero is a valid match here. |
 | `Strings8Helper`, `Strings32Helper` | `Length`, `IsEmpty`, `IndexOf`, `Contains`, `Add`, `Insert`, `Delete`, `Remove`, `Clear`, `Join` | `Strings8Helper` also has `JoinEscaped` and `Sort`. |
 | `TStringsReader` | `NextInt`, `NextStr`, `Empty`, `Int` | Assign `values` and start `index` at zero. `Int(idx)` leaves the cursor in place. |
 | Free functions | `Str8`, `Str16`, `Str32`, `FastHash`, `StrHash`, `VarRecToStr` | Convert at API boundaries. Keep equality rules consistent with hashing. |
@@ -253,7 +253,7 @@ Unfinished codec. `CreateAlphabetB` and `CreateAlphabetForBytes` deal with byte 
 | Vector variants | `TVec2.RandomInCircle`, `DivBy`, `Invert`, `Add`, `Multiply`, `TVec2d.AngleDiff`, `IsEqual`, `LexCompare`, `Between`, `FromAngle`, `Wrap`, `ClockwiseAngleTo` | `AngleDiff` takes the short turn across the angle wrap. |
 | Cubic curves on `TVec2d` | `Bezier`, `BezierDerivative`, `BezierDerivative2`, `TryBezierCurvature` | Use the first derivative for the tangent. Check for a degenerate tangent before using curvature. |
 | `TLine2`, `TSegment2` | `Segment2`, `Init`, `Intersect`, `Deviation`, `ProjectPoint`, `ClosestPoint`, `Distance2`, `PointInTriangle`, `IsDegenerate` | `ProjectPoint` extends beyond the endpoints. `ClosestPoint` clamps to the segment. Inspect `TStatus` before using intersection coordinates. |
-| `TRect2` | `Rect2`, `Init`, `InitWH`, `Width`, `Height`, `Contains`, `IntersectRect`, `OrderRect`, `MoveBy`, `Include`, `Round`, `Rounded`, `Transform`, `IsEmpty`, `Center`, `GetIntRect` | Use `InitWH` when the last two values are dimensions. |
+| `TRect2` | `Rect2`, `Init`, `InitWH`, `Width`, `Height`, `Contains`, `ContainsInclusive`, `IntersectRect`, `OrderRect`, `MoveBy`, `Include`, `Round`, `Rounded`, `Transform`, `IsEmpty`, `Center`, `GetIntRect` | `Contains` excludes the right and bottom edges. `ContainsInclusive` includes all points accumulated with `Include`. |
 | Matrices | `TMat2d`, `TMat32d`, `Rotation`, `Translation`, `Scale`, `Transpose`, `Transposed`, `Inverted`, `Determinant`, `Items` | `TMat2` and `TMat32` are single-precision arrays. `ToSingle32` converts an affine transform for `MultPnts`. |
 | Polygons | `Triangulate`, `trgIndices` | Output is thread-local and reused. Copy the indices before triangulating another polygon. Input winding is retained. Self-intersections have unspecified coverage. |
 
@@ -307,7 +307,7 @@ The `Color` namespace operates on packed ARGB. `TARGBColor` exposes the channels
 - Adjust — `Add`, `Sub`, `Mult`, `Brighten`, `ScaleRGB`, `Contrast`, `Scale`, `SetAlpha`. `Scale` changes alpha. `ScaleRGB` keeps alpha.
 - Interpolate — `Mix` and three-argument `Blend` go from the first color to the second. Zero selects the first. The second is at **256** for an integer weight or **1.0** for a floating weight. The literal `1` advances only 1/256 of the way. Weights outside the range select the nearest endpoint.
 - Transparency — `Mix` interpolates ARGB channels independently. Weighted `Blend` accounts for alpha, so a fade to transparent black retains the visible hue. Two-argument `Blend(background,foreground)` composites the foreground over the background.
-- Four samples — `BilinearBlend` currently delegates to `BilinearMix`. The free `BilinearMix` takes a pointer to four colors. `BilinearMixF` interpolates scalar values.
+- Four samples — `BilinearMix` interpolates four independent channels. `BilinearBlend` weights RGB by alpha. Supply the top row first, then the bottom row, each from left to right. The free `BilinearMix` takes a pointer to four colors. `BilinearMixF` interpolates scalar values.
 - Color space — `SRGBToLinear`, `LinearToSRGB`, `ToLinear`, `FromLinear`. Convert authored sRGB colors before passing them to a linear material. Alpha stays linear.
 
 ### Apus.Images
@@ -337,7 +337,7 @@ The `Color` namespace operates on packed ARGB. `TARGBColor` exposes the channels
 
 [Apus.FastGFX.pas](Apus.FastGFX.pas) · [Pixel access](manual/images.md#access-pixels-safely) · [Systems](#systems)
 
-- Set the software destination with `SetRenderTarget` and `ClearRenderTarget`. `GetPixel` clamps coordinates, `PutPixel` overwrites and `DrawPixel` blends. `DrawPixelAA`, `SmoothLine`, `Arc`, `Circle`, `FillCircle`, `PieSlice` and `DrawPolyline` use the active destination. `FillPolygon` is a stub.
+- Set the software destination with `SetRenderTarget` and `ClearRenderTarget`. `GetPixel` clamps coordinates, `PutPixel` overwrites and `DrawPixel` blends. `DrawPixelAA`, `SmoothLine`, `Arc`, `Circle`, `FillCircle`, `PieSlice` and `DrawPolyline` use the active destination. `FillPolygon` raises an unsupported-operation error.
 - Explicit buffers — `HLine32`, `HLine16`, `VLine32`, `VLine16`, `SimpleLine32`, `SimpleLine16`, `SimpleLine32A`, `SimpleLine16A`, `GetPixelAddr`, `GetPixelAddr8`, `CropImage`, `CopyRect`, `CopyRectEx`, `CopyRect8`, `CopyRect8Ex`, `FillRect`, `DrawRect`, `FillUsingAlpha`, `BlendUsingAlpha`. `TransitionRect` raises an unsupported-operation error.
 - Resampling — `SimpleDraw`, `SimpleDrawEx`, `StretchDraw`, `StretchDraw1`, `StretchDraw2`, `DownSample2X`, `DownSample2X8`. The last two take source dimensions. `StretchDraw1` aligns the first and last samples.
 - Format conversion — `TARGBPixel`, `TColorConv` and `TBlenderFunc` define callbacks. For conversion by format enum see [Images](#apusimages).
@@ -360,7 +360,7 @@ The `Color` namespace operates on packed ARGB. `TARGBColor` exposes the channels
 
 [Apus.Regions.pas](Apus.Regions.pas) · [Pixel access](manual/images.md#access-pixels-safely) · [Systems](#systems)
 
-`TRegion.TestPoint` is the common hit query. `TBitmapRegion.CreateFromImage` takes ARGB or ABGR pixels. An alpha value must **exceed** the threshold. Pass normalized coordinates in [0, 1) to `TestPoint`. `LoadFromBMP` is the file constructor. `TBasicRegion.Create` builds a rectangle and `Invert` flips coverage. `TBasicRegion.CreateFrom` and `TRectRegion` (`IncludeRect`, `ExcludeRect`) are incomplete.
+`TRegion.TestPoint` is the common hit query. `TBitmapRegion.CreateFromImage` takes ARGB or ABGR pixels. An alpha value must **exceed** the threshold. Pass normalized coordinates in [0, 1) to `TestPoint`. `LoadFromBMP` is the file constructor. `TBasicRegion.Create` builds a filled rectangle. Both basic and bitmap regions support `Invert`. `TBasicRegion.CreateFrom` and `TRectRegion` (`IncludeRect`, `ExcludeRect`) raise `EError`.
 
 ## Fonts and glyphs
 

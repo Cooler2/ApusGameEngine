@@ -4,6 +4,31 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## Buffer, file and value handling (2026-12-26)
+
+- `TBuffer.CreateFrom(String8)` borrows the original bytes on both compilers.
+  Keep the source variable alive and unchanged for the lifetime of the view.
+  `TBitStream.SetBit` updates an existing bit. Use `Put` to extend the stream.
+  Out-of-range transfers raise `EBufferOverrun`.
+- `Files.Save(name,view)` now writes the whole `TBuffer`. Use a slice to
+  limit the range. Complete file and block operations retry short transfers.
+  A stalled write raises an error and `CopyFile` reports failure.
+- Construct a list with `list:=TNameValueList.Init(...)`. Use `list.Load(...)`
+  to replace its contents in place. Item separators are literal strings.
+  Separators must be nonempty. `Conv.ToBool` accepts `on` in any letter case.
+  In CTL2, supplying a fallback preserves integer/string conversions.
+- `IndexOf`, `LastIndexOf` and `Contains` treat an empty pattern as a miss
+  for both `String8` and `String32`, including case-insensitive searches.
+- `TRect2.Include` ignores empty rectangles. `Contains` retains its half-open
+  edges. Use `ContainsInclusive` to check the extreme points of a bounding box.
+- `Color.BilinearMix` now matches `BilinearMix(PCardinal,...)`.
+  `Color.BilinearBlend` weights RGB by alpha. This changes `DownSample2X`
+  at transparent edges.
+- `TRawImage` rejects unsupported scalar pixel access. Use `GetPixelAddress`
+  for wide, byte-aligned pixels. `Clear` also fills 8-, 16- and 24-bit rows.
+  `FillPolygon`, `TRectRegion` and `TBasicRegion.CreateFrom` now report
+  unsupported operations in release builds.
+
 ## Publics: tuning descriptions, Tweaker globals removed (2026-12-09)
 
 - New: a tuning description of a published variable (`TVarInfo`: group, caption, hint,
