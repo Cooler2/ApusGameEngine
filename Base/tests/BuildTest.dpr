@@ -45,16 +45,19 @@ uses
   Apus.GfxFilters,
   Apus.Regions,
   Apus.WorkPool,
+  Apus.Compress,
   Apus.Huffman,
 
   // Level 6: Network and files
   Apus.ControlFiles,
+  Apus.Config,
   Apus.TCP,
 
   // Level 7: High-level network
   Apus.HttpRequests,
   Apus.HttpServer,
   Apus.WebSocket,
+  Apus.WSClient,
   Apus.GfxFormats,
 
   // Level 8: Text and data

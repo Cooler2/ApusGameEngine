@@ -41,6 +41,9 @@ if "%1"=="" (
   if not exist "%~1.dpr" set TEST=Test%~1
 )
 
+REM BuildTest links the FreeType bindings for both platforms.
+if /I "%TEST%"=="BuildTest" set "PATH=%~dp0..\..\bin64;%~dp0..\..\bin;%PATH%"
+
 REM Delete old results and stale .ppu/.o from Base/ (left by IDE)
 del /q %LOG64% 2>nul
 del /q %LOG32% 2>nul
