@@ -125,12 +125,17 @@ log.txt
 # Publish the companion project and the images captured from it.
 # Keep local outlines, working drafts and compiler output out of the manual.
 !/manual/using_the_engine.md
-!/manual/first_scene.md
+!/manual/application.md
 !/manual/drawing.md
 !/manual/scenes.md
-!/manual/dialog.md
+!/manual/ui.md
 !/manual/postcard/
 /manual/postcard/*
+!/manual/postcard/README.md
+!/manual/postcard/first_scene.md
+!/manual/postcard/drawing.md
+!/manual/postcard/scenes.md
+!/manual/postcard/dialog.md
 !/manual/postcard/Postcard.dpr
 !/manual/postcard/PostcardApp.pas
 !/manual/postcard/day.png

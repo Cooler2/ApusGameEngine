@@ -2,10 +2,10 @@
 
 [Apus Engine manual](README.md) · Part III · [Previous](ui_color_picker.md) · [Next](ui_textfx_style.md)
 
-In [Drawing the lake](drawing.md), `FillGradRect` blends two colors from
-the top of the sky to the horizon. For a third band of color, a diagonal
-gradient or a fill that follows a rounded edge, pass a `TFill` to the
-drawing call. Widget styles can use the same gradients.
+Use `draw.FillGradRect` for a two-color horizontal or vertical gradient.
+For more colors, an arbitrary direction or a fill that follows a rounded
+edge, pass a `TFill` to the drawing call. Widget styles can use the same
+gradients. See [2D drawing](drawing.md) for coordinate and color conventions.
 
 ## The fill: `TFill`
 

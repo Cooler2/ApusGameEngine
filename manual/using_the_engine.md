@@ -1,54 +1,75 @@
 # Using Apus Engine
 
-[Manual contents](README.md) · [Units by task](#2-units-and-examples) · [Troubleshooting](#4-when-something-goes-wrong)
-
-## Your first scene
-
-If you are starting from scratch, follow [Your first scene](first_scene.md).
-It takes you from two Pascal files to a running window. The next chapters
-turn it into a [postcard editor](postcard/PostcardApp.pas) with a preview
-and a modal dialog. For an empty project with IDE files, copy
-[ProjectTemplate](../demo/1-start/ProjectTemplate/README.md).
+[Project fit and reuse](README.md) · [API by task](#2-units-and-examples) · [Ownership and input](#3-names-ownership-and-input) · [Troubleshooting](#4-when-something-goes-wrong)
 
 ## 1. Finding your way around the code
 
-The easiest way to find an unfamiliar API is to follow a working example
-back to its declaration. In [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas),
-find `draw.Centered`. [Apus.Engine.API](../Apus.Engine.API.pas) declares
-`draw` and its drawing interface. [Apus.Engine.Draw](../Apus.Engine.Draw.pas)
-implements the operation. Start at the interface for argument types and
-overloads. Go to the implementation when you need to trace a draw call.
+For a new interactive application, start with [ProjectTemplate](../demo/1-start/ProjectTemplate/README.md)
+and [Application, runtime and windows](application.md). To add a feature
+to an existing project, find the relevant call below in the checkout
+your project builds against. Each unit link opens its Pascal source.
 
-The [Base library](../Base/README.md) sits underneath these units. Its file,
-string, geometry and network code can also run in a program with no window.
-For example, the [WebSocket server](websocket_server.md) needs no graphics
-context. For smaller examples of individual APIs, look in
-[Base/tests](../Base/tests/) and [tests](../tests/).
+For example, [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas)
+calls `draw.Centered`. [Apus.Engine.API](../Apus.Engine.API.pas) declares
+`draw` and its interface. Check the overloads there for argument order
+and defaults. [Apus.Engine.Draw](../Apus.Engine.Draw.pas) implements the
+operation. Check the calling scene to see when it acquires the texture,
+where it draws and when it releases the reference.
+
+For a program with its own event loop, start with [standalone units](README.md#what-can-i-use-separately).
+The [console example](application.md#using-selected-units) shows how to
+identify dependencies and test a small subset independently.
 
 ## 2. Units and examples
 
-| Task | Units | Look at |
-|---|---|---|
-| Application skeleton, scenes | `Apus.Engine.GameApp` (`TGameApplication`), `Apus.Engine.Scene`, `Apus.Engine.UIScene` | [ProjectTemplate](../demo/1-start/ProjectTemplate), [HelloEngine](../demo/1-start/HelloEngine), [Scenes](../demo/2-features/Scenes) |
-| Global drawing objects | `Apus.Engine.API`: `game`, `gfx`, `draw`, `txt`, `shader`, `transform` | [Application lifecycle](ch18_application_lifecycle.md) |
-| UI elements and widgets | `Apus.Engine.UITypes` (`TUIElement`), `Apus.Engine.UIWidgets` (button, combo, scrollbar, edit box...), `Apus.Engine.UILayout` | [UILab](../demo/2-features/UILab), [WindowLab](../demo/2-features/WindowLab), [StyleDemo](../demo/2-features/StyleDemo) |
-| A custom-drawn UI element in the stock look | `Apus.Engine.DefaultStyle`: `DrawElementBox`, `ResolveUITextStyle`, `WriteUIText`; text alignment `TTextAlignment` is in `Apus.Engine.Types` | [Text and DPI](text_and_dpi.md) (custom drawers) |
-| Commands shared by menus, toolbar buttons and shortcuts (Undo, Save...) | `Apus.Engine.Actions` (`TUIAction`), `TGameScene.AddAction`/`UpdateActions`, `TUIPopupMenu.Add(action)`, `TUIButton.action` | [UI actions](ui_actions.md), [UILab](../demo/2-features/UILab) (Menus / actions) |
-| Keyboard, mouse, controllers and gamepad navigation | `Apus.Engine.Keys`, `Apus.Engine.Window`, `Apus.Engine.Controller`, `TGameBase.DPadCustomPoint` | [InputDemo](../demo/2-features/InputDemo) (SDL backend for controllers) |
-| Messages to the user (result, refusal, error) | `Apus.Engine.Notifications`: `ShowToast(text, kind)` | |
-| Text and fonts | `Apus.Engine.TextDraw` (`txt`) | [TextDemo](../demo/2-features/TextDemo), [Text and DPI](text_and_dpi.md) |
-| 2D primitives, gradients | `Apus.Engine.Draw` (`draw`) | [Draw2D](../demo/2-features/Draw2D), [Gradient fills](gradient_fills.md) |
-| Images, textures, sampling | `Apus.Engine.Resources` (`TTexture`, `LoadImage` flags) | [AdvTex](../demo/3-advanced/AdvTex), [Images and textures](ch21_resource_system.md) |
-| Custom shaders | `shader` (`IShader.Build`, `UseCustom`), `Apus.Engine.ShadersGL` | [NormalMap](../demo/3-advanced/NormalMap), [ShadowMap](../demo/3-advanced/ShadowMap) |
-| Meshes, procedural shapes, OBJ | `Apus.Engine.Mesh`, `Apus.Engine.GpuMesh`, `Apus.Engine.MeshShapes`, `Apus.Engine.OBJLoader` | [MeshLab](../demo/2-features/MeshLab), [Simple3D](../demo/1-start/Simple3D) |
-| Debug lines and gizmos in 3D | `Apus.Engine.DebugDraw` | [MeshLab](../demo/2-features/MeshLab) |
-| Sound (opt-in, `-dSDLMIX`) | `Apus.Engine.Sound`, `Apus.Engine.SoundSDL` | [SoundDemo](../demo/2-features/SoundDemo) |
-| Config / experiment description | `Apus.Config` | [Configuration](config_files.md) |
-| Any file access | `Apus.Files`: `Files.Exists`, `Files.LoadAsBytes`, `Files.Save`... | |
-| Application folders | `Apus.Core`: `BaseDir` (read-only resources; the `.app` Resources on macOS), `AppDataDir`, `LogDir`, `TempDir` | |
-| Numbers in files, independent of the locale | `Apus.Conv`: `Conv.ToStr(v, maxDec, minDec, '.')`, `Conv.ToFloat` | |
-| Command-line `name=value` parameters | `Apus.Utils`: `GetParam` | |
-| Automated GUI tests | `Apus.Engine.RobotAPI` | [Robot API](../robot_api_protocol.md) |
+### Application and input
+
+| Task | Entry point | Source | Example or guide |
+|---|---|---|---|
+| Set up the application and canvas | `TGameApplication.SetupApplication`, `CreateScenes` | [Apus.Engine.GameApp](../Apus.Engine.GameApp.pas) | [ProjectTemplate](../demo/1-start/ProjectTemplate/ProjectTemplateApp.pas) |
+| Find the runtime and drawing interfaces | `game`, `gfx`, `draw`, `txt`, `shader`, `transform` | [Apus.Engine.API](../Apus.Engine.API.pas) | [Application lifecycle](ch18_application_lifecycle.md) |
+| Add a window or dispatch work to it | `game.AddWindow`, `TWindow.Lock`, `QueueCall` | [Apus.Engine.API](../Apus.Engine.API.pas), [Apus.Engine.Window](../Apus.Engine.Window.pas) | [WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas) |
+| Schedule updates, switch screens or open a dialog | `TGameScene.Process`, `game.SwitchToScene`, `ShowWindowScene` | [Apus.Engine.Scene](../Apus.Engine.Scene.pas), [Apus.Engine.UIScene](../Apus.Engine.UIScene.pas), [Apus.Engine.SceneEffects](../Apus.Engine.SceneEffects.pas) | [Scenes](../demo/2-features/Scenes/Scenes.dpr), [layer selection](scenes.md#choosing-a-layer) |
+| Interpolate a value over time | `TTweening` | [Apus.Tweenings](../Base/Apus.Tweenings.pas) | [Tweenings](../demo/2-features/Tweenings/TweeningsApp.pas) |
+| Read keys, pointers and gamepads | `onKeyDown`, `controllers`, `TGameBase.DPadCustomPoint` | [Apus.Engine.Keys](../Apus.Engine.Keys.pas), [Apus.Engine.Window](../Apus.Engine.Window.pas), [Apus.Engine.Controller](../Apus.Engine.Controller.pas) | [InputDemo](../demo/2-features/InputDemo/InputDemoApp.pas) (SDL for controllers), [TouchDemo](../demo/2-features/TouchDemo/TouchDemoApp.pas) |
+| Play samples or stream audio | `PlayMedia`, `PlayStream`, `SetVolume` | [Apus.Engine.Sound](../Apus.Engine.Sound.pas), [Apus.Engine.SoundSDL](../Apus.Engine.SoundSDL.pas) | [SoundDemo](../demo/2-features/SoundDemo/SoundDemoApp.pas) (`-dSDLMIX`) |
+| Exchange game messages over HTTP | `TGameServer`, `Connect`, `SendData` | [Apus.Engine.HttpGameServer](../Apus.Engine.HttpGameServer.pas), [Apus.Engine.HttpGameClient](../Apus.Engine.HttpGameClient.pas) | [Server](../demo/2-features/Networking/NetServerScene.pas), [client](../demo/2-features/Networking/NetClientScene.pas) |
+
+### Widgets and debugging
+
+| Task | Entry point | Source | Example or guide |
+|---|---|---|---|
+| Create and arrange controls | `TUIElement`, `TUIButton`, `TRowLayout`, `TGridLayout` | [Apus.Engine.UI](../Apus.Engine.UI.pas), [Apus.Engine.UITypes](../Apus.Engine.UITypes.pas), [Apus.Engine.UIWidgets](../Apus.Engine.UIWidgets.pas), [Apus.Engine.UILayout](../Apus.Engine.UILayout.pas) | [UILab](../demo/2-features/UILab/UILabApp.pas), [layout](ui.md#layout) |
+| Share a command across menus, buttons and shortcuts | `TUIAction`, `TGameScene.AddAction`, `UpdateActions` | [Apus.Engine.Actions](../Apus.Engine.Actions.pas), [Apus.Engine.Scene](../Apus.Engine.Scene.pas) | [UI actions](ui_actions.md) |
+| Choose a palette or style an element | `ApplyTheme`, `element.style.SetAttr` | [Apus.Engine.Style](../Apus.Engine.Style.pas) | [StyleDemo](../demo/2-features/StyleDemo/StyleDemoApp.pas), [theme keys](#standard-widget-themes) |
+| Draw a custom control in the stock style | `DrawElementBox`, `ResolveUITextStyle`, `WriteUIText`, `TTextAlignment` | [Apus.Engine.DefaultStyle](../Apus.Engine.DefaultStyle.pas), [Apus.Engine.Types](../Apus.Engine.Types.pas) | [Text and DPI](text_and_dpi.md) |
+| Display a temporary message | `ShowToast(text,kind)` | [Apus.Engine.Notifications](../Apus.Engine.Notifications.pas) | [Startup warnings](../Apus.Engine.GameApp.pas) |
+| Inspect controls and tune values at runtime | `Ctrl+Shift+I`, `TTunerWindow` | [Apus.Engine.UIInspector](../Apus.Engine.UIInspector.pas), [Apus.Engine.Tuner](../Apus.Engine.Tuner.pas) | [Tuner test](../tests/TestTuner.dpr) |
+| Drive a running UI from a test | `ui.tree`, `ui.element` | [Apus.Engine.RobotAPI](../Apus.Engine.RobotAPI.pas) | [Robot API](../robot_api_protocol.md) |
+
+### Graphics and assets
+
+| Task | Entry point | Source | Example or guide |
+|---|---|---|---|
+| Draw sprites, primitives and gradients | `draw.Centered`, `draw.FillRect` | [Apus.Engine.API](../Apus.Engine.API.pas), [Apus.Engine.Draw](../Apus.Engine.Draw.pas) | [Draw2D](../demo/2-features/Draw2D/Draw2DApp.pas), [gradients](gradient_fills.md) |
+| Measure and draw text | `txt.Width`, `txt.Write` | [Apus.Engine.TextDraw](../Apus.Engine.TextDraw.pas) | [TextDemo](../demo/2-features/TextDemo/TextDemoApp.pas), [text and DPI](text_and_dpi.md) |
+| Load, share and sample images | `LoadImage`, `TTexture`, `FreeImage` | [Apus.Engine.API](../Apus.Engine.API.pas), [Apus.Engine.ImageTools](../Apus.Engine.ImageTools.pas), [Apus.Engine.Resources](../Apus.Engine.Resources.pas) | [AdvTex](../demo/3-advanced/AdvTex/AdvTexApp.pas), [texture lifetime](ch21_resource_system.md) |
+| Load an image in the background | `RequestImage`, `IImageRequest.TakeTexture` | [Apus.Engine.ImgLoadQueue](../Apus.Engine.ImgLoadQueue.pas) | [Frame responsiveness](drawing.md#keep-the-frame-responsive) |
+| Draw into a texture | `gfx.BeginPaint`, `gfx.EndPaint` | [Apus.Engine.API](../Apus.Engine.API.pas) | [Scaled canvas](#offscreen-rendering-on-a-scaled-canvas) |
+| Build, import and display geometry | `TMesh`, `ParseMeshOBJ`, `TGpuMesh` | [Apus.Engine.Mesh](../Apus.Engine.Mesh.pas), [Apus.Engine.MeshShapes](../Apus.Engine.MeshShapes.pas), [Apus.Engine.OBJLoader](../Apus.Engine.OBJLoader.pas), [Apus.Engine.GpuMesh](../Apus.Engine.GpuMesh.pas) | [Simple3D](../demo/1-start/Simple3D/Simple3DApp.pas), [MeshLab](../demo/2-features/MeshLab/MeshLabApp.pas) |
+| Load an AEM model with materials | `TModelAsset.LoadAEM`, `TModelStockMaterials` | [Apus.Engine.Model](../Apus.Engine.Model.pas) | [ModelMaterials](../demo/2-features/ModelMaterials/ModelMaterialsApp.pas), [materials](model_materials.md) |
+| Draw debug shapes in 3D | `SetupRender`, `Axes`, `Flush` | [Apus.Engine.DebugDraw](../Apus.Engine.DebugDraw.pas) | [MeshLab](../demo/2-features/MeshLab/MeshLabApp.pas) |
+| Use a custom shader | `IShader.Build`, `shader.UseCustom` | [Apus.Engine.API](../Apus.Engine.API.pas), [Apus.Engine.ShadersGL](../Apus.Engine.ShadersGL.pas) | [NormalMap](../demo/3-advanced/NormalMap/NormalMapApp.pas), [ShadowMap](../demo/3-advanced/ShadowMap/ShadowMapApp.pas) |
+
+### Files and settings
+
+| Task | Entry point | Source | Example or guide |
+|---|---|---|---|
+| Read and write typed settings | `TConfig` | [Apus.Config](../Base/Apus.Config.pas) | [Configuration](config_files.md), [tests](../Base/tests/TestConfig.dpr) |
+| Read assets through file providers | `Files.Exists`, `Files.LoadAsBytes`, `Files.Save` | [Apus.Files](../Base/Apus.Files.pas) | [File tests](../Base/tests/TestFiles.dpr) |
+| Locate bundled resources and writable folders | `BaseDir`, `AppDataDir`, `LogDir`, `TempDir` | [Apus.Core](../Base/Apus.Core.pas) | [Application bundles](../platform/BUILDING_BUNDLES.md) |
+| Store numbers independently of locale | `Conv.ToStr(v,maxDec,minDec,'.')`, `Conv.ToFloat` | [Apus.Conv](../Base/Apus.Conv.pas) | [Conversion tests](../Base/tests/TestConv.dpr) |
+| Read a `name=value` command-line option | `GetParam` | [Apus.Utils](../Base/Apus.Utils.pas) | [Application startup](../Apus.Engine.GameApp.pas) |
 
 ### Standard widget themes
 
@@ -74,31 +95,32 @@ when omitted from an application theme.
 
 ## 3. Names, ownership and input
 
-- **UI element names are identifiers.** Letters, digits, `_` and `\`; no spaces, no
-  leading digit. Names live in a per-class registry: a second live element with the same
-  name raises `Duplicate object name`. A name starting with `_` is neither registered nor
-  published, so it need not be unique - use it for elements you create dynamically.
-  Do not build names from captions ("View & Light" is not a valid name).
-- **Who owns a UI subtree.** Freeing an element frees its children; free it in the
-  window's thread, from other threads call `Remove`. If you keep a plain
-  object that wraps a panel, its destructor must free the panel's root element, otherwise
-  rebuilding the panel fails on the old names that are still in the tree.
-- **Two opposite key-handler conventions.** `TUIElement.onKey` returns **false** when it
-  consumed the key; `TGameScene.onKeyDown/onKeyUp` return **true** when they consumed it.
-  Routing order: the focused element (after its ancestors' `onDescendantKey` filters) →
-  UI hotkeys → scene actions and hotkeys (`RegisterHotKey`) → `onKeyDown`. A key the focused element
-  consumes never reaches the scene.
+- **Names.** Use letters, digits, `_` and `\`. Avoid spaces and leading
+  digits. A duplicate live name in the same class registry raises
+  `Duplicate object name`. A leading `_` skips registration and publication.
+  Keep captions separate from identifiers.
+- **UI lifetime.** Freeing a parent frees its descendants. Free a panel's
+  root in its window thread before rebuilding it with the same names.
+  Use `Remove` from another thread. See [ownership](ui.md#ownership-and-identity).
+- **Keyboard.** Return **false** from `TUIElement.onKey` to consume a key,
+  **true** from `TGameScene.onKeyDown` or `onKeyUp`. Check [routing order](ui.md#keyboard-routing)
+  if a shortcut fails while an editor has focus.
 - **Widget events.** Use `onClickMethod` for a button handler on an object.
   A slider calls `onChanging` as the value moves and `onChange` when the user
-  finishes a change. For named signals, see the [signal inventory](engine_signal_inventory.md).
-  Setting `curItem` or `curTag` on a combo box in code does not send `ONSELECT`.
-- **Threads.** GPU work only in the render thread of the window it belongs to. From a UI
-  handler or another thread, post the work with `window.QueueCall`. The `window` variable
-  is `nil` by default in a worker. `onClickAsync` supplies the clicked element's
-  window, but the worker still has no graphics context. See [thread roles](ch18_application_lifecycle.md#1-threads-and-their-roles).
-- **Files go through `Files`**, so packs and extra data roots see them. Third-party
-  loaders get data as a memory buffer, not a path.
-- **Resources are reference counted**: free what you loaded (`FreeImage`, `Free`).
+  finishes a change. Setting `curItem` or `curTag` on a combo box in code
+  does not send `ONSELECT`. See the [signal inventory](engine_signal_inventory.md).
+- **Threads.** GPU work belongs on the owning window's render thread.
+  A worker's thread-local `window` normally starts as `nil`. `onClickAsync`
+  supplies the clicked element's window but no graphics context. Use a
+  live window reference and check the result of `wnd.QueueCall`.
+  See [cross-thread access](application.md#which-window-am-i-working-with).
+- **Files.** Read resources through `Files` so packs and additional roots
+  participate in lookup. Pass a buffer to third-party decoders. Treat
+  `BaseDir` as read-only and use `AppDataDir` for writable settings.
+- **Assets.** Pair each acquired texture reference with `FreeImage`.
+  An alias to an existing reference adds no ownership. A `TMesh` returned
+  by `ParseMeshOBJ` belongs to the caller. Release it with `mesh.Free`.
+  See [images and textures](ch21_resource_system.md).
 
 ### Offscreen rendering on a scaled canvas
 

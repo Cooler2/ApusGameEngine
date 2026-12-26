@@ -1,105 +1,103 @@
 # Apus Engine 5 manual
 
-A button changes the light over a lake. Another opens a dialog where you can
-rename the place. Press **Preview** and the controls disappear, leaving the
-picture you made.
+Apus Engine is an Object Pascal library for games and graphical tools,
+built for Delphi and Free Pascal. It works particularly well when a
+project combines custom graphics with a complex interface. A strategy
+game can overlay a map with unit orders, menus and tooltips. A drawing
+tool can surround a zoomable canvas with palettes and property editors.
 
-![The Postcard editor with the lake in daylight and four controls](postcard/day.png)
+**How much of the engine do you need?**
 
-The first four chapters build this little application in Object Pascal.
-The engine draws everything from the mountains to the lettering. You can
-start with a checkout and a compiler, without preparing any artwork.
+- **A complete application.** You define screens, controls and behavior
+  in Pascal. The engine runs the windows and frame loop, routes input
+  and draws your scenes. Start with the [project comparison](#is-it-a-fit-for-my-project).
+- **One capability in an existing program.** Keep your own loop and UI.
+  You can parse models, process pixels or run a WebSocket server without
+  opening an engine window. See [what works separately](#what-can-i-use-separately).
 
-Already working on a project? Use the [guide to units and examples](using_the_engine.md#2-units-and-examples)
-or jump to the [reference section](#reference-and-other-ways-in).
+[API by task](using_the_engine.md#2-units-and-examples) · [Architecture](application.md) · [Contents](#contents) · [Build and run](../README.md#download-and-try-it)
 
-## Part I · Build a postcard
+## Is it a fit for my project?
 
-1. **[Your first scene](first_scene.md)**. Bring up a window, add two buttons
-   and follow a click from the input handler to the next frame.
-2. **[Drawing the lake](drawing.md)**. Choose a canvas, layer shapes and
-   gradients, and add text that stays centered when the window changes size.
-3. **[A second scene for preview](scenes.md)**. Share the picture between
-   screens and give each screen its own controls and keyboard shortcuts.
-4. **[Editing the place name](dialog.md)**. Put a modal dialog over the
-   editor and let the user accept or discard a change.
+| Project | What the engine provides | What to decide or supply yourself |
+|---|---|---|
+| A strategy game, board game or 2D game | Sprites, text, drawing primitives, transitions, layered dialogs and input. Try [Draw2D](../demo/2-features/Draw2D) and [Scenes](../demo/2-features/Scenes). | Keep game rules and saved state in your own model. Choose a fixed design resolution or a layout that uses extra space. |
+| An editor, simulator or visualization tool | A custom drawing surface with widgets, menus, actions, keyboard focus, themes and multiple windows. Try [UILab](../demo/2-features/UILab) and [WindowLab](../demo/2-features/WindowLab). | Widgets are drawn by the engine. If native VCL or LCL controls are essential, keep that UI and consider the data and geometry units below. |
+| A 3D viewer or a game with static environments | Procedural meshes, OBJ geometry, a Blender export path, materials, lighting, shadows and custom shaders. Inspect [MeshLab](../demo/2-features/MeshLab) and [ModelMaterials](../demo/2-features/ModelMaterials). | Check the asset pipeline with one of your models. The [static AEM workflow](aem_static_assets.md) covers geometry and materials. A rigged character also needs a skeleton and animation system. |
+| A port of an existing Pascal game | Keep your simulation in Pascal and draw sprites and text from its state. Start with [HelloEngine](../demo/1-start/HelloEngine). | Inventory asset formats, coordinate conventions and timing assumptions. Decide which parts of the old loop will become input handlers, simulation updates and drawing. |
+| A command-line tool, asset converter or network service | File access, configuration, geometry, image processing, worker pools, HTTP and WebSocket support. | Keep your own entry point, scheduling and shutdown. Choose units by dependency and the data they consume. |
 
-Each chapter ends with a working program. If you prefer to read the finished
-code first, open [Postcard.dpr](postcard/Postcard.dpr) and
-[PostcardApp.pas](postcard/PostcardApp.pas). With Free Pascal installed,
-run the following commands from the repository root. See the
-[installation instructions](../README.md) for platform dependencies.
+The standard widgets and scene transitions depend on the engine's window,
+input and rendering services. A `TUIButton` needs an engine UI tree.
+It cannot be dropped onto a Delphi or Lazarus form. A native application
+can still use the same file readers and geometry routines as a game.
 
-**Windows**
+The desktop renderer requires OpenGL 3.3 core. Mobile rendering uses
+OpenGL ES 3.0. Check the [platform build notes](../platform/README.md) and
+the [release notes](https://github.com/Cooler2/ApusGameEngine/releases)
+for the targets you intend to ship. For automated testing, the
+[Robot API](../robot_api_protocol.md) can drive a running application,
+inspect widgets and capture frames.
 
-```bat
-.\build.cmd manual\postcard\Postcard.dpr
-.\bin64\Postcard.exe
-```
+## What can I use separately?
 
-**Linux and macOS**
+A batch image converter can decode a bitmap, resize it and save the
+result using only Base. A game can use those same operations before
+creating a texture for the renderer.
 
-```sh
-./build.sh manual/postcard/Postcard.dpr
-./manual/postcard/Postcard
-```
+| Need | Reusable units | Working code |
+|---|---|---|
+| Vectors, intersections and transforms | [Apus.Geom2D](../Base/Apus.Geom2D.pas), [Apus.Geom3D](../Base/Apus.Geom3D.pas) | [Vector and geometry tests](../Base/tests/TestGeom2D.dpr) |
+| Files, data roots and typed settings | [Apus.Files](../Base/Apus.Files.pas), [Apus.Config](../Base/Apus.Config.pas) | [File providers](../Base/tests/TestFiles.dpr), [configuration](config_files.md) |
+| Pixels, image formats and filters | [Apus.Images](../Base/Apus.Images.pas), [Apus.GfxFormats](../Base/Apus.GfxFormats.pas), [Apus.GfxFilters](../Base/Apus.GfxFilters.pas) | [Formats](../Base/tests/TestGfxFormats.dpr), [filters](../Base/tests/TestGfxFilters.dpr) |
+| Events, interpolation and background jobs | [Apus.EventMan](../Base/Apus.EventMan.pas), [Apus.Tweenings](../Base/Apus.Tweenings.pas), [Apus.WorkPool](../Base/Apus.WorkPool.pas) | [Events](../Base/tests/TestEventMan.dpr), [tweening](../Base/tests/TestTweenings.dpr), [job scheduling](../Base/tests/TestWorkPool.dpr) |
+| HTTP or WebSocket connections | [Apus.HttpServer](../Base/Apus.HttpServer.pas), [Apus.WebSocket](../Base/Apus.WebSocket.pas), [Apus.WSClient](../Base/Apus.WSClient.pas) | [Server and client](websocket_server.md) |
+| Read or generate a triangle mesh without a display | [Apus.Engine.OBJLoader](../Apus.Engine.OBJLoader.pas), [Apus.Engine.Mesh](../Apus.Engine.Mesh.pas), [Apus.Engine.MeshShapes](../Apus.Engine.MeshShapes.pas) | [OBJ parsing](../tests/TestObjMesh.dpr), [procedural geometry](../tests/TestMeshShapes.dpr) |
 
-Click **Day / night**, choose **Edit name** and type a place. Enter accepts
-it and Escape cancels. In **Preview**, press Escape to return to the editor.
+`ParseMeshOBJ` returns a `TMesh` containing
+arrays of vertices and indices. A converter can inspect them, write its
+own format and free the mesh. It never needs a window. Displaying that
+mesh with `TGpuMesh` requires a graphics context.
 
-## Part II · How an application works
+See [Using selected units](application.md#using-selected-units) for search
+paths, dependencies and a small console program. For the full framework,
+run the [demo](../demo/demo_inventory.md) closest to your hardest
+requirement and try it with your own data before committing to a port.
 
-A scene combines objects with different lifetimes. Its controls can survive
-many visits. A texture can outlive the scene that first loaded
-it. A render target may need replacing as soon as the window changes size.
-The next chapters explain when to create, reuse and release each one.
+## Contents
 
-- [Application lifecycle](ch18_application_lifecycle.md) follows startup,
-  loading, the frame loop and shutdown across the control and render threads.
-- [Images and textures](ch21_resource_system.md) covers loading a sprite,
-  sharing it between scenes, and releasing or reloading it safely.
-- [Text size, DPI and font lifetime](text_and_dpi.md) explains why a caption
-  can look right on the canvas yet measure differently in a widget.
-- [Configuration files](config_files.md) shows how to store settings between
-  runs and supply defaults for a new installation.
+### Part I · Engine fundamentals
 
-## Part III · Building an interface
+1. [Application, runtime and windows](application.md) — who owns what, how to start a project and how to use selected units.
+2. [Scenes and updates](scenes.md) — how a window combines layers, dispatches updates and changes screens.
+3. [2D drawing](drawing.md) — canvases, coordinates, images, text and render targets.
+4. [UI and input](ui.md) — widget ownership, layout, focus, callbacks and commands.
 
-Postcard has one dialog and four editor buttons. As an application grows,
-the same command may appear on a menu, a toolbar and a keyboard shortcut.
-Start with [UILab](../demo/2-features/UILab) to explore the controls. Try
-the same control in different states in [StyleDemo](../demo/2-features/StyleDemo).
+### Part II · Application and resource lifetime
 
-- [UI actions](ui_actions.md) keeps a command and its enabled state together.
-- [Color picker](ui_color_picker.md) adds live previews and cancellation.
-- [Widget themes](using_the_engine.md#standard-widget-themes) and
-  [gradient fills](gradient_fills.md) describe how controls are painted.
-- [TextFX captions](ui_textfx_style.md) adds effects to labels and buttons.
+- [Application lifecycle](ch18_application_lifecycle.md) — startup, frame order, threads, surface changes and shutdown.
+- [Images and textures](ch21_resource_system.md) — sharing, ownership, loading and reloading.
+- [Text and DPI](text_and_dpi.md) — font selection, measurement and scale changes.
+- [Configuration files](config_files.md) — types, defaults and persistence.
 
-## Part IV · From meshes to a 3D scene
+### Part III · Interface design
 
-Run [Simple3D](../demo/1-start/Simple3D) to see a camera and objects in
-space. [MeshLab](../demo/2-features/MeshLab) lets you examine the vertices
-and faces that make up an object. From there you can build your own mesh
-or bring one in from Blender.
+- [UI actions](ui_actions.md) — a command shared by menus, buttons and shortcuts.
+- [Color picker](ui_color_picker.md) — live previews, accepting a change and cancelling it.
+- [Widget themes](using_the_engine.md#standard-widget-themes), [gradient fills](gradient_fills.md) and [TextFX captions](ui_textfx_style.md) — appearance and drawing.
 
-- [Static AEM models](aem_static_assets.md) follows a model from its Blender
-  collections to a drawable instance, including textures and levels of detail.
-- [Stock materials](model_materials.md) applies the same lighting and shadow
-  settings to procedural meshes and imported models.
-- [Sky and panoramas](Sky.md) places the scene in an environment and explains
-  how to render it from the current camera.
+### Part IV · 3D graphics
 
-## Reference and other ways in
+Start with [Simple3D](../demo/1-start/Simple3D) for camera setup and
+[MeshLab](../demo/2-features/MeshLab) for vertices, indices and mesh operations.
 
-For a command-line tool or server, you can use the [Base library](../Base/README.md)
-without opening a window. The [WebSocket server](websocket_server.md) guide
-starts with a small server and follows a connection through its lifetime.
+- [Static AEM models](aem_static_assets.md) — Blender export, textures and levels of detail.
+- [Stock materials](model_materials.md) — procedural meshes, imported models and shadows.
+- [Sky and panoramas](Sky.md) — environment rendering and camera setup.
 
-| If you need to… | Start here |
-|---|---|
-| Find the Pascal unit for a task | [Using Apus Engine](using_the_engine.md) |
-| Look up a command or notification | [Engine signals](engine_signal_inventory.md) |
-| Try a feature in isolation | [Demo inventory](../demo/demo_inventory.md) |
-| Inspect or automate a running application | [Robot API](../robot_api_protocol.md) |
-| Port an Engine 4 project | [Engine changes](../engine_changes.md) and [Base changes](../Base/engine5_changes.md) |
+### Reference and examples
+
+- [API by task](using_the_engine.md) · [Engine signals](engine_signal_inventory.md) · [Robot API](../robot_api_protocol.md)
+- [Base library](../Base/README.md) · [WebSocket server](websocket_server.md) · [Demo inventory](../demo/demo_inventory.md)
+- Migrating from Engine 4 — [engine changes](../engine_changes.md) and [Base changes](../Base/engine5_changes.md)
+- Optional [Postcard workshop](postcard/README.md) — build a small application in four steps.

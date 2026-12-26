@@ -2,7 +2,7 @@
 
 [Apus Engine manual](README.md) · Reference
 
-In [Your first scene](first_scene.md), `Link` connects
+In [ProjectTemplate](../demo/1-start/ProjectTemplate/ProjectTemplateApp.pas), `Link` connects
 `UI\Main\Close\OnClick` to `Engine\Cmd\Exit`. Look up the first name
 under `UI\{name}\ONCLICK`. The placeholder stands for the entire widget
 name, including its backslashes. The second name is a command that the
@@ -10,8 +10,8 @@ engine handles. A receiver can also inspect the integer or pointer value
 carried in `tag`. Its meaning depends on the sender.
 
 For scene keyboard input use `RegisterHotKey` or override `onKeyDown` and
-`onKeyUp`. See [Preview](scenes.md) for a scene shortcut and
-[Editing the place name](dialog.md) for a focused widget that handles Enter.
+`onKeyUp`. See [Keyboard routing](ui.md#keyboard-routing) for the order in
+which the focused control, the UI and the scene get a chance to handle a key.
 
 ## How to read this document
 - Signals in `EventMan` are **case-insensitive**. The canonical form (usually an UPPERCASE prefix) is used below; spelling variants are merged into one entry.

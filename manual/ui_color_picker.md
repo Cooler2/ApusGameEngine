@@ -2,10 +2,9 @@
 
 [Apus Engine manual](README.md) · Part III · [Previous](ui_actions.md) · [Next](gradient_fills.md)
 
-In the [place dialog](dialog.md), you can keep a draft separate from the
-card until the user clicks Apply. A color preview is different. You want
-to see the new sky against the mountains while you move the sliders,
-and still be able to cancel the change.
+A color editor can show the effect of a change before the user accepts it.
+Keep the committed color while the editor is open. Use the preview value
+for drawing, commit it on confirmation and discard it on cancellation.
 
 `Apus.Engine.UIColorPicker` provides an ARGB button, a replaceable popup
 editor and a shared history of five recent colors. Open **Color picker**

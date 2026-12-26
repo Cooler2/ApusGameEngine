@@ -2,10 +2,10 @@
 
 [Apus Engine manual](README.md) · Part II · [Previous](text_and_dpi.md)
 
-In the [postcard editor](dialog.md), clicking **Apply** changes a field in
-memory. To remember it across launches, read the last accepted name from a
-configuration document at startup and write it when the user saves. Keep a
-default in code for the first run. A cancelled edit never reaches the file.
+`Apus.Config` stores settings in a tree of sections and typed values.
+Choose which values belong in the file and supply defaults for missing
+keys in code. Read the document at startup and write back the settings
+the user wants to keep. Temporary UI state can stay in memory.
 
 `TGameApplication` opens `appSetup.configFile` during `Prepare` when you
 specify a file. Its `appConfig` field gives you the same `Apus.Config` API

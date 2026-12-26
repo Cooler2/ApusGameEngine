@@ -1,123 +1,105 @@
-# Drawing the lake
+# 2D drawing
 
-[Apus Engine manual](README.md) · Postcard, part 2 of 4 · [Previous](first_scene.md)
+[Manual](README.md) · Part I · [Previous](scenes.md) · [Next](ui.md)
 
-The editor already knows whether it is day or night. To give that choice a
-more interesting effect, we can change just one method, `TMainApp.DrawCard`.
-The buttons and their handlers can stay as they are.
+The window prepares a render target before calling a scene's `Render`.
+A scene issues drawing commands in the order it wants the layers to
+appear. Widgets stay in their parent's tree between frames.
+Create controls once in `Load` and draw the changing picture in `Render`.
 
-## Pick a coordinate system
+## Choose a canvas
 
-In `SetupApplication` we asked for a 960 × 540 window and called
-`SetupFixedCanvas(960,540)`. The two pairs of numbers have different jobs.
-The first sets the initial size of the client area, which the platform can
-scale for DPI. The second sets the coordinates in which we draw.
+A window has a client area, a canvas for drawing and an image that the GPU
+renders. The three sizes can differ. The canvas determines positions.
+The render size determines how many pixels are available for detail.
+The display rectangle tells you where the result appears in the window.
 
-The canvas starts at the top left. X increases to the right and Y increases
-downward. The center is near (480,270). We will put the shore at y = 338
-and the controls at y = 470. When you resize the window, the engine fits
-that rectangle into the available space and centers it. A tall window
-leaves room above and below the picture.
+Choose a policy in `TGameApplication.SetupApplication`. The initial
+`windowSetup.size` is independent of the canvas policy.
 
-If you were building a text editor, you would probably want a wider window
-to show more text. Leave out `SetupFixedCanvas` in that case, read
-`window.canvasWidth` and `window.canvasHeight` in the scene, and position
-widgets relative to their parent. [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas)
-uses that approach to keep the orbit centered.
+| Policy | On resize | A typical use |
+|---|---|---|
+| `SetupFullWindow` (default) | Canvas follows the client area | Editors where more space should reveal more content |
+| `SetupLogicalCanvas(96)` | Canvas units follow the display DPI | Tools with dimensions expressed in logical pixels |
+| `SetupFixedCanvas(1280,720)` | Keeps the design coordinates and fits the aspect ratio, leaving margins when necessary | Board games and authored scenes |
+| `SetupPixelArt(320,180)` | Renders at the design resolution and requests integer scaling | Pixel art |
 
-## Paint from back to front
+A fixed canvas normally renders at the resolution of the fitted display
+area. A 1280 × 720 canvas on a 2560 × 1440 surface can therefore use all
+the available pixels. `TFixedCanvasRender.cheap` instead requests a
+1280 × 720 render target and scales its result. That lowers the pixel
+workload at the expense of fine detail.
 
-Imagine cutting this landscape out of colored paper. Start with a rectangle
-of sky. Lay a disk on it, then overlap the disk with mountains. Cover the
-lower edges of the mountains with water. Drawing in this order saves us
-from calculating any of the intersections.
+Read `window.canvasWidth` and `window.canvasHeight` for the current
+drawing area. X increases to the right and Y downward. For positions
+inside a widget, use the [parent's client coordinates](ui.md#layout).
+The [surface change sequence](ch18_application_lifecycle.md#7-surface-changes)
+explains when these values become valid after a resize.
 
-Replace the entire `TMainApp.DrawCard` method in `PostcardApp.pas`.
+## Issue drawing commands
+
+The public interfaces are in [Apus.Engine.API](../Apus.Engine.API.pas).
+`gfx.target` controls the destination, `draw` draws primitives and images,
+and `txt` measures and draws text. Here is a typical fullscreen UI scene
+with a background, a translucent strip and a label.
 
 ```pascal
-procedure TMainApp.DrawCard;
-var
-  sky,horizon,ridge,water:cardinal;
-  i,x,y,w:integer;
-
-  procedure Peak(left,topX,topY,right:integer;color:cardinal);
-  begin
-    draw.FillTriangle(left,338,topX,topY,right,338,color,color,color);
-  end;
-
+procedure TMainScene.Render;
 begin
-  if night then begin
-    sky:=$FF141833;
-    horizon:=$FFB47A98;
-    ridge:=$FF514975;
-    water:=$FF817899;
-  end else begin
-    sky:=$FF1D647E;
-    horizon:=$FFFFCF8B;
-    ridge:=$FF447E87;
-    water:=$FF4DA6A5;
-  end;
-  draw.FillGradRect(0,0,959,337,sky,horizon,true);
-  if night then
-    for i:=1 to 60 do begin
-      x:=(i*173) mod 960;
-      y:=(i*i*31) mod 195;
-      draw.FillRect(x,y,x+1,y+1,$90FFFFFF);
-    end;
-
-  draw.FillRRect(656,174,768,286,$FFFFEDC1,56,32);
-  Peak(55,302,191,632,ridge);
-  Peak(354,574,244,850,ridge);
-  Peak(696,864,178,1120,ridge);
-  Peak(-320,96,164,470,$FF234960);
-  Peak(574,993,211,1290,$FF234960);
-  Peak(-240,28,257,365,$FF112F41);
-  Peak(738,985,254,1350,$FF112F41);
-
-  draw.FillGradRect(0,338,959,539,water,$FF091D32,true);
-  for i:=0 to 17 do begin
-    y:=341+i*6;
-    x:=712+(i*47 mod 31)-15;
-    w:=46-2*i+(i*7 mod 13);
-    draw.FillRect(x-w,y,x+w,y+1,$80FFE7AD);
-  end;
-  txt.Write(txt.GetFont('Default',10),480,72,$FFFEEFD7,'G R E E T I N G S   F R O M',taCenter);
-  txt.Write(txt.GetFont('Default',36,fsBold),480,139,$FFFFFFFF,place,taCenter);
+  gfx.target.Clear($FF203040);
+  draw.FillRect(0,0,window.canvasWidth-1,47,$90000000);
+  txt.Write(0,16,30,$FFFFFFFF,'Overview');
+  inherited;
 end;
 ```
 
-Rebuild and try **Day / night**. The disk stays in the same place. Against
-the blue and gold sky it reads as the sun. Against the stars it becomes
-the moon. To see the effect of drawing order, move the `FillRRect` call
-below the seven calls to `Peak`. Watch where the bottom of the disk lands.
+The integer `FillRect` includes the last pixel on both axes, so the strip
+is 48 units high. Colors use `$AARRGGBB`. With ordinary alpha blending,
+the first pair determines opacity. Font handle zero uses `game.defaultFont`.
+The text y coordinate denotes the baseline by default. `inherited` in a
+`TUIScene` draws the controls over the strip. Put a diagnostic overlay
+after that call if it must cover the controls too.
 
-## How the drawing calls fit together
+For additional shapes and gradients see [Draw2D](../demo/2-features/Draw2D/Draw2DApp.pas)
+and [Gradient fills](gradient_fills.md).
 
-`FillGradRect` takes two corners and two colors. The final `true` runs the
-gradient vertically. The sky ends on row 337 and the water starts on row
-338. These integer rectangle calls include both end coordinates. Together
-the two opaque fills cover the canvas, so we no longer need to clear it first.
+## Draw an image
 
-`FillRRect` rounds the corners of a rectangle. Here the radius is half the
-side of a square, which gives us a disk. `Peak` wraps `FillTriangle`.
-All three vertices get the same color. Give the summit a lighter color
-to see how the engine interpolates between vertices.
+Use a `TTexture` for drawing. Acquire it outside the frame loop, reuse the
+handle and match each acquired reference with `FreeImage`. The same
+texture can be drawn repeatedly at different positions and scales.
+[HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas) does this
+with one sprite. [Images and textures](ch21_resource_system.md) explains
+sharing, private copies, views and lifetime.
 
-Read `$80FFE7AD` as four hexadecimal pairs. The first is alpha, followed by
-red, green and blue. Alpha `$80` lets about half the water color show
-through each reflection. The short lines drift left and right because their
-centers depend on `i`. The same calculation gives the same answer every
-frame. Calling a random generator here would make the lake flicker.
+| Operation | Call on `draw` |
+|---|---|
+| Place the top left at a position | `Image(x,y,tex)` |
+| Center a uniformly scaled sprite | `Centered(x,y,scale,tex)` |
+| Rotate around a pivot | `RotScaled(x,y,scaleX,scaleY,angle,tex)` |
+| Draw a source rectangle from an atlas | `ImagePart(x,y,tex,clNeutral,sourceRect)` |
+| Fit the whole image inside a box | `Inside(left,top,right,bottom,tex)` |
+| Fill the box and crop the excess | `Cover(left,top,right,bottom,tex)` |
 
-Finally, `txt.GetFont` selects a size from the built-in face. `taCenter`
-centers the text horizontally at x = 480. The y coordinate is the baseline.
-Change `place` in `CreateScenes` to a short name of your own. A longer name
-grows to both sides of that center line. For variable-length text, measure
-it with `txt.Width` using the same font handle you draw with.
+`Inside` and `Cover` take box edges. A box from (0,0) to (320,180)
+has width 320 and height 180. For untinted sprites, omit the color or
+pass `clNeutral` (`$FF808080`). White and neutral have different meanings
+in the stock texture modulation path.
 
-The engine now draws a complete postcard in a single method. That makes
-it easy to show the same card with the controls removed.
+## Keep the frame responsive
 
-**Next** · [A second scene for preview](scenes.md)
+- If file reads or decoding stall a frame, queue `RequestImage` in
+  [Apus.Engine.ImgLoadQueue](../Apus.Engine.ImgLoadQueue.pas). Keep the
+  request, poll its `Status` and call `TakeTexture` once when ready.
+  On failure read `ErrorMessage`. If the scene no longer needs the
+  image, call `Cancel`. The first draw can still incur an upload.
+- When a layer can be drawn directly, draw it in place. For a cached layer
+  or a postprocessing pass, size a full-resolution target from
+  `window.surface.renderSize`. Pair `gfx.BeginPaint` with `gfx.EndPaint`
+  in a `finally` block. Restore the canvas mapping inside the pass if its
+  drawing code expects canvas units. See the [offscreen example](using_the_engine.md#offscreen-rendering-on-a-scaled-canvas).
+- A cached caption depends on the font handle and scale as well as the
+  string. Measure and draw with the same handle. Reconsider cached sizes
+  when DPI or UI scale changes. See [Text and DPI](text_and_dpi.md).
 
-**Further reading** · [Gradient fills](gradient_fills.md) · [Text and DPI](text_and_dpi.md) · [Images and textures](ch21_resource_system.md)
+**Next** · [UI and input](ui.md)

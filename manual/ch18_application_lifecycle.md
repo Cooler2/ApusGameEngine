@@ -9,8 +9,8 @@ frame loop to shutdown.
 - Which **state** belongs to the application, a window or a thread?
 - Which **methods** does the engine call again when a window changes size or DPI?
 
-For a working example, follow [your first scene](first_scene.md)
-and compare [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas) with
+Compare the single window in [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas)
+with the independent windows in
 [WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas). Sections 1–10 cover
 the application API. Section 11 records the intended design for future
 resource invalidation separately.

@@ -1,12 +1,12 @@
 # Editing the place name
 
-[Apus Engine manual](README.md) · Postcard, part 4 of 4 · [Previous](scenes.md)
+[Postcard workshop](README.md) · Step 4 of 4 · [Previous](scenes.md)
 
 Suppose the card says *Lake Orta*. You open the editor, type *Lake Bled*,
 then change your mind. What should the postcard say while you are typing?
 What should it say after you press Escape?
 
-![Lake Orta remains on the card while the dialog holds Lake Bled](postcard/edit.png)
+![Lake Orta remains on the card while the dialog holds Lake Bled](edit.png)
 
 Keep the accepted name in `application.place` and the draft in an edit box.
 Only **Apply** copies the draft to the postcard. **Cancel** can simply close
@@ -153,17 +153,17 @@ Insert the last button in `TMainScene.Load`, just before the Preview button.
    accepted name should remain.
 
 The card lives in memory until you quit. To keep it between runs, save
-`place` and `night` in the application's [configuration](config_files.md).
+`place` and `night` in the application's [configuration](../config_files.md).
 The draft belongs to the dialog and can be discarded.
 
-[Complete source](postcard/PostcardApp.pas) · [Manual contents](README.md)
+[Complete source](PostcardApp.pas) · [Manual contents](../README.md)
 
 ## Where to go next
 
-- For several ways to invoke the same command, see [UI actions](ui_actions.md).
+- For several ways to invoke the same command, see [UI actions](../ui_actions.md).
   The button, menu item and hotkey can share one enabled state.
-- For a choice with live feedback, see the [color picker](ui_color_picker.md).
+- For a choice with live feedback, see the [color picker](../ui_color_picker.md).
   Here the picture changes before confirmation, so cancelling must restore
   the original color.
-- For a closer look at layout, explore [UILab](../demo/2-features/UILab)
-  and compare its controls with the [standard widget styles](using_the_engine.md#standard-widget-themes).
+- For a closer look at layout, explore [UILab](../../demo/2-features/UILab)
+  and compare its controls with the [standard widget styles](../using_the_engine.md#standard-widget-themes).

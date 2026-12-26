@@ -1,6 +1,6 @@
 # Your first scene
 
-[Apus Engine manual](README.md) · Postcard, part 1 of 4
+[Postcard workshop](README.md) · Step 1 of 4
 
 Click **Day / night** and the whole window changes color. The button handler
 changes one Boolean. The next frame makes that change visible. Following
@@ -9,11 +9,11 @@ those two steps will take us through most of the code in our first scene.
 ## Start with a running program
 
 You will need Delphi or Free Pascal and a checkout of Apus Engine. The
-[build instructions](../README.md) use **HelloEngine** to check the compiler,
+[build instructions](../../README.md) use **HelloEngine** to check the compiler,
 libraries and graphics driver. Run it and click **Change color**. Watch the
 orbit and the trail change together.
 
-In [HelloEngineApp.pas](../demo/1-start/HelloEngine/HelloEngineApp.pas),
+In [HelloEngineApp.pas](../../demo/1-start/HelloEngine/HelloEngineApp.pas),
 `ChangeColor` selects a palette. `Render` reads it each frame. The orbit
 and all the sprites use that same choice. We will use the same arrangement
 to change the light over a lake.
@@ -22,7 +22,7 @@ to change the light over a lake.
 
 Create a directory named `MyCard` in the engine checkout. Put the following
 two files there. This is a small variation on
-[ProjectTemplate](../demo/1-start/ProjectTemplate/README.md). If you prefer
+[ProjectTemplate](../../demo/1-start/ProjectTemplate/README.md). If you prefer
 to keep projects outside the engine tree, the template explains how to set
 up the search paths and runtime libraries.
 
@@ -153,7 +153,7 @@ In Delphi, open `MyCard.dpr`, select Win64 and set the conditional defines
 to `DELPHI;OPENGL;LODEPNG;FREETYPE`. For the directory layout above, add
 `..`, `..\extra`, `..\extra\sdl2`, `..\Base` and `..\Base\extra` to the
 unit search path. Set the executable output directory to `..\bin64` so
-the program finds the runtime DLLs. See the [template project](../demo/1-start/ProjectTemplate/ProjectTemplate.dproj)
+the program finds the runtime DLLs. See the [template project](../../demo/1-start/ProjectTemplate/ProjectTemplate.dproj)
 for the remaining IDE settings.
 
 The window should start blue. Click **Day / night** twice. It should turn
@@ -193,7 +193,7 @@ Our postcard uses only shapes and the built-in font.
 An application can have several windows, each with its own render thread.
 This example has one. The button method and `Render` use the same window,
 so a plain field is enough to pass the light setting between them.
-See [Application lifecycle](ch18_application_lifecycle.md) for the thread
+See [Application lifecycle](../ch18_application_lifecycle.md) for the thread
 rules when you add a worker or a second window.
 
 **Next** · [Drawing the lake](drawing.md)

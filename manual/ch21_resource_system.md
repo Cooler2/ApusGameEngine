@@ -2,15 +2,14 @@
 
 [Apus Engine manual](README.md) · Part II · [Previous](ch18_application_lifecycle.md) · [Next](text_and_dpi.md)
 
-The [postcard](drawing.md) draws its disk with a rounded rectangle.
-[HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas) uses an image
-instead. Look for `orb` in that scene. One call to `LoadImageFromFile` in
-`InitGfx` supplies the texture for every sprite in the trail. The scene
-calls `FreeImage` once in its destructor.
+A `TTexture` can be shared by several scenes. Loading the same image
+twice can give both callers a reference to the same object. Each caller
+must release its reference, and a change to that object's sampling
+settings can affect both scenes.
 
-What if a second scene asks for the same file? The answer depends on the
-source key, the loading flags and which scenes still hold a reference.
-This chapter follows a texture from the first request to the last release.
+Sharing depends on the source key, the loading flags and which references
+are still live. The following sections explain when a request reuses a
+texture and how to ask for a private copy.
 
 ## 1) Concepts
 

@@ -2,10 +2,9 @@
 
 [Apus Engine manual](README.md) · Part III · [Next](ui_color_picker.md)
 
-In the [place dialog](dialog.md), the **Apply** button and the Enter key
-call the same method. Now imagine an **Undo** command available through a
-menu, a toolbar and a shortcut. When the history is empty, the user should
-see both controls disabled and the shortcut should have no effect.
+A single command can appear in a menu, on a toolbar and on a keyboard
+shortcut. If the undo history is empty, both visible controls should be
+disabled and the shortcut should have no effect.
 
 A scene can give all three a single `TUIAction` from `Apus.Engine.Actions`.
 The action carries the command's caption, hint, shortcuts, enabled state

@@ -1,140 +1,93 @@
-# A second scene for preview
+# Scenes and updates
 
-[Apus Engine manual](README.md) · Postcard, part 3 of 4 · [Previous](drawing.md)
+[Manual](README.md) · Part I · [Previous](application.md) · [Next](drawing.md)
 
-A preview should show exactly what we drew, all the way down to the
-bottom edge. We could hide each editor control, draw a frame and restore
-everything on Escape. As the editor grows, every new control would have to
-obey that rule. A separate scene gives us a simpler way to choose what
-appears and what accepts input.
+A scene is a layer of one window with its own lifetime, update schedule and
+input handlers. It can contain a 3D world, a menu, a document view or a
+dialog. Choose a scene boundary when something needs to be activated,
+updated or hidden independently. A row of controls that moves and disappears
+with its parent usually belongs in the same scene as the parent.
 
-We will keep one copy of the card. The editor and the preview each have
-their own UI root, and both call `application.DrawCard`. Switching scenes
-changes the controls without copying the picture or the user's choices.
+## Choosing a layer
 
-## Give the preview a way back
-
-In the implementation section of `PostcardApp.pas`, add a second class
-immediately after the `TMainScene` declaration, within the same `type` block.
-
-```pascal
-  TPreviewScene=class(TUIScene)
-    procedure Load; override;
-    procedure Back;
-    procedure Render; override;
-  end;
-```
-
-Add its methods before the final `end.` of the unit.
-
-```pascal
-procedure TPreviewScene.Load;
-begin
-  RegisterHotKey(TKey.Escape,0,Back);
-end;
-
-procedure TPreviewScene.Back;
-begin
-  game.SwitchToScene('Main');
-end;
-
-procedure TPreviewScene.Render;
-begin
-  application.DrawCard;
-  inherited;
-end;
-```
-
-`RegisterHotKey` binds Escape with no modifiers to a method on this scene.
-The binding belongs to the preview. In the editor we are free to give
-Escape a different meaning. `inherited` in `Render` still draws the scene's
-UI tree, which happens to be empty.
-
-## Connect the two screens
-
-Add `procedure Preview;` to `TMainScene` and implement it beside `ToggleLight`.
-
-```pascal
-procedure TMainScene.Preview;
-begin
-  game.SwitchToScene('Preview');
-end;
-```
-
-In `TMainScene.Load`, move **Day / night** to (192,470) and **Exit** to
-(672,470). Insert this button between them. The gap on the left of Preview
-will hold one more button in the next chapter.
-
-```pascal
-  btn:=TUIButton.Create(148,36,UI,'Main\Preview').Setup('Preview');
-  btn.SetPos(512,470);
-  btn.hint:='Press Escape to return';
-  btn.onClickMethod:=Preview;
-```
-
-Finally, replace `CreateScenes`. Create both scenes here, even though only
-one will be visible at startup.
-
-```pascal
-procedure TMainApp.CreateScenes;
-begin
-  inherited;
-  ApplyTheme('dark');
-  place:='Lake Orta';
-  TMainScene.Create('Main');
-  TPreviewScene.Create('Preview');
-  game.SwitchToScene('Main');
-end;
-```
-
-Run the program. Switch to night, click **Preview** and press **Escape**.
-The buttons should come back and the sky should still be dark. Put a
-breakpoint in `TMainScene.Load` and repeat the trip. It will not fire
-again. Returning to a scene reuses the controls you created on the first
-visit.
-
-![Night preview with the editor controls hidden](postcard/preview.png)
-
-## What happens during the switch
-
-The names `Main` and `Preview` identify live objects. At startup the
-application creates both before the loading pass. `SwitchToScene` can
-request the first screen while it is still loading. The engine waits for
-the target to finish loading before starting the transition.
-
-During a normal switch, the default transition draws both scenes and
-temporarily locks their input. That is why the click that opens a new
-screen cannot also press a button under the pointer on that screen.
-At the end, the previous scene freezes. Its fields and controls stay alive.
-
-| Scene status | `Process` | `Render` |
+| Requirement | Mechanism | Consequence |
 |---|---|---|
-| `ssActive` | Receives updates | Draws when visible |
-| `ssBackground` | Receives updates | Skipped |
+| Draw a world with custom input | [`TGameScene`](../Apus.Engine.Scene.pas) | Implement the update and drawing methods you need. |
+| Mix drawing and controls | [`TUIScene`](../Apus.Engine.UIScene.pas) | The scene supplies a UI root and routes input to its elements. |
+| Replace one main screen with another | `game.SwitchToScene(name)` | The standard transition activates the new scene and freezes the old one when finished. |
+| Show a dialog above an existing screen | Create a `TUIScene` with `fullscreen=false`, then call `game.ShowWindowScene(name,true)` | The lower screen remains visible. The modal layer restricts interaction. |
+| Show a floating tool in the same window | `game.ShowWindowScene(name,false)` | Other UI can remain interactive. Close either type of overlay with `game.HideWindowScene(name)`. |
+| Move a view to another monitor independently | `game.AddWindow` | The new OS window has its own surface, scene list and render thread. |
+
+Here **fullscreen** describes coverage of the canvas. A resizable OS window
+can contain a fullscreen scene. In normal composition the window draws the
+topmost active fullscreen scene, then visible layers above it in increasing
+`zOrder`. A fullscreen scene should paint its whole background. A windowed
+scene that clears the entire target can erase the layers beneath it.
+
+## Loading, showing and hiding
+
+A class describes a kind of view. Its registered name identifies one live
+instance. In `CreateScenes` you can create several instances of one class,
+provided each has a different name. The names passed to the switching
+methods must identify scenes you have already constructed.
+
+```pascal
+// In CreateScenes, after inherited. Both classes descend from TUIScene.
+TMapScene.Create('Map');
+TOptionsScene.Create('Options',false);
+game.SwitchToScene('Map');
+```
+
+The normal startup pass calls `Load` on the queued scenes. The initial
+switch can be requested before that pass finishes. The engine waits for
+the destination to load. Reopening an existing scene reuses its objects.
+
+| Method | When to use it |
+|---|---|
+| `Load` | Build persistent controls and prepare CPU data. The startup loader runs outside the render thread. |
+| `InitGfx` | Create GPU resources in the owning render thread before the first draw. Recheck size-dependent resources when the surface changes. |
+| `onShow` | Refresh values for this visit or give a control focus. Activation can precede the end of the opening effect. |
+| `Process` | Advance state and report whether it changed. Preserve inherited UI processing in a `TUIScene`. |
+| `Render` | Draw the current state. In a `TUIScene`, `inherited` paints the UI at the point where you call it. |
+| `onHide` | Respond to leaving the active state. A later visit may reuse the same scene. |
+
+The default switcher locks both screens against input during a transition.
+An animated hide returns before the effect completes. Keep the scene alive
+while an effect is using it. Destruction requires a frozen scene with no
+outstanding input locks. For custom transitions see
+[Apus.Engine.SceneEffects](../Apus.Engine.SceneEffects.pas) and the
+[Scenes demo](../demo/2-features/Scenes/Scenes.dpr).
+
+## Updating independently of drawing
+
+The window calls `Process` according to the scene's status and `frequency`.
+`Render` depends on visibility and the need to redraw. Counting calls to
+`Render` as simulation ticks makes simulation speed depend on rendering.
+
+| Status | Updates | Drawing |
+|---|---|---|
+| `ssActive` | Scheduled | Eligible when visible |
+| `ssBackground` | Scheduled | Skipped |
 | `ssFrozen` | Skipped | Skipped |
 
-The postcard has no simulation, so it only overrides `Render`. For a game,
-use `Process` to advance a simulation. The scene's `frequency` sets the
-update rate. At zero, processing runs once per frame. With a fixed rate,
-one frame can contain several updates or none at all. Advancing the world
-once per draw would tie its speed to the display.
+Use `SetStatus` for a direct state change. Assigning `status` bypasses
+the callbacks and, for UI scenes, the visibility and input changes.
+Use the switching methods for normal navigation so the engine also manages
+focus, modal state and effects.
 
-Use `Load` to build a scene, `InitGfx` for its first graphics setup, and
-`onShow` to refresh values on each opening. The next chapter makes the
-difference between `Load` and `onShow` visible.
+At `frequency=0`, the scene receives one update per window frame. A positive
+value requests that many steps per second of frame time. At 60 steps per
+second, a 30 FPS window usually runs two updates per frame. A faster display
+can present a frame between updates. For smooth motion, retain the previous
+and current simulation states and interpolate in `Render` with `clock.Alpha`.
+The clock limits catch-up after long stalls. Use a separate time source for
+deadlines that must include wall-clock delays.
 
-## One window, several layers
+A modal dialog governs input. The scene underneath may still process updates.
+If opening a menu should pause play, suspend simulation explicitly while
+continuing to process the UI.
 
-A fullscreen scene covers the canvas of its window. The OS window can
-still be resizable. A windowed scene can occupy just part of that canvas,
-leaving the scene underneath visible. The engine draws the topmost
-fullscreen scene and the visible layers above it in `zOrder` order.
+**Source** · [Scene hooks and status](../Apus.Engine.Scene.pas) · [Window scheduling](../Apus.Engine.Window.pas) · [Frame order](ch18_application_lifecycle.md#5-the-frame)
 
-Try [Scenes](../demo/2-features/Scenes/Scenes.dpr) at quarter speed.
-Compare **Wipe right** with a modal window. In the first case, one
-fullscreen scene replaces another. In the second, the gallery stays
-visible behind the dialog. Look for `TTransitionEffect` and
-`TShowWindowEffect` in the demo to choose those effects explicitly.
-For a separate OS window, see [WindowLab](../demo/2-features/WindowLab).
-
-**Next** · [Editing the place name](dialog.md)
+**Next** · [2D drawing](drawing.md)
