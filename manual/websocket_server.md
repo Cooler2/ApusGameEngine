@@ -1,6 +1,6 @@
 ﻿# WebSocket server
 
-[Apus Engine manual](README.md) · Reference
+[Apus Engine manual](README.md) · Part V · [Previous](networking.md)
 
 A WebSocket starts as an HTTP request and stays open so either side can
 send messages. The [Base library](../Base/README.md) provides both ends.

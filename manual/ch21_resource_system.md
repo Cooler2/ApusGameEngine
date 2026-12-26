@@ -1,6 +1,6 @@
 # Images and textures
 
-[Apus Engine manual](README.md) · Part II · [Previous](ch18_application_lifecycle.md) · [Next](sprites.md)
+[Apus Engine manual](README.md) · Part II · [Previous](jobs.md) · [Next](sprites.md)
 
 A `TTexture` can be shared by several scenes. Loading the same image
 twice can give both callers a reference to the same object. Each caller

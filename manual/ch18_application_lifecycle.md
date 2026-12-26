@@ -1,6 +1,6 @@
 # Application lifecycle
 
-[Apus Engine manual](README.md) · Part II · [Next](ch21_resource_system.md)
+[Apus Engine manual](README.md) · Part II · [Next](jobs.md)
 
 This chapter follows an Apus Engine application from startup through the
 frame loop to shutdown.

@@ -13,6 +13,8 @@ For scene keyboard input use `RegisterHotKey` or override `onKeyDown` and
 `onKeyUp`. See [Keyboard routing](ui.md#keyboard-routing) for the order in
 which the focused control, the UI and the scene get a chance to handle a key.
 
+[Signal delivery](jobs.md#choose-signal-delivery) explains when each handler runs. A queued pointer may outlive its target. Check the sender’s lifetime rules before retaining it.
+
 ## How to read this document
 - Signals in `EventMan` are **case-insensitive**. The canonical form (usually an UPPERCASE prefix) is used below; spelling variants are merged into one entry.
 - `Type`:
@@ -132,11 +134,13 @@ which the focused control, the UI and the scene get a chance to handle a key.
 
 ## SOUND\*
 
+See [sound and playback groups](audio.md) for channel ownership, volume factors and completion.
+
 | Canonical signal | Type | Sender | `tag` | Purpose / details |
 |---|---|---|---|---|
 | `SOUND\PAUSE` / `SOUND\RESUME` | command | `TGameApplication` | `0` | Audio subsystem commands when the application is minimized/restored. |
 | `SOUND\PLAY\{event}` | command | Sound event endpoint (`EventHandler` in the sound subsystem) | packed playback parameters | Plays a sound event/sample. One of the main external sound APIs. |
-| `SOUND\PLAYMUSIC\{track}` | command | Sound event endpoint (`EventHandler` in the sound subsystem) | transition/fade mode | Starts/switches a music track (including fade/crossfade scenarios). |
+| `SOUND\PLAYMUSIC\{track}` | command | Sound event endpoint (`EventHandler` in the sound subsystem) | transition/fade mode | Starts or switches a music track. SDL2_mixer has a single music stream. |
 | `SOUND\PLAYFILE\{path}[,vol=N][,group=Name]` | command | Sound event endpoint (`PlayFile`) | `0` | Loads a file by VFS path (not inside the audio folder), plays it once and unloads it. Default group: `file`. |
 | `SOUND\STOPFILE\{path}` / `SOUND\STOPGROUP\{name}` / `SOUND\STOPALLFILES` | command | Sound event endpoint (`StopFiles`) | `0` | Stops file playback with a short fade-out; `STOPALLFILES` = `STOPGROUP\file`. No `FILEPLAYED` for stopped files. |
 | `SOUND\SETGROUP\{name}[,duck=N][,exclusive=0\|1]` | command | Sound event endpoint (`SetFileGroup`) | `0` | Group policy: music volume in % while a file of the group plays; whether a new file stops the others. |
@@ -152,13 +156,15 @@ If `MUSIC\PLAY` is used in project scripts/configs, it is usually an external al
 
 ## NET\* and HTTP_EVENT\*
 
+See [networking](networking.md) for the distinction between connection, login and message delivery.
+
 | Canonical signal | Type | Sender | `tag` | Purpose / details |
 |---|---|---|---|---|
-| `NET\CONN\*` (UdpTransport/NW2: `CONNECTED`, `CONNECTIONREJECTED`, `USERMSG`, `CONNECTIONCLOSED`, `CONNECTIONBROKEN`) | notification | UdpTransport subsystem | connId/ptr | UDP transport events. |
+| `NET\CONN\*` (UdpTransport/NW2: `CONNECTED`, `CONNECTIONREJECTED`, `USERMSG`, `CONNECTIONCLOSED`, `CONNECTIONBROKEN`) | notification | UdpTransport subsystem | `TConnection` or message handle | Only `USERMSG` carries the short-lived handle for `GetMsg`. |
 | `NET\ERROR\{message}` (UdpTransport/NW2) | notification | UdpTransport subsystem | `0` | UDP transport errors (the name includes the error text). |
 | `NET\CONN3\CONNECTIONFAILED` | notification | HttpGameClient subsystem | `0` | Connection/HTTP request error. |
 | `NET\CONN3\CONNECTIONREJECTED` | notification | HttpGameClient subsystem | `0` | The server rejected the connection/login. |
-| `NET\CONN3\CONNECTED` | notification | HttpGameClient subsystem | `0` | Connection established. |
+| `NET\CONN3\CONNECTED` | notification | HttpGameClient subsystem | `0` | Transport connected. Authorization is still pending. |
 | `NET\CONN3\LOGGED` | notification | HttpGameClient subsystem | `userId` | Authorization succeeded. |
 | `NET\CONN3\ACCESSDENIED` | notification | HttpGameClient subsystem | `0` | Authorization rejected; the reason is in `HGCErrorMessage`. |
 | `NET\CONN3\DATARECEIVED` | notification | HttpGameClient subsystem | `msgTag` | An incoming message was queued. |

@@ -76,6 +76,7 @@ requirement and try it with your own data before committing to a port.
 ### Part II · Application and resource lifetime
 
 - [Application lifecycle](ch18_application_lifecycle.md) — startup, frame order, threads, surface changes and shutdown.
+- [Signals and worker jobs](jobs.md) — delivery threads, cancellation and safe handoff to a window.
 - [Images and textures](ch21_resource_system.md) — sharing, ownership, loading and reloading.
 - [Sprites and atlases](sprites.md) — frame selection, shared views, packing and filtering.
 - [Text and DPI](text_and_dpi.md) — font selection, measurement and scale changes.
@@ -96,9 +97,15 @@ requirement and try it with your own data before committing to a port.
 - [Sky and panoramas](Sky.md) — environment rendering and camera setup.
 - [Shaders](shaders.md) — stock programs, fragment effects, PBR hooks and custom GLSL.
 
+### Part V · Sound and networking
+
+- [Sound, music and streams](audio.md) — enable the mixer, play effects, reduce music under speech and stop streams.
+- [Networking](networking.md) — choose a transport, serve requests and manage a game session.
+- [WebSocket server and client](websocket_server.md) — message flow, limits, backpressure and closing.
+
 ### Reference and examples
 
 - [API by task](using_the_engine.md) · [Engine signals](engine_signal_inventory.md) · [Robot API](../robot_api_protocol.md)
-- [Base library](../Base/README.md) · [WebSocket server](websocket_server.md) · [Demo inventory](../demo/demo_inventory.md)
+- [Base library](../Base/README.md) · [Demo inventory](../demo/demo_inventory.md)
 - Migrating from Engine 4 — [engine changes](../engine_changes.md) and [Base changes](../Base/engine5_changes.md)
 - Optional [Postcard workshop](postcard/README.md) — build a small application in four steps.
