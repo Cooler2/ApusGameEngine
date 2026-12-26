@@ -93,6 +93,8 @@ type
   sendBuf:ByteArray;
   sendReadPos,sendWritePos:integer;
   procedure FlushSendData;
+ private
+  session:cardinal; // callbacks may reconnect before the old Poll returns
  end;
 
 implementation
@@ -492,7 +494,13 @@ var
   port:word;
   time:int64;
 begin
-  ASSERT(connected=false,'Client already connected');
+  if connected or connecting then raise EError.Create('Client already connected or connecting');
+  inc(session);
+  readPos:=0;
+  writePos:=0;
+  sendReadPos:=0;
+  sendWritePos:=0;
+  ResolveAddress(String8(serverAddress),ip,port);
   Log.Info('Connecting to '+serverAddress);
   // create main socket
   sock:=socket(PF_INET,SOCK_STREAM,IPPROTO_IP);
@@ -500,10 +508,11 @@ begin
     raise EError.Create('Invalid socket: '+Conv.ToStr(WSAGetLastError));
 
   arg:=1;
-  if ioctlsocket(sock,longint(FIONBIO),arg)<>0 then
+  if ioctlsocket(sock,longint(FIONBIO),arg)<>0 then begin
+    CloseSocket(sock);
+    sock:=0;
     raise EError.Create('Cannot make non-blocking socket');
-
-  ResolveAddress(String8(serverAddress),ip,port);
+  end;
   Log.Info('Address resolved: %s:%d',[Conv.FormatIp(ip),port]);
   addr.sin_family:=PF_INET;
   addr.sin_port:=htons(port);
@@ -551,9 +560,9 @@ begin
   connecting:=false;
   sendReadPos:=0;
   sendWritePos:=0;
+  disconnected:=true;
   Log.Info('Disconnected');
   onDisconnect;
-  disconnected:=true;
 end;
 
 procedure TTCPClient.Poll;
@@ -562,7 +571,9 @@ var
   buf:TBuffer;
   writeSet,errorSet:TFdSet;
   timeout:TTimeVal;
+  current:cardinal;
 begin
+  current:=session;
   if connecting and not connected then begin
     // Check for connection
     writeSet.fd_count:=1;
@@ -586,21 +597,18 @@ begin
       onConnect;
     end;
   end;
-  if not connected then exit;
-  if sendReadPos<sendWritePos then
+  if not connected or (session<>current) then exit;
+  if sendReadPos<sendWritePos then begin
     FlushSendData;
+    if not connected or (session<>current) then exit;
+  end;
   ReserveRecv(data,writePos);
   res:=recv(sock,data[writePos],length(data)-writePos,0);
   if res=SOCKET_ERROR then begin
     res:=WSAGetLastError;
     if res<>WSAEWOULDBLOCK then begin
       Log.Warn('Socket read error: %d',[res]);
-      connected:=false;
-      CloseSocket(sock);
-      sock:=0;
-      Log.Info('Disconnected');
-      onDisconnect;
-      disconnected:=true;
+      Disconnect;
     end;
     exit;
   end;
@@ -612,20 +620,15 @@ begin
     buf.CreateFrom(data[readPos],writePos-readPos);
     try
       onDataReceived(buf);
-      inc(readPos,buf.CurrentPos);
+      if session=current then inc(readPos,buf.CurrentPos);
     except
       on e:Exception do Log.Warn('onReceive error: '+ExceptionMsg(e));
     end;
-    CompactBuffer(data,readPos,writePos);
+    if session=current then CompactBuffer(data,readPos,writePos);
   end else
   if res=0 then begin
     Log.Msg('Server closed connection');
-    connected:=false;
-    CloseSocket(sock);
-    sock:=0;
-    Log.Info('Disconnected');
-    onDisconnect;
-    disconnected:=true;
+    Disconnect;
   end;
 end;
 

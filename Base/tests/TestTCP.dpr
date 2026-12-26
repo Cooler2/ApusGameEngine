@@ -207,6 +207,78 @@ begin
 end;
 
 // Apus.Socket datagram I/O: TSocket.SendTo/ReceiveFrom over loopback
+type
+  TReconnectClient=class(TTCPClient)
+    received,firstByte,closed:integer;
+    reconnect:boolean;
+    procedure onDataReceived(var buf:TBuffer); override;
+    procedure onDisconnect; override;
+  end;
+
+procedure TReconnectClient.onDataReceived(var buf:TBuffer);
+begin
+  received:=buf.BytesLeft;
+  firstByte:=buf.data[0]; // leave a partial message buffered
+end;
+
+procedure TReconnectClient.onDisconnect;
+begin
+  inc(closed);
+  if reconnect then begin
+    reconnect:=false;
+    Connect('127.0.0.1:35444');
+  end;
+end;
+
+procedure TestReconnect;
+var
+  listener,peer:TSocket;
+  c:TReconnectClient;
+  deadline:int64;
+  i:integer;
+  v:byte;
+begin
+  StartTest('Non-blocking accept and reconnect with unread bytes');
+  listener:=TSocket.Create(TSocketProto.TCP);
+  c:=TReconnectClient.Create;
+  try
+    Check(listener.Bind(35444) and (listener.Listen=0),'listen');
+    Check(not listener.Accept(peer) and (listener.lastError=WSAEWOULDBLOCK),'no pending connection');
+    c.Connect('127.0.0.1:35444');
+    for i:=1 to 2 do begin
+      deadline:=Time.Ticks+3000;
+      while not listener.Accept(peer) do begin
+        c.Poll;
+        if Time.Ticks>=deadline then raise Exception.Create('accept timeout');
+        Sleep(1);
+      end;
+      try
+        Check(listener.lastError=0,'successful accept clears lastError');
+        v:=i;
+        Check(send(peer.sock,v,1,0)=1,'send');
+        c.received:=0;
+        repeat
+          c.Poll;
+          Sleep(1);
+        until (c.received>0) or (Time.Ticks>=deadline);
+        Check((c.received=1) and (c.firstByte=i),'only this session is visible');
+      finally
+        peer.Close;
+      end;
+      c.reconnect:=i=1;
+      while (c.closed<i) and (Time.Ticks<deadline) do begin
+        c.Poll;
+        Sleep(1);
+      end;
+      Check((c.closed=i) and (c.disconnected=(i=2)),'callback owns the new connection state');
+    end;
+  finally
+    c.Free;
+    listener.Close;
+  end;
+  EndTest;
+end;
+
 procedure TestUdpDatagrams;
 const
   PORT_A=35441;
@@ -281,6 +353,7 @@ begin
   writeln;
   try
     TestMultiThreadEcho;
+    TestReconnect;
     TestUdpDatagrams;
 
     writeln;

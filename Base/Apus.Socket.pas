@@ -70,6 +70,7 @@ type
    constructor Create(protocol:TSocketProto);
    function Bind(port:word;ip:cardinal=LOCAL_IP):boolean;
    function Listen:integer;
+   // True only for a new non-blocking socket. On false see lastError (including WSAEWOULDBLOCK).
    function Accept(out newSocket:TSocket):boolean;
    // UDP: send a datagram to ip:port (ip in network byte order, port in host order).
    // false if it wasn't sent whole, see lastError
@@ -486,23 +487,26 @@ var
  s:TNativeSocket;
  addr:SockAddr_IN;
  addrLen:integer;
- res:integer;
  arg:cardinal;
 begin
- result:=true;
+ newSocket.sock:=INVALID_SOCKET;
+ newSocket.lastError:=0;
  addrlen:=sizeof(addr);
  s:=WSAAccept(sock,@addr,@addrlen,nil,0);
  if s=INVALID_SOCKET then begin
   lastError:=WSAGetLastError;
-  res:=lastError;
-  if (res<>WSAEWOULDBLOCK) and (res<>WSAECONNREFUSED) then
-   exit(false);
- end else begin
-  // Unix accept() doesn't inherit O_NONBLOCK from the listening socket (Windows does)
-  arg:=1;
-  ioctlsocket(s,longint(FIONBIO),arg);
-  newSocket.sock:=s;
+  exit(false);
  end;
+ // Unix accept() doesn't inherit O_NONBLOCK from the listening socket.
+ arg:=1;
+ if ioctlsocket(s,longint(FIONBIO),arg)<>0 then begin
+  lastError:=WSAGetLastError;
+  CloseSocket(s);
+  exit(false);
+ end;
+ newSocket.sock:=s;
+ lastError:=0;
+ result:=true;
 end;
 
 function TSocket.SendTo(ip:cardinal;port:word;const buf;size:integer):boolean;
