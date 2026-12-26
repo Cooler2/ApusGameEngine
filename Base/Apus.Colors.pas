@@ -52,8 +52,9 @@ type
   class function Blend(c1,c2:cardinal;t:single):cardinal; overload; static;
   // Two arguments: composite foreground over background.
   class function Blend(background,foreground:cardinal):cardinal; overload; static;
+  // Samples in row order (top-left, top-right, bottom-left, bottom-right), u,v in 0..1.
   class function BilinearMix(c0,c1,c2,c3:cardinal;u,v:single):cardinal; static;
-  class function BilinearBlend(c0,c1,c2,c3:cardinal;v1,v2:single):cardinal; static;
+  class function BilinearBlend(c0,c1,c2,c3:cardinal;u,v:single):cardinal; static;
   // analysis
   class function Lightness(color:cardinal):byte; static; inline;
   class function Diff(c1,c2:cardinal):single; static; inline;
@@ -347,24 +348,34 @@ implementation
 
  class function Color.BilinearMix(c0,c1,c2,c3:cardinal;u,v:single):cardinal;
   var
-   v0,v1,v2,v3:integer;
+   samples:array[0..3] of cardinal;
   begin
-   v3:=round(256*(u)*(v));
-   v1:=round(256*(u)*(1-v));
-   v0:=round(256*(1-u)*(1-v));
-   v2:=round(256*(1-u)*(v));
-   result:=(byte(c0)*v0+byte(c1)*v1+byte(c2)*v2+byte(c3)*v3) shr 8; // blue
-   c0:=c0 shr 8; c1:=c1 shr 8; c2:=c2 shr 8; c3:=c3 shr 8;
-   result:=result or cardinal((byte(c0)*v0+byte(c1)*v1+byte(c2)*v2+byte(c3)*v3) and $FF00); // green
-   c0:=c0 shr 8; c1:=c1 shr 8; c2:=c2 shr 8; c3:=c3 shr 8;
-   result:=result or cardinal(((byte(c0)*v0+byte(c1)*v1+byte(c2)*v2+byte(c3)*v3) shl 8) and $FF0000); // red
-   c0:=c0 shr 8; c1:=c1 shr 8; c2:=c2 shr 8; c3:=c3 shr 8;
-   result:=result or cardinal(((byte(c0)*v0+byte(c1)*v1+byte(c2)*v2+byte(c3)*v3) and $FF00) shl 16); // alpha
+   samples[0]:=c0;
+   samples[1]:=c1;
+   samples[2]:=c2;
+   samples[3]:=c3;
+   result:=Apus.Colors.BilinearMix(@samples[0],u,v);
   end;
 
- class function Color.BilinearBlend(c0,c1,c2,c3:cardinal;v1,v2:single):cardinal;
+ class function Color.BilinearBlend(c0,c1,c2,c3:cardinal;u,v:single):cardinal;
+  var
+   w0,w1,w2,w3,a:single;
   begin
-   result:=Color.BilinearMix(c0,c1,c2,c3,v1,v2); // temp stub
+   // Equal alpha includes fully transparent samples, where Mix preserves hidden RGB.
+   if ((c0 xor c1) or (c0 xor c2) or (c0 xor c3)) shr 24=0 then
+    exit(Color.BilinearMix(c0,c1,c2,c3,u,v));
+   // Unpremultiply once after accumulating all four samples. Intermediate
+   // packed colors would lose the contributions of nearly transparent pixels.
+   w0:=(c0 shr 24)*(1-u)*(1-v);
+   w1:=(c1 shr 24)*u*(1-v);
+   w2:=(c2 shr 24)*(1-u)*v;
+   w3:=(c3 shr 24)*u*v;
+   a:=w0+w1+w2+w3;
+   if a<=0 then exit(Color.BilinearMix(c0,c1,c2,c3,u,v));
+   result:=cardinal(round(a)) shl 24+
+     cardinal(round((byte(c0 shr 16)*w0+byte(c1 shr 16)*w1+byte(c2 shr 16)*w2+byte(c3 shr 16)*w3)/a)) shl 16+
+     cardinal(round((byte(c0 shr 8)*w0+byte(c1 shr 8)*w1+byte(c2 shr 8)*w2+byte(c3 shr 8)*w3)/a)) shl 8+
+     cardinal(round((byte(c0)*w0+byte(c1)*w1+byte(c2)*w2+byte(c3)*w3)/a));
   end;
 
  class function Color.FromHSV(h,s,v:single):cardinal;

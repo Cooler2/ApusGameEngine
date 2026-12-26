@@ -3,7 +3,7 @@ program TestGfxFilters;
 // Tests for Apus.GfxFilters.
 uses
   SysUtils,
-  Apus.Core, Apus.Geom3D, Apus.Colors, Apus.GfxFilters;
+  Apus.Core, Apus.Geom3D, Apus.Colors, Apus.FastGFX, Apus.GfxFilters;
 
 {$INCLUDE Test.inc}
 
@@ -171,6 +171,21 @@ begin
   EndTest;
 end;
 
+procedure TestDownsampleAlpha;
+var
+  src:array[0..3] of cardinal;
+  pixel:cardinal;
+begin
+  StartTest('DownSample2X alpha');
+  src[0]:=$FFFF0000;
+  src[1]:=$000000FF;
+  src[2]:=src[0];
+  src[3]:=src[1];
+  DownSample2X(@src[0],8,@pixel,4,2,2);
+  Check(pixel=$80FF0000,'transparent blue cannot darken the red edge');
+  EndTest;
+end;
+
 procedure TestSharpenStrength;
 var
   pixels:array[0..8] of cardinal;
@@ -203,6 +218,7 @@ begin
     writeln('Testing [GfxFilters] module');
     writeln;
 
+    TestDownsampleAlpha;
     TestSharpenStrength;
     TestDraftBlurPointers;
     TestHeightToNormalMap;

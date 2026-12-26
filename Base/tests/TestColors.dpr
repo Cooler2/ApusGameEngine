@@ -102,8 +102,12 @@ begin
   Check(BilinearMix(values,0,1)=c2,'u=0,v=1 -> values[2]');
   Check(BilinearMix(values,1,1)=c3,'u=1,v=1 -> values[3]');
   Check(Color.SimpleDiff(BilinearMix(values,0.5,0.5),$70404040)<=1,'center = channel average');
-  Check(Color.SimpleDiff(BilinearMix(values,0.3,0.7),Color.BilinearMix(c0,c1,c2,c3,0.3,0.7))<=1,
-    'matches Color.BilinearMix');
+  Check(BilinearMix(values,0.3,0.7)=Color.BilinearMix(c0,c1,c2,c3,0.3,0.7),'matches Color.BilinearMix');
+  Check(Color.BilinearMix($FFFFFFFF,$FFFFFFFF,$FFFFFFFF,$FFFFFFFF,0.1,0.2)=$FFFFFFFF,'uniform white');
+  Check(Color.BilinearBlend($FFFF0000,0,$FFFF0000,0,0.5,0.5)=$80FF0000,'keeps hue at a transparent edge');
+  Check(Color.BilinearBlend(c0,c1,c2,c3,0.5,0.5)=$70492500,'four alpha weights');
+  Check(Color.BilinearBlend(c0,c1,c2,c3,1,1)=c3,'transparent corner');
+  Check(Color.BilinearBlend(c0,c1,c2,c3,0.25,0)=Color.Blend(c0,c1,0.25),'edge agrees with Blend');
   EndTest;
 end;
 
