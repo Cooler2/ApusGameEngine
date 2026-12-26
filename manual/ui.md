@@ -92,12 +92,37 @@ to consume a key. `TGameScene.onKeyDown` and `onKeyUp` return **true**
 to consume it. For text entry, use a text control or the character input
 path. A physical key code does not identify a Unicode character.
 
+### Polling and event handlers
+
+Use `onKeyDown` for a command, `IsKeyDown(Scan.W)` for a held physical
+position and a character handler for text. [Scan](../Apus.Engine.Keys.pas)
+uses USB HID positions named after a US keyboard. A different layout
+can put another letter at the same position.
+
+`IsKeyPressed` and `IsKeyReleased` describe transitions during the
+published input frame. A short tap can set both. A fixed-rate scene can
+run multiple `Process` steps with that same snapshot or skip the frame
+altogether. Buffer commands in handlers and consume each once in the
+simulation. For a scene with `frequency=0`, one `Process` per frame
+makes frame polling convenient. A focused edit box consuming a key
+does not by itself disable your gameplay polling. Check the interaction
+mode before acting on raw input.
+
 ## Pointer input and dialogs
 
 The window samples the pointer and updates UI hover even when the pointer
 is still. An element moving under the cursor can therefore receive a hover
 change. A drag can retain capture outside the element. Test press, motion,
 release outside the control and focus loss separately.
+
+[Mouse](../Apus.Engine.Window.pas) reports coordinates in the current
+window's canvas. `Mouse.Outside` also covers the margins around a fitted
+canvas. While dragging beyond an edge the reported position may be
+clamped. Check `Mouse.OverUI` before starting a world interaction.
+`Mouse.WasPressed` and `Mouse.WasReleased` are frame queries. Use
+`onMouseBtn` if you need individual transitions. [TouchDemo](../demo/2-features/TouchDemo/TouchDemoApp.pas)
+shows how the primary touch and left button can drive the same drag,
+including the offset from the pointer to the object origin.
 
 Use a windowed scene for an independent dialog. Call
 `game.ShowWindowScene(name,true)` to make it modal. Build its controls
@@ -111,5 +136,20 @@ hit shape before changing the handler. For a missing shortcut, inspect
 keyboard focus and the consuming handler. In a debug build use the
 [UI inspector](../Apus.Engine.UIInspector.pas). For repeated checks use
 `ui.tree`, `ui.element` and the input commands in the [Robot API](../robot_api_protocol.md).
+
+## Controllers and directional navigation
+
+[InputDemo](../demo/2-features/InputDemo/InputDemoApp.pas) compares key
+events with polling, shows controller hotplug and separates raw axes
+from mapped gamepad input. On Windows build it with
+`.\build.cmd InputDemo -B -dSDL`. The demo selects `spSDL` when compiled
+with that define.
+
+For a controller-driven menu set `game.gamepadNavigationMode` to
+`gnmAuto` to include clickable widgets. For manually drawn targets
+register each current center with `game.DPadCustomPoint(x,y)` every
+frame. The points are used for navigation on the next frame, so submit
+them again after scrolling. `gnmCustom` considers only the submitted
+points. Use `gnmDisabled` when the game handles the pad directly.
 
 **Next** · [Application lifecycle](ch18_application_lifecycle.md)

@@ -11,9 +11,8 @@ frame loop to shutdown.
 
 Compare the single window in [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas)
 with the independent windows in
-[WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas). Sections 1–10 cover
-the application API. Section 11 records the intended design for future
-resource invalidation separately.
+[WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas). For a quick account
+of the responsibilities of each object, see the [application model](application.md#the-application-model).
 
 **Why this matters.** With one window on one monitor, a derived value such as "the
 current font scale" works wherever you put it — there is only one answer. With a
@@ -80,7 +79,7 @@ names are unfortunately overloaded:
   exactly this reason — it is the pump inversion these platforms need, and it already
   exists.
 
-Two consequences worth remembering:
+When checking thread ownership, keep these distinctions in mind.
 
 - "main thread" is ambiguous in this engine. `TGame.mainThread` is the **main
   window's render thread**, not the OS main thread and not the control thread. When a
@@ -141,7 +140,7 @@ Everything that describes one window or the surface it draws into.
 
 `canvasDPI` deserves a line of its own. It is `surface.dpi` scaled by
 `canvasSize.cx / renderSize.cx`: the number of dots per inch of **one canvas unit**.
-Over a flexible canvas it equals `surface.dpi`. Over a fixed canvas the canvas is
+When the canvas and render widths match it equals `surface.dpi`. Over a fixed canvas the canvas is
 already stretched into the surface, so it already carries the DPI scaling — sizing
 from `surface.dpi` there scales twice. Anything the engine measures in canvas units —
 built-in fonts, debug overlays, the magnifier, `Dp()` — takes `window.canvasDPI`.
@@ -270,7 +269,8 @@ window, no graphics, no `game` object yet.
 `Run` creates the `TGame` object with the requested platform and graphics backends,
 asks the project for the settings (`SetupGameSettings`), installs the `ENGINE\` and
 `MOUSE\` event handlers, installs the surface configuration hook, and starts the
-threads. It returns only when the application is finished.
+threads. On desktop platforms it returns when the application is finished.
+See the [platform note](#11-the-platform-note-about-main) for host-driven loops.
 
 #### Logging
 
@@ -340,31 +340,36 @@ to the first `Render`.
 
 ## 5) The frame
 
-**Main window** (`TGame.FrameLoop`, once per frame):
+The main window runs `TGame.FrameLoop` in this order.
 
-1. sample the keyboard shift state and mouse buttons; age the key state;
-2. `window.ProcessMessages` — this stalls while the user drags or resizes the window;
-3. `HandleSignals` — queued signals addressed to this thread;
-4. `window.ApplyPendingSurface` — **before anything reads the surface**;
-5. sample the pointer, flush aggregated mouse input to the scenes;
-6. signal `Engine\Frame\Begin`;
-7. render and present: `OnFrame` (scene `Process` and input dispatch), then — if the
-   frame is rendered — `Engine\Frame\BeforeRender` and `RenderFrame` — for each
-   active scene by Z order: `InitGfx` if it has not run, then `Render` — then the
-   cursor and the overlays, then `PresentFrame`;
-8. poll the Robot API;
-9. signal `Engine\Frame\End`.
+1. Reset paint state, run accepted `QueueCall` callbacks and update the shift state.
+2. Process OS messages. A native move or resize loop can block `window.ProcessMessages`.
+3. Call `HandleSignals` to dispatch queued signals for this thread.
+4. Apply pending surface changes with `window.ApplyPendingSurface`.
+5. Sample or inject pointer input and dispatch the aggregated move.
+6. Signal `Engine\Frame\Begin`.
+7. Call `OnFrame`. If the window needs to draw, signal `Engine\Frame\BeforeRender`
+   and call `RenderFrame`. Each visible scene gets `InitGfx` on first use
+   and then `Render` in Z order. Draw the cursor and overlays and present.
+8. Poll the Robot API after presentation or when drawing is unavailable.
+9. Signal `Engine\Frame\End`.
+
+Within `TWindow.OnFrame`, `PublishInputFrame` publishes transitions for
+this iteration. Active scenes drain keyboard input before `Process`.
+An update may run zero or several fixed steps. Scene actions refresh
+after processing. See [Scenes and updates](scenes.md#updating-independently-of-drawing)
+for the scheduling rules.
 
 The frame signals carry `window.frameNum` in the tag and are sent from the main
 window's thread only. A subsystem that needs a per-frame step without owning a scene
 subscribes to them instead of being called from the engine.
 
-**Extra window** (`ExtraWindowLoop`, once per frame): the same shape without the
-application-wide parts — `ProcessMessages`, `ApplyPendingSurface`, `OnFrame`, and,
-when the window is active and something changed, `RenderScenesForWindow` followed by
-`PresentFrame`. `RenderScenes` sets the `window` threadvar to itself for the duration
-of the render and re-asserts the viewport every frame, because backend state is shared
-between windows.
+**Extra windows** run `ExtraWindowLoop`. Each window runs its queued
+calls, processes OS messages, applies surface changes, handles input
+and calls `OnFrame`. When it draws, `RenderScenesForWindow` selects
+the scenes of that window. Use `wnd.QueueCall` for work targeted at
+a specific window. The application-wide frame signals come from the
+main window only.
 
 A window that has nothing to redraw sleeps instead of spinning; `minRedrawIntervalMs`
 forces an occasional refresh.
@@ -387,7 +392,51 @@ The new thread skips the application startup hooks in `ControlLoop`.
 For scene-specific GPU objects, use the scene's `InitGfx`. Keep values
 that depend on this window's size or DPI with its scene or window.
 
-`RemoveWindow` terminates the render thread, waits for it, and frees the window.
+### Attach a view to an extra window
+
+Choose a separate OS window for a view the user can move onto a second
+monitor. A floating tool inside a single canvas usually needs only a
+[windowed scene](scenes.md#choosing-a-layer). The latter shares the
+parent window's frame schedule, input and graphics context.
+
+Follow `OnNewWindow` and `TToolScene.Create` in
+[WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas).
+
+1. Send an application command to a handler registered with `emQueued`
+   on the control thread. The handler calls `game.AddWindow(title,w,h,name)`.
+   This overload uses the full client area and a system cursor.
+   Give each live window a distinct ASCII identifier. The visible title
+   can be translated separately.
+2. The new window can process a close request before the caller finishes
+   installing its view. Check `wnd.Lock` and proceed only on success.
+   Inside `try` create the scene with that explicit window as its target,
+   load it and call `SetStatus(TSceneStatus.ssActive)`. Always call
+   `wnd.Unlock` in `finally`. The extra window does not repeat the main
+   application's `LoadScenes` pass.
+3. Build GPU resources in the scene's `InitGfx`. A shared GL context
+   group allows sharing resources, while each window still has its own
+   current context and render state. Pass immutable snapshots of shared
+   application data to the views. Keep layout, focus, camera and render
+   targets local to the view that uses them.
+
+### Close one window
+
+`wnd.RequestClose` sends `ENGINE\WINDOW\CLOSEREQUEST`. To ask about
+unsaved changes, an **instant** handler calls `window.ClosePending`
+during that signal. A queued handler would arrive too late. On acceptance
+call `Terminate` on the intended window. On cancellation leave it open.
+Guard against opening a second confirmation while the first is visible.
+
+Use `game.RemoveWindow(wnd)` only for an extra window. The owning thread
+performs teardown. A call from another thread waits for that thread to
+finish. A call from the window itself returns so the frame can finish.
+Release locks and borrowed references before waiting for shutdown.
+
+The extra window sends `ENGINE\WINDOW\CLOSED` as it starts teardown.
+Drop references to the window and its scenes in an instant handler.
+A queued notification may safely update a count without dereferencing
+the tag. The scene can already be gone when that notification arrives.
+See [handing off results](jobs.md#hand-off-a-result) for outstanding work.
 
 ## 7) Surface changes
 
@@ -481,98 +530,3 @@ A scene must be frozen before it is destroyed; destroying an active scene raises
 - **Never call `InitGfx` yourself.** The render loop owns it.
 - **Test the multi-DPI path.** Two monitors at different scales, one window dragged
   between them, is a two-second test that covers most of what this chapter is about.
-
-## 11) Design notes for engine contributors
-
-The following design describes the intended resource lifetime. **The proposed
-`InitRenderResources` hook and `game.renderGen` counter are unavailable to
-applications.** Use the hooks in section 8 when writing a scene.
-
-### 11.1 One phase, two reasons to run it
-
-Some resources are *derived*: font handles resolved for a given size and DPI, metrics
-and colours taken from the theme, per-thread caches. They depend on inputs that can
-change while the program runs — the DPI of the window they are drawn in, and the
-program-wide UI scale preference.
-
-There is no separate "settings changed" handler. Instead, **each render thread runs
-again the same basic initialisation phase it runs at startup**. One phase, two reasons
-to enter it: the thread just started, or its derived resources were invalidated.
-
-At the scene level this contract already exists and is correct: `InitGfx` is run by
-the owning window's render thread, lazily, between frames, before the first `Render`,
-gated by `gfxInitialized`, and is never called manually.
-
-### 11.2 The application-level phase
-
-```text
-// Rebuild derived render resources: font handles, theme-derived metrics and colours,
-// per-thread caches. Called by EVERY window render thread — at startup and whenever
-// the resources were invalidated. Must be idempotent and cheap.
-// Runs with `window` set to the window being served; `window=mainWindow` tells the
-// main window apart, for resources that only it has to rebuild.
-procedure InitRenderResources; virtual;
-```
-
-The phase takes no parameters: like `Render`, it reads its context from `window`,
-which a render thread always has. An implementation that keeps some resources
-application-wide guards them with `window=mainWindow`:
-
-```text
-procedure TMyApp.InitRenderResources;
-begin
- uiFont:=txt.GetFont('Default',10);      // thread-local: every window rebuilds it
- if window=mainWindow then
-  RebuildSharedAtlas;                    // one window is enough
-end;
-```
-
-**Do not use thread identity for this test.** `game.mainThread` looks like the right
-question to ask and is not: it is `nil` on macOS and on iOS, because there the main
-window's loop runs on a thread the engine did not create (section 1.1). A guarded
-`(game.mainThread<>nil) and game.mainThread.IsCurrent` therefore answers *false* in
-the main window's render thread on exactly those platforms — a silent failure on a
-configuration the author never runs. `window=mainWindow` asks what is actually meant
-— "am I drawing the main window?" — and is correct everywhere.
-
-The guarantee this phase gives a project — and the reason it is worth the churn — is
-that it runs **in the thread that will draw with the resources it creates**. Today no
-such guarantee exists.
-
-### 11.3 Invalidation
-
-Invalidation is a generation counter, not a broadcast: `game.renderGen`, incremented
-atomically by anything that invalidates derived resources (the UI scale preference, a
-theme change, a DPI change). Every window render thread keeps its own `lastRenderGen`
-and compares it at the same point in the frame where it already checks
-`gfxInitialized`; if it is behind, it runs the phase — the application hook plus a
-reset of `gfxInitialized` on its own scenes — and catches up.
-
-A counter rather than an event because:
-
-- no delivery is needed to threads that may not exist yet when the setting changes;
-- a window created later starts at the current generation and does not run the phase a
-  second time;
-- there is no "the signal arrived mid-frame" race: the comparison happens at a point
-  where re-initialisation is already legal.
-
-### 11.4 Consequences
-
-- **Font handles become thread-local.** If every render thread runs the phase, its
-  results must be per-thread, otherwise the thread that ran it last overwrites the
-  others' values. A single-window application sees no difference.
-- **Scope.** Only cheap derived things belong in the phase. Heavy loading stays in
-  `Load`, which runs outside the render threads.
-- **Triggers stop calling the phase directly.** A settings change, `SetupHighDPI` and
-  `onResize` bump the generation; they do not call the phase themselves.
-
-### 11.5 Implementation status
-
-| # | What the code does | What it should do |
-|---|---|---|
-| 1 | `SelectFonts` is called from the control thread at startup and from a window render thread on `ENGINE\SURFACECHANGED` (and again from `onResize`), storing results in ordinary fields | one phase, `InitRenderResources`, run by every render thread, with thread-local results |
-| 2 | Nothing invalidates `gfxInitialized`, so a scene's `InitGfx` runs once per scene lifetime | reset it when the generation advances |
-| 3 | No generation counter exists; triggers call the phase directly | `game.renderGen` plus a per-thread `lastRenderGen` |
-| 4 | `TTextDrawer.globalScale` is a `class threadvar` carrying both the per-window DPI scale and the program-wide preference | split the two roles; the preference is global, the DPI scale is per-window |
-| 5 | `game.screenScale` is application-global but computed only from `mainWindow` (`UpdateScreenScale` returns early for any other window) | per-window UI scale |
-| 6 | The control thread relies on `window` being set to `mainWindow` for scene and UI setup | pass the window explicitly |

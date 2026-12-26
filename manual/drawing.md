@@ -24,6 +24,12 @@ Choose a policy in `TGameApplication.SetupApplication`. The initial
 | `SetupFixedCanvas(1280,720)` | Keeps the design coordinates and fits the aspect ratio, leaving margins when necessary | Board games and authored scenes |
 | `SetupPixelArt(320,180)` | Renders at the design resolution and requests integer scaling | Pixel art |
 
+For a mobile screen where one dimension should follow the available
+space, use `SetupMobilePortrait(width)` or `SetupMobileLandscape(height)`.
+The first fixes the canvas width and derives its height. The second
+fixes the height. Check `window.surface.safeAreaRect` in canvas units after [surface changes](ch18_application_lifecycle.md#7-surface-changes)
+before placing controls near edges.
+
 A fixed canvas normally renders at the resolution of the fitted display
 area. A 1280 × 720 canvas on a 2560 × 1440 surface can therefore use all
 the available pixels. `TFixedCanvasRender.cheap` instead requests a

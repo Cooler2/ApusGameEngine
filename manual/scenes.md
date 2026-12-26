@@ -88,6 +88,30 @@ A modal dialog governs input. The scene underneath may still process updates.
 If opening a menu should pause play, suspend simulation explicitly while
 continuing to process the UI.
 
+## Animate a value between updates
+
+A menu sliding into view has a destination and a duration. Reversing it
+halfway should start from the current position. Use `TTweening` from
+[Apus.Tweenings](../Base/Apus.Tweenings.pas) for this kind of motion.
+
+1. Store a `TTweening` field and initialize it once with `slide.Assign(0)`.
+2. On the open command call `slide.Animate(1,250)`. The duration is in
+   milliseconds. On close call `slide.Animate(0,250)`. A new target can
+   interrupt a running transition. Starting it again every frame keeps
+   moving the end time.
+3. In `Render` read `slide.Value` and map it to your position. In an
+   on-demand view, request redraws while `slide.IsAnimating` and once
+   when it finishes so the exact endpoint appears.
+4. For a point use `Assign(point,2)`, `AnimateVec(target,250)` and
+   `GetValue(point)` with two packed `Single` components. The same
+   rule applies to three or four components.
+
+The default curve is linear. The [Tweenings demo](../demo/2-features/Tweenings/TweeningsApp.pas)
+compares easing curves and interrupted motion. The tween reads
+`CoreTime.Ticks`. Freezing a scene stops updates but leaves this clock
+running. For simulation time that must pause, use your own elapsed time
+or interpolate between the fixed-step states described above.
+
 **Source** · [Scene hooks and status](../Apus.Engine.Scene.pas) · [Window scheduling](../Apus.Engine.Window.pas) · [Frame order](ch18_application_lifecycle.md#5-the-frame)
 
 **Next** · [2D drawing](drawing.md)

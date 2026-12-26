@@ -40,8 +40,8 @@ therefore shared by every handle that points at it.
   `Upload`, `Clear` or `Resize`, and no GPU rendering into it. In multi-window mode an
   immutable texture is read without synchronization.
 
-A texture loaded from a file is immutable unless `liffAllowChange` is passed. Only an
-immutable texture can be shared between holders (section 4).
+A texture loaded from a loose file is immutable unless `liffAllowChange` is passed.
+Only immutable textures qualify for file sharing (section 4).
 
 ## 2) Getting an image
 
@@ -49,7 +49,7 @@ immutable texture can be shared between holders (section 4).
 |---|---|---|
 | Empty texture to fill or render into | `AllocImage(w,h,fmt,aiFlags,name)` | exclusively owned, mutable |
 | Image from a file, shared if already loaded | `LoadImage(tex,'name')` | shared, immutable (default) |
-| Image from a file, own copy to modify | `LoadImage(tex,'name',liffAllowChange)` | exclusively owned, mutable |
+| Image from a file, own copy to modify | `LoadImage(tex,'name',liffAllowChange or liffNoAtlas)` | exclusively owned, mutable |
 | Part of a loaded image | `tex.ClonePart(rect)` | view on shared storage |
 | Generated from a string / drawn via FastGFX | `CreateImageFromString`, `EditImage` | exclusively owned |
 
@@ -63,9 +63,11 @@ The file extension may be omitted. The loader probes `.dds`, `.tga`, `.png`, `.j
 "this image, any of its files"; a reference with extension says "exactly this file" and
 is always honoured (section 3).
 
-**Atlases.** `LoadAtlas` registers every entry of an atlas under its file key. A later
-`LoadImage` of such a file returns a view (`ClonePart`) on the atlas storage instead of
-reading the disk. Atlas parts are always immutable. See [Sprites and atlases](sprites.md)
+**Atlases.** `LoadAtlas` registers every entry of an atlas under its file key. If the file registry
+has no compatible entry, an eligible request can return a view on the
+atlas storage. Atlas parts are immutable. `liffAllowChange` alone still
+permits an atlas hit. Add `liffNoAtlas` and supply the loose file when
+you need an editable copy. See [Sprites and atlases](sprites.md)
 for the file format, lookup order and an example.
 
 **One pipeline.** Every file image load takes three steps (`Apus.Engine.ImageTools`):
@@ -193,7 +195,7 @@ Thread-local textures (`aiThreadLocal`, `tfThreadLocal`) are never shared across
 ## 5) Mutability and publishing
 
 - A loaded texture is immutable by default. To modify pixels after loading pass
-  `liffAllowChange`; the texture is then yours alone and is not shared.
+  `liffAllowChange or liffNoAtlas` with a loose source file for a private texture.
 - A texture you created and filled (`AllocImage` + `Lock`/`Unlock`, or `EditImage`) is
   mutable. Once its content is final call `MakeImmutable`. After that it may be shared
   the same way file textures are.
@@ -432,7 +434,7 @@ the table.
 ## 12) Common pitfalls
 
 - Loading the same file twice through `LoadImage` and expecting two independent objects.
-  You get one shared immutable object; pass `liffAllowChange` for a private copy.
+  You get one shared immutable object; use `liffAllowChange or liffNoAtlas` with a loose file for a private copy.
 - Modifying `left`/`top`/`width`/`height` of a shared handle. Take `ClonePart`.
 - Freeing a texture obtained through `FindByName`. It is not yours.
 - Calling `SetFilter` on a shared texture to get a different look in one place.
