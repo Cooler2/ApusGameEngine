@@ -59,6 +59,9 @@ var s:String8;
 begin
   StartTest('String8.Search');
   s:='Hello World Hello';
+  Check((s.IndexOf('',1,false)=0) and (s.IndexOf('',1,true)=0),'empty search');
+  Check((s.LastIndexOf('',true)=0) and not s.Contains('',true),'empty reverse search and contains');
+  Check((s.IndexOf(AnsiChar('H'),0)=1) and (s.IndexOf('Hello',0)=1),'clamp byte position');
   // IndexOf string
   Check(s.IndexOf('Hello')=1,'IndexOf(Hello)');
   Check(s.IndexOf('World')=7,'IndexOf(World)');
@@ -682,6 +685,8 @@ begin
   StartTest('String32.Search');
   s:=UTF8.Decode('Hello World Hello');
   sub:=UTF8.Decode('Hello');
+  Check((s.IndexOf(UTF8.Decode(''))=-1) and not s.Contains(UTF8.Decode(''),true),'empty UTF-32 pattern');
+  Check(s.IndexOf(ord('H'),-1)=0,'clamp UTF-32 character position');
   // 0-based: returns -1 if not found
   Check(s.IndexOf(sub)=0,'IndexOf(Hello)=0');
   Check(s.IndexOf(sub,1)=12,'IndexOf(Hello,1)=12');

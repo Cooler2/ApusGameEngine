@@ -121,6 +121,8 @@ interface
   TRect2=packed record
    function Width:single;
    function Height:single;
+   // Contains uses half-open bounds for adjacent UI rectangles.
+   function ContainsInclusive(x,y:single):boolean; inline; // bounds accumulated by Include
    function Contains(const p:TPoint):boolean; overload; inline;
    function Contains(x,y:single):boolean; overload; inline;
    class function IntersectRect(const r1,r2:TRect;out r:TRect):integer; static;
@@ -1024,7 +1026,7 @@ function TRect2.Rounded:TRect;
 
 function TRect2.IsEmpty:boolean;
   begin
-   result:=(y2<y1);
+   result:=(x2<x1) or (y2<y1);
   end;
 
  procedure TRect2.MoveBy(dx,dy:single);
@@ -1067,6 +1069,11 @@ function TRect2.Width:single;
    result:=x2-x1;
   end;
 
+function TRect2.ContainsInclusive(x,y:single):boolean;
+ begin
+  result:=(x>=x1) and (y>=y1) and (x<=x2) and (y<=y2);
+ end;
+
 function TRect2.Contains(x,y:single):boolean;
  begin
   result:=(x>=x1) and (y>=y1) and (x<x2) and (y<y2);
@@ -1098,6 +1105,7 @@ function TRect2.Contains(const p:TPoint):boolean;
 
  procedure TRect2.Include(r:TRect2);
   begin
+   if r.IsEmpty then exit;
    Include(r.x1,r.y1);
    Include(r.x2,r.y2);
   end;

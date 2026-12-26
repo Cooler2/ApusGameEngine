@@ -38,7 +38,7 @@ type
     function Left(count:integer):String8;
     function Right(count:integer):String8;
 
-    // === Search ===
+    // Empty search patterns never match. Positions below 1 start at the first byte.
     function IndexOf(const substr:String8;startPos:integer=1;ignoreCase:boolean=false):integer; overload; // returns 0 if not found, 1-based startPos, ASCII case-folding
     function IndexOf(ch:AnsiChar;startPos:integer=1):integer; overload;
     function LastIndexOf(const substr:String8;ignoreCase:boolean=false):integer; overload; // ASCII case-folding
@@ -149,7 +149,7 @@ type
     function Left(count:integer):String32;
     function Right(count:integer):String32;
 
-    // === Search ===
+    // Empty search patterns never match. Negative positions start at the first code point.
     function IndexOf(const substr:String32;startPos:integer=0;ignoreCase:boolean=false):integer; overload; // 0-based, returns -1 if not found, ASCII case-folding
     function IndexOf(ch:UCS4Char):integer; overload; // returns -1 if not found
     function IndexOf(ch:UCS4Char;startPos:integer):integer; overload; // 0-based, returns -1 if not found
@@ -535,16 +535,12 @@ var
   found:boolean;
   c1,c2:AnsiChar;
 begin
+  if substr='' then exit(0);
+  if startPos<1 then startPos:=1;
   if not ignoreCase then
     exit(System.Pos(substr,self,startPos));
   selfLen:=System.Length(self);
   subLen:=System.Length(substr);
-  if startPos<1 then startPos:=1;
-  if subLen=0 then begin
-    if startPos<=selfLen+1 then result:=startPos
-    else result:=0;
-    exit;
-  end;
   lastStart:=selfLen-subLen+1;
   if startPos>lastStart then exit(0);
   for i:=startPos to lastStart do begin
@@ -567,6 +563,7 @@ end;
 function String8Helper.IndexOf(ch:AnsiChar;startPos:integer):integer;
 var i:integer;
 begin
+  if startPos<1 then startPos:=1;
   for i:=startPos to System.Length(self) do
     if self[i]=ch then exit(i);
   result:=0;
@@ -1195,6 +1192,7 @@ function String32Helper.IndexOf(const substr:String32;startPos:integer;ignoreCas
 var i,j,lastStart:integer; found:boolean;
     c1,c2:UCS4Char;
 begin
+  if System.Length(substr)=0 then exit(-1);
   if startPos<0 then startPos:=0;
   lastStart:=System.Length(self)-System.Length(substr);
   for i:=startPos to lastStart do begin
@@ -1236,6 +1234,7 @@ end;
 function String32Helper.IndexOf(ch:UCS4Char;startPos:integer):integer;
 var i:integer;
 begin
+  if startPos<0 then startPos:=0;
   for i:=startPos to high(self) do
     if self[i]=ch then exit(i);
   result:=-1;

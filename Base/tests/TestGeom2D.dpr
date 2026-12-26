@@ -95,14 +95,22 @@ end;
 
 procedure TestRect2s;
 var
-  r:TRect2;
+  r,empty:TRect2;
   c:TVec2;
 begin
   StartTest('Rect2');
   r.Init;
   Check(r.IsEmpty,'Init empty');
+  empty.Init;
+  r.Include(empty);
+  Check(r.IsEmpty,'empty union stays empty');
   r.Include(1,2);
+  Check(r.ContainsInclusive(1,2) and not r.Contains(1,2),'point bounds and half-open hit test');
   r.Include(3,6);
+  r.Include(empty);
+  Check(r.ContainsInclusive(3,6) and not r.Contains(3,6),'upper bound');
+  empty.Init(1,0,0,1);
+  Check(empty.IsEmpty,'inverted horizontal bounds');
   Check((Abs(r.Width-2)<0.0001) and (Abs(r.Height-4)<0.0001),'Width/Height');
   c:=r.Center;
   Check((Abs(c.x-2)<0.0001) and (Abs(c.y-4)<0.0001),'Center');
