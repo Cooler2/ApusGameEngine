@@ -1,6 +1,6 @@
 # Images and textures
 
-[Apus Engine manual](README.md) · Part II · [Previous](ch18_application_lifecycle.md) · [Next](text_and_dpi.md)
+[Apus Engine manual](README.md) · Part II · [Previous](ch18_application_lifecycle.md) · [Next](sprites.md)
 
 A `TTexture` can be shared by several scenes. Loading the same image
 twice can give both callers a reference to the same object. Each caller
@@ -65,7 +65,8 @@ is always honoured (section 3).
 
 **Atlases.** `LoadAtlas` registers every entry of an atlas under its file key. A later
 `LoadImage` of such a file returns a view (`ClonePart`) on the atlas storage instead of
-reading the disk. Atlas parts are always immutable.
+reading the disk. Atlas parts are always immutable. See [Sprites and atlases](sprites.md)
+for the file format, lookup order and an example.
 
 **One pipeline.** Every file image load takes three steps (`Apus.Engine.ImageTools`):
 *find* an already loaded image (source registry, then atlases), *prepare* the file
@@ -328,7 +329,7 @@ layer, so the reload marks it outdated (`TPreparedFileImage.Outdated`), and
 on the render thread. Code that takes the pixels itself (`Take`, `TakePixels`) checks
 `Outdated` and requests again.
 
-Not covered: images taken from loaded atlases (the atlas lookup comes first; a whole atlas
+Not covered: images taken from loaded atlases (the atlas lookup can supply a view before any file read; a whole atlas
 loaded from a file is reloaded and its views get new UVs), render targets, texture arrays,
 thread-local textures. Nothing is signalled after a reload: code that cached image sizes
 (layouts) re-applies them itself.

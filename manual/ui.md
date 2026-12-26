@@ -56,7 +56,8 @@ For a collection of items, let the parent arrange its children. Assign
 `TGridLayout.CreateResizeable` for a grid whose column count changes with
 the available width. A layouter can overwrite positions you set by hand.
 See [UILayout](../Apus.Engine.UILayout.pas) and [UILab](../demo/2-features/UILab/UILabApp.pas)
-for rows, grids and flexible layouts.
+for rows, grids and flexible layouts. [Resizable panels](panels.md)
+combines anchors, flex layout and table navigation in one pane.
 
 ## Callbacks, commands and signals
 
@@ -78,8 +79,8 @@ See [Window ownership](application.md#which-window-am-i-working-with).
 Keyboard focus belongs to a window. A key press normally passes through
 the following stages until one consumes it.
 
-1. The focused element handles the key, subject to preview, popup and
-   ancestor filters. An edit box can accept Enter through `onEnter`.
+1. The focused element handles the key, after the UI preview and
+   any active popup. An edit box can accept Enter through `onEnter`.
 2. UI hotkeys can claim the remaining key.
 3. The scene checks action shortcuts and then `RegisterHotKey` bindings.
    The modifier mask must match.

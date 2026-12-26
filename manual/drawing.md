@@ -86,6 +86,9 @@ has width 320 and height 180. For untinted sprites, omit the color or
 pass `clNeutral` (`$FF808080`). White and neutral have different meanings
 in the stock texture modulation path.
 
+For animated sheets, frame rectangles and named assets packed into a single
+image, see [Sprites and atlases](sprites.md).
+
 ## Keep the frame responsive
 
 - If file reads or decoding stall a frame, queue `RequestImage` in

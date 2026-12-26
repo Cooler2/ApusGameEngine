@@ -129,6 +129,8 @@ log.txt
 !/manual/drawing.md
 !/manual/scenes.md
 !/manual/ui.md
+!/manual/panels.md
+!/manual/sprites.md
 !/manual/postcard/
 /manual/postcard/*
 !/manual/postcard/README.md

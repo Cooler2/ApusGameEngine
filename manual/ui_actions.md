@@ -1,6 +1,6 @@
 ﻿# UI actions
 
-[Apus Engine manual](README.md) · Part III · [Next](ui_color_picker.md)
+[Apus Engine manual](README.md) · Part III · [Previous](panels.md) · [Next](ui_color_picker.md)
 
 A single command can appear in a menu, on a toolbar and on a keyboard
 shortcut. If the undo history is empty, both visible controls should be

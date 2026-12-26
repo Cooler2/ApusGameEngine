@@ -77,11 +77,13 @@ requirement and try it with your own data before committing to a port.
 
 - [Application lifecycle](ch18_application_lifecycle.md) — startup, frame order, threads, surface changes and shutdown.
 - [Images and textures](ch21_resource_system.md) — sharing, ownership, loading and reloading.
+- [Sprites and atlases](sprites.md) — frame selection, shared views, packing and filtering.
 - [Text and DPI](text_and_dpi.md) — font selection, measurement and scale changes.
 - [Configuration files](config_files.md) — types, defaults and persistence.
 
 ### Part III · Interface design
 
+- [Resizable panels](panels.md) — combine anchors, flex layout, keyboard focus and themes.
 - [UI actions](ui_actions.md) — a command shared by menus, buttons and shortcuts.
 - [Color picker](ui_color_picker.md) — live previews, accepting a change and cancelling it.
 - [Widget themes](using_the_engine.md#standard-widget-themes), [gradient fills](gradient_fills.md) and [TextFX captions](ui_textfx_style.md) — appearance and drawing.
