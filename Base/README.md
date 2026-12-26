@@ -1,5 +1,7 @@
 ﻿# Base library manual
 
+**[Base API reference by system](foundation_api_ref.md)** · [Examples by task](#choose-a-unit) · [First program](#build-a-first-program) · [Units A–Z](#module-overview)
+
 Base is the Object Pascal foundation of [Apus Engine](../manual/README.md).
 It provides the types and operations the engine uses to read data, work
 with text and images, calculate geometry and schedule work. You can use
@@ -15,15 +17,14 @@ draw the level and respond to input.
 [Apus Engine manual](../manual/README.md) before choosing an API. Use
 Base for the data and algorithms. Check the engine chapters for the
 lifetime of a window, texture or scene that uses the result. Follow
-the linked units and tests for the exact contract in your checkout.
-
-[Build a first program](#build-a-first-program) · [API quick reference](foundation_api_ref.md) · [All units](#module-overview) · [Tests](tests/README.md)
+the [system index](foundation_api_ref.md#systems) to the declaring unit
+for exact types and overloads.
 
 ## Choose a unit
 
 | I want to… | Read | Start with |
 |---|---|---|
-| Run a simulation at a fixed rate or replay a test | [Values and time](manual/foundation.md#choose-a-clock) | `TStepClock`, `TRandom`, `CoreTime` |
+| Run a simulation at a fixed rate or replay a session | [Values and time](manual/foundation.md#choose-a-clock) | `TStepClock`, `TRandom`, `CoreTime` |
 | Parse UTF-8 input or a list of options | [Text and conversion](manual/foundation.md#read-a-text-field) | `String8`, `UTF8`, `Conv`, `TNameValueList` |
 | Collect samples, look up IDs or bound a queue | [Collections and ownership](manual/collections.md) | `TGrowArray<T>`, `THashMap<T>`, `TGenQueue<T>` |
 | Write a binary format or parse a packet | [Buffers and compression](manual/storage.md) | `TWriteBuffer`, `TBuffer`, `RLE` |
@@ -97,27 +98,18 @@ splitting, conversions and validation.
 
 ## Module overview
 
-Each name opens the corresponding `Apus.*` source file. Start with the
-`interface` for public types and overloads. Check the `implementation`
-and the matching [test program](tests) for behavior at the boundaries.
+If you know the unit name, jump to its entry below. To compare related
+units, use the [API reference by system](foundation_api_ref.md#systems).
+Each entry links to the Pascal declarations.
 
-| Area | Units | Purpose |
-|---|---|---|
-| Foundation | [Core](Apus.Core.pas), [Lib](Apus.Lib.pas), [Utils](Apus.Utils.pas) | Primitive types, clocks, random streams, low-level operations and common aliases |
-| Data structures | [Types](Apus.Types.pas), [Containers](Apus.Containers.pas), [HashMaps](Apus.HashMaps.pas), [Classes](Apus.Classes.pas) | Buffers, name-value pairs, queues, growing arrays, indexes and named objects |
-| Text | [Strings](Apus.Strings.pas), [Conv](Apus.Conv.pas), [TextUtils](Apus.TextUtils.pas), [RegExpr](Apus.RegExpr.pas), [HtmlTree](Apus.HtmlTree.pas), [Translation](Apus.Translation.pas) | UTF-8, numeric conversion, word processing, patterns, HTML and localization |
-| Storage | [Files](Apus.Files.pas), [Config](Apus.Config.pas), [ControlFiles](Apus.ControlFiles.pas), [Publics](Apus.Publics.pas) | File providers, CTL3 documents, older CTL2 files and published variables |
-| Binary data | [Compress](Apus.Compress.pas), [Huffman](Apus.Huffman.pas), [ADPCM](Apus.ADPCM.pas) | Run-length and dictionary compression, patches, Huffman coding and audio data |
-| Geometry | [Geom2D](Apus.Geom2D.pas), [Geom3D](Apus.Geom3D.pas), [Spatial](Apus.Spatial.pas), [VertexLayout](Apus.VertexLayout.pas) | Coordinates, transforms, intersection tests, bounds and vertex attributes |
-| Motion | [Tweenings](Apus.Tweenings.pas), [AnimatedValues](Apus.AnimatedValues.pas) | Time-dependent values and easing |
-| Images | [Colors](Apus.Colors.pas), [Images](Apus.Images.pas), [GfxFormats](Apus.GfxFormats.pas), [FastGFX](Apus.FastGFX.pas), [GfxFilters](Apus.GfxFilters.pas), [Regions](Apus.Regions.pas) | Color arithmetic, pixel storage, codecs, software drawing, filters and shape tests |
-| Fonts | [UnicodeFont](Apus.UnicodeFont.pas), [FreeTypeFont](Apus.FreeTypeFont.pas), [GlyphCache](Apus.GlyphCache.pas) | Font access, glyph rendering and atlas allocation |
-| Concurrency | [Threads](Apus.Threads.pas), [WorkPool](Apus.WorkPool.pas), [EventMan](Apus.EventMan.pas) | Worker lifetimes, synchronization, task scheduling and signal delivery |
-| Networking | [Socket](Apus.Socket.pas), [TCP](Apus.TCP.pas), [HttpRequests](Apus.HttpRequests.pas), [HttpServer](Apus.HttpServer.pas), [WebSocket](Apus.WebSocket.pas), [WSClient](Apus.WSClient.pas) | Datagrams, streams, HTTP and WebSocket sessions |
-| Server utilities | [SCGI](Apus.SCGI.pas), [GeoIP](Apus.GeoIP.pas), [Database](Apus.Database.pas), [Logging](Apus.Logging.pas) | Gateway protocol, IP lookup, MySQL and rotating logs |
-| Diagnostics | [Log](Apus.Log.pas), [Profiling](Apus.Profiling.pas), [StackTrace](Apus.StackTrace.pas), [MemoryLeakUtils](Apus.MemoryLeakUtils.pas) | Application logs, sampling, stack traces and allocation diagnostics |
-| Platform | [CPU](Apus.CPU.pas), [Android](Apus.Android.pas) | Processor features and Android integration |
-| Specialized calculations | [LongMath](Apus.LongMath.pas), [Crypto](Apus.Crypto.pas), [RSA](Apus.RSA.pas) | Large integers and cryptographic routines |
+| Units A–Z | Open in the API reference |
+|---|---|
+| A–B | [ADPCM](foundation_api_ref.md#apusadpcm) · [Android](foundation_api_ref.md#apusandroid) · [AnimatedValues](foundation_api_ref.md#apusanimatedvalues) |
+| C–F | [Classes](foundation_api_ref.md#apusclasses) · [Colors](foundation_api_ref.md#apuscolors) · [Compress](foundation_api_ref.md#apuscompress) · [Config](foundation_api_ref.md#apusconfig) · [Containers](foundation_api_ref.md#apuscontainers) · [ControlFiles](foundation_api_ref.md#apuscontrolfiles) · [Conv](foundation_api_ref.md#apusconv) · [Core](foundation_api_ref.md#apuscore) · [CPU](foundation_api_ref.md#apuscpu) · [Crypto](foundation_api_ref.md#apuscrypto) · [Database](foundation_api_ref.md#apusdatabase) · [EventMan](foundation_api_ref.md#apuseventman) · [FastGFX](foundation_api_ref.md#apusfastgfx) · [Files](foundation_api_ref.md#apusfiles) · [FreeTypeFont](foundation_api_ref.md#apusfreetypefont) |
+| G–H | [GeoIP](foundation_api_ref.md#apusgeoip) · [Geom2D](foundation_api_ref.md#apusgeom2d) · [Geom3D](foundation_api_ref.md#apusgeom3d) · [GfxFilters](foundation_api_ref.md#apusgfxfilters) · [GfxFormats](foundation_api_ref.md#apusgfxformats) · [GlyphCache](foundation_api_ref.md#apusglyphcache) · [HashMaps](foundation_api_ref.md#apushashmaps) · [HtmlTree](foundation_api_ref.md#apushtmltree) · [HttpRequests](foundation_api_ref.md#apushttprequests) · [HttpServer](foundation_api_ref.md#apushttpserver) · [Huffman](foundation_api_ref.md#apushuffman) |
+| I–P | [Images](foundation_api_ref.md#apusimages) · [Lib](foundation_api_ref.md#apuslib) · [Log](foundation_api_ref.md#apuslog) · [Logging](foundation_api_ref.md#apuslogging) · [LongMath](foundation_api_ref.md#apuslongmath) · [MemoryLeakUtils](foundation_api_ref.md#apusmemoryleakutils) · [Profiling](foundation_api_ref.md#apusprofiling) · [Publics](foundation_api_ref.md#apuspublics) |
+| Q–S | [RegExpr](foundation_api_ref.md#apusregexpr) · [Regions](foundation_api_ref.md#apusregions) · [RSA](foundation_api_ref.md#apusrsa) · [SCGI](foundation_api_ref.md#apusscgi) · [Socket](foundation_api_ref.md#apussocket) · [Spatial](foundation_api_ref.md#apusspatial) · [StackTrace](foundation_api_ref.md#apusstacktrace) · [Strings](foundation_api_ref.md#apusstrings) |
+| T–Z | [TCP](foundation_api_ref.md#apustcp) · [TextUtils](foundation_api_ref.md#apustextutils) · [Threads](foundation_api_ref.md#apusthreads) · [Translation](foundation_api_ref.md#apustranslation) · [Tweenings](foundation_api_ref.md#apustweenings) · [Types](foundation_api_ref.md#apustypes) · [UnicodeFont](foundation_api_ref.md#apusunicodefont) · [Utils](foundation_api_ref.md#apusutils) · [VertexLayout](foundation_api_ref.md#apusvertexlayout) · [WebSocket](foundation_api_ref.md#apuswebsocket) · [WorkPool](foundation_api_ref.md#apusworkpool) · [WSClient](foundation_api_ref.md#apuswsclient) |
 
 For raw UDP use `Apus.Socket`. The older `UDPSocket2` belongs to the
 legacy network code. The [engine networking chapter](../manual/networking.md)
@@ -138,7 +130,6 @@ deciding which files a standalone program needs to ship.
 |---|---|
 | `Apus.*.pas` and `*.inc` | Library sources and shared compiler settings |
 | [manual](manual) | Task guides and standalone programs |
-| [tests](tests/README.md) | Tests and benchmarks. From that directory run `test.bat Types` on Windows or `./test.sh Types` on Linux to check the buffer examples. |
 | [extra](extra) | Third-party units and link-time dependencies |
-| [bin](bin) | Runtime libraries for tools and tests |
+| [bin](bin) | Runtime libraries for standalone programs |
 | [tools](tools) | Small HTML tools for generating Pascal data |

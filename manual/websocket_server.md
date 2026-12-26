@@ -360,5 +360,3 @@ the log quickly.
   `realIPHeader`.
 - `Apus.WebSocket`: `TWsSession` (limits, keepalive, state, `Receive`), `TWsMessage`,
   `WS_CLOSE_*` codes, handshake functions for a client.
-- Tests: `Base/tests/TestHttpServer.dpr` (server with a client over TCP),
-  `Base/tests/TestWebSocket.dpr` (protocol and session without sockets).

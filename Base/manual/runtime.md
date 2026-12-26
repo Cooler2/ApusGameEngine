@@ -1,6 +1,6 @@
 # Workers, signals and diagnostics
 
-[Base manual](../README.md) · [CPU images](images.md) · [Networking](networking.md)
+[Base manual](../README.md) · [API reference](../foundation_api_ref.md#multithreading-and-events) · [CPU images](images.md) · [Networking](networking.md)
 
 A batch tool can wait for every job before writing a report. A preview
 window needs to stay responsive and can discard work when a newer edit
@@ -67,9 +67,6 @@ jobs that failed. Track results explicitly when success matters.
   producers. Join producers before freeing the pool. Calling `WaitIdle`,
   `Close` or `Free` from the pool's own handler can deadlock.
 
-See [work pool tests](../tests/TestWorkPool.dpr) for cancellation, queue
-limits and ordering.
-
 ## Own a long-lived thread
 
 Keep the `IThread` returned by `Thread.Start`. For a worker with parameters,
@@ -82,7 +79,6 @@ shared state. After a timed wait check `IsRunning`.
 Use `ctx.SetError` for a failure and read `Status` and `StatusText` from
 the creator. Read `ResultData` after `TThreadStatus.Finished`. Calling
 `TakeObject` transfers ownership of a published object to the caller.
-See [thread tests](../tests/TestThreads.dpr).
 
 For one counter, use `Atomic` on naturally aligned storage. For several
 fields that must change together, initialize a `TLock` with `Init(name)`,
@@ -103,8 +99,7 @@ A console application must pump its own queues. An event tag can carry
 an ID. A pointer in the same slot adds no ownership.
 
 The [runnable delivery example](../../manual/jobs.md#choose-signal-delivery)
-shows registration and cleanup. See [event tests](../tests/TestEventMan.dpr)
-for multithreaded dispatch. When retiring a listener, stop producers and
+shows registration and cleanup. When retiring a listener, stop producers and
 account for outstanding calls before freeing the receiver.
 
 ## Find a slow or failed job

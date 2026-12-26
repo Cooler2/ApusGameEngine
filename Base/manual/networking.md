@@ -1,6 +1,6 @@
 # Networking in a standalone program
 
-[Base manual](../README.md) · [Workers and signals](runtime.md) · [Engine sessions](../../manual/networking.md)
+[Base manual](../README.md) · [API reference](../foundation_api_ref.md#networking) · [Workers and signals](runtime.md) · [Engine sessions](../../manual/networking.md)
 
 Choose the unit that matches the messages your application already has.
 Most of the socket classes make progress when you call `Poll`. A console
@@ -17,7 +17,6 @@ service needs a loop even when no user is typing.
 
 ## Parse a frame without a socket
 
-This is a way to test a protocol handler before connecting two processes.
 The server sends an unmasked text frame. The receiving parser uses the
 client role.
 
@@ -58,8 +57,7 @@ several frames in one read. Keep **one parser per connection**. Call
 session behavior above the parser. For the built-in `TWsClient`, call
 `Poll` regularly on one thread. Its callbacks run there. Send after
 `onOpen`, call `Close` to begin closing and let `Poll` return before
-freeing the client. See [parser tests](../tests/TestWebSocket.dpr) and
-the [client example](../../manual/websocket_server.md#client-side).
+freeing the client. See the [client example](../../manual/websocket_server.md#client-side).
 
 ## Request and response lifetime
 
@@ -75,8 +73,7 @@ On a server, `THttpContext` is valid during `onRequest`. Call `Respond`
 or `RespondError` for an immediate answer. For long polling, call `Defer`
 and keep `Handle` for the eventual response. A slot can be reused after
 disconnect, so use the full handle. For a WebSocket endpoint see
-[upgrade and authorization](../../manual/websocket_server.md) and
-[server tests](../tests/TestHttpServer.dpr).
+[upgrade and authorization](../../manual/websocket_server.md).
 
 ## Frame a TCP stream or read a datagram
 
@@ -87,7 +84,7 @@ length-prefixed message, read the header through a copy of the cursor.
 Check the length against your limit. Only advance the original cursor
 when the entire message is present. Loop while complete messages remain.
 Copy data needed after the callback. Watch `SendQueueSize` when producing
-data faster than a peer can receive it. See [TCP tests](../tests/TestTCP.dpr).
+data faster than a peer can receive it.
 
 For `TSocket.ReceiveFrom` reset the size argument to buffer capacity
 on each call. Success returns the received size and sender. IP is in

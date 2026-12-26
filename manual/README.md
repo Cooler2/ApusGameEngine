@@ -9,7 +9,8 @@ tool can surround a zoomable canvas with palettes and property editors.
 The engine shares its foundation with standalone Pascal programs.
 The **[Base library manual](../Base/README.md)** covers UTF-8, collections,
 files, geometry, image processing, background jobs and networking.
-These units also work in tools and servers with their own main loop.
+Use the **[Base API reference](../Base/foundation_api_ref.md)** to find
+a type or function by system and jump to its declaring unit.
 
 **For coding agents** — read the opening pages of both manuals. Look up
 data structures and operations in Base. Use this manual to find out when
@@ -61,12 +62,12 @@ before [creating a texture](ch21_resource_system.md).
 |---|---|---|
 | [UTF-8 text and conversion](../Base/manual/foundation.md#read-a-text-field) | [Apus.Strings](../Base/Apus.Strings.pas), [Apus.Conv](../Base/Apus.Conv.pas) | [Byte and character counts](../Base/README.md#build-a-first-program) |
 | [Collections and indexes](../Base/manual/collections.md) | [Apus.Containers](../Base/Apus.Containers.pas), [Apus.HashMaps](../Base/Apus.HashMaps.pas) | [Indexing by name](../Base/manual/collections.md#keep-an-index-into-a-growing-array) |
-| [Vectors, intersections and transforms](../Base/manual/geometry.md) | [Apus.Geom2D](../Base/Apus.Geom2D.pas), [Apus.Geom3D](../Base/Apus.Geom3D.pas) | [Vector and geometry tests](../Base/tests/TestGeom2D.dpr) |
-| [Files, buffers and typed settings](../Base/manual/storage.md) | [Apus.Types](../Base/Apus.Types.pas), [Apus.Files](../Base/Apus.Files.pas), [Apus.Config](../Base/Apus.Config.pas) | [File providers](../Base/tests/TestFiles.dpr), [configuration](config_files.md) |
-| [Pixels, image formats and filters](../Base/manual/images.md) | [Apus.Images](../Base/Apus.Images.pas), [Apus.GfxFormats](../Base/Apus.GfxFormats.pas), [Apus.GfxFilters](../Base/Apus.GfxFilters.pas) | [Formats](../Base/tests/TestGfxFormats.dpr), [filters](../Base/tests/TestGfxFilters.dpr) |
-| [Events and background jobs](../Base/manual/runtime.md), [interpolation](../Base/manual/geometry.md#choose-how-a-value-moves) | [Apus.EventMan](../Base/Apus.EventMan.pas), [Apus.Tweenings](../Base/Apus.Tweenings.pas), [Apus.WorkPool](../Base/Apus.WorkPool.pas) | [Events](../Base/tests/TestEventMan.dpr), [tweening](../Base/tests/TestTweenings.dpr), [job scheduling](../Base/tests/TestWorkPool.dpr) |
+| [Vectors, intersections and transforms](../Base/manual/geometry.md) | [Apus.Geom2D](../Base/Apus.Geom2D.pas), [Apus.Geom3D](../Base/Apus.Geom3D.pas) | [Picking a line](../Base/manual/geometry.md#pick-a-line-on-a-map), [ray intersection](../Base/manual/geometry.md#pick-a-surface-in-3d) |
+| [Files, buffers and typed settings](../Base/manual/storage.md) | [Apus.Types](../Base/Apus.Types.pas), [Apus.Files](../Base/Apus.Files.pas), [Apus.Config](../Base/Apus.Config.pas) | [Binary file](../Base/manual/storage.md#write-and-read-a-small-file), [configuration](config_files.md) |
+| [Pixels, image formats and filters](../Base/manual/images.md) | [Apus.Images](../Base/Apus.Images.pas), [Apus.GfxFormats](../Base/Apus.GfxFormats.pas), [Apus.GfxFilters](../Base/Apus.GfxFilters.pas) | [Generating a normal map](../Base/manual/images.md#make-a-normal-map) |
+| [Events and background jobs](../Base/manual/runtime.md), [interpolation](../Base/manual/geometry.md#choose-how-a-value-moves) | [Apus.EventMan](../Base/Apus.EventMan.pas), [Apus.Tweenings](../Base/Apus.Tweenings.pas), [Apus.WorkPool](../Base/Apus.WorkPool.pas) | [Signals](jobs.md#choose-signal-delivery), [tweening](scenes.md#animate-a-value-between-updates), [worker pool](../Base/manual/runtime.md#run-a-batch) |
 | [HTTP or WebSocket connections](../Base/manual/networking.md) | [Apus.HttpServer](../Base/Apus.HttpServer.pas), [Apus.WebSocket](../Base/Apus.WebSocket.pas), [Apus.WSClient](../Base/Apus.WSClient.pas) | [Server and client](websocket_server.md) |
-| Read or generate a triangle mesh without a display | [Apus.Engine.OBJLoader](../Apus.Engine.OBJLoader.pas), [Apus.Engine.Mesh](../Apus.Engine.Mesh.pas), [Apus.Engine.MeshShapes](../Apus.Engine.MeshShapes.pas) | [OBJ parsing](../tests/TestObjMesh.dpr), [procedural geometry](../tests/TestMeshShapes.dpr) |
+| Read or generate a triangle mesh without a display | [Apus.Engine.OBJLoader](../Apus.Engine.OBJLoader.pas), [Apus.Engine.Mesh](../Apus.Engine.Mesh.pas), [Apus.Engine.MeshShapes](../Apus.Engine.MeshShapes.pas) | [OBJ reader](application.md#using-selected-units), [MeshLab](../demo/2-features/MeshLab) |
 
 `ParseMeshOBJ` returns a `TMesh` containing
 arrays of vertices and indices. A converter can inspect them, write its
@@ -83,7 +84,7 @@ requirement and try it with your own data before committing to a port.
 ### Shared foundation
 
 The [Base library manual](../Base/README.md) has its own task index,
-standalone programs and [module directory](../Base/README.md#module-overview).
+standalone programs and [API reference by system](../Base/foundation_api_ref.md#systems).
 Start there for code that can run outside the application framework.
 
 ### Part I · Engine fundamentals

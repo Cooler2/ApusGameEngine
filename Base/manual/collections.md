@@ -1,6 +1,6 @@
 # Collections and ownership
 
-[Base manual](../README.md) · [Values and text](foundation.md) · [Buffers and files](storage.md)
+[Base manual](../README.md) · [API reference](../foundation_api_ref.md#data-structures-and-binary-buffers) · [Values and text](foundation.md) · [Buffers and files](storage.md)
 
 Start with how you will read the data. A renderer may walk all visible
 items every frame. A loader may need to find one item by name. Keeping
@@ -65,10 +65,6 @@ supplies a fallback. `Remove` drops one mapping. Initialize a local map
 with `Init` before sharing it. Individual lookups and updates take a lock.
 Protect a read followed by a write as a single operation if other threads
 can intervene. The same applies to the array and index above.
-
-[Map tests](../tests/TestHashMaps.dpr) exercise replacement, removal and
-growth. [Container tests](../tests/TestContainers.dpr) cover ordering,
-capacity and managed elements.
 
 ## Bound a queue
 

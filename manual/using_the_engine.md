@@ -5,7 +5,7 @@
 ## 1. Finding your way around the code
 
 Agents working with Apus Engine need to know **both manuals**. Use
-[Base by task](../Base/README.md#choose-a-unit) for the Pascal library
+the [Base API reference](../Base/foundation_api_ref.md) for Pascal units
 and the [engine manual](README.md) for the application around it.
 For example, to load a custom image format, check pixel storage in Base
 and texture lifetime in the engine before choosing the return type.
@@ -41,7 +41,7 @@ identify dependencies and test a small subset independently.
 | Read keys, pointers and gamepads | `onKeyDown`, `controllers`, `TGameBase.DPadCustomPoint` | [Apus.Engine.Keys](../Apus.Engine.Keys.pas), [Apus.Engine.Window](../Apus.Engine.Window.pas), [Apus.Engine.Controller](../Apus.Engine.Controller.pas) | [InputDemo](../demo/2-features/InputDemo/InputDemoApp.pas), [controller setup](ui.md#controllers-and-directional-navigation), [TouchDemo](../demo/2-features/TouchDemo/TouchDemoApp.pas) |
 | Play samples or stream audio | `sound.Play`, `PlayMusic`, `PlayFile`, `PlayStream` | [Apus.Engine.Sound](../Apus.Engine.Sound.pas), [Apus.Engine.SoundSDL](../Apus.Engine.SoundSDL.pas) | [SoundDemo](../demo/2-features/SoundDemo/SoundDemoApp.pas) (`-dSDLMIX`), [audio](audio.md) |
 | Serve requests or handle WebSockets | `THttpServer`, `TWsClient` | [Apus.HttpServer](../Base/Apus.HttpServer.pas), [Apus.WSClient](../Base/Apus.WSClient.pas) | [WebSockets](websocket_server.md) |
-| Send data blocks over UDP | `NetInit`, `TConnection.SendData`, `GetMsg`, `NetDone` | [Apus.Engine.UdpTransport](../Apus.Engine.UdpTransport.pas) | [UDP](networking.md#receive-a-data-block-over-udp), [tests](../tests/TestUdpTransport.dpr) |
+| Send data blocks over UDP | `NetInit`, `TConnection.SendData`, `GetMsg`, `NetDone` | [Apus.Engine.UdpTransport](../Apus.Engine.UdpTransport.pas) | [UDP](networking.md#receive-a-data-block-over-udp) |
 | Exchange game messages over HTTP | `TGameServer`, `Connect`, `SendData` | [Apus.Engine.HttpGameServer](../Apus.Engine.HttpGameServer.pas), [Apus.Engine.HttpGameClient](../Apus.Engine.HttpGameClient.pas) | [Session flow](networking.md), [server](../demo/2-features/Networking/NetServerScene.pas), [client](../demo/2-features/Networking/NetClientScene.pas) |
 
 ### Widgets and debugging
@@ -53,7 +53,7 @@ identify dependencies and test a small subset independently.
 | Choose a palette or style an element | `ApplyTheme`, `element.style.SetAttr` | [Apus.Engine.Style](../Apus.Engine.Style.pas) | [StyleDemo](../demo/2-features/StyleDemo/StyleDemoApp.pas), [theme keys](#standard-widget-themes) |
 | Draw a custom control in the stock style | `DrawElementBox`, `ResolveUITextStyle`, `WriteUIText`, `TTextAlignment` | [Apus.Engine.DefaultStyle](../Apus.Engine.DefaultStyle.pas), [Apus.Engine.Types](../Apus.Engine.Types.pas) | [Text and DPI](text_and_dpi.md) |
 | Display a temporary message | `ShowToast(text,kind)` | [Apus.Engine.Notifications](../Apus.Engine.Notifications.pas) | [Startup warnings](../Apus.Engine.GameApp.pas) |
-| Inspect controls and tune values at runtime | `Ctrl+Shift+I`, `TTunerWindow` | [Apus.Engine.UIInspector](../Apus.Engine.UIInspector.pas), [Apus.Engine.Tuner](../Apus.Engine.Tuner.pas) | [Tuner test](../tests/TestTuner.dpr) |
+| Inspect controls and tune values at runtime | `Ctrl+Shift+I`, `TTunerWindow` | [Apus.Engine.UIInspector](../Apus.Engine.UIInspector.pas), [Apus.Engine.Tuner](../Apus.Engine.Tuner.pas) | [Runtime inspection](timing.md), [ShadowMap](../demo/3-advanced/ShadowMap) |
 | Measure frame stutter | `window.timings`, Robot `fps` | [Apus.Engine.Window](../Apus.Engine.Window.pas), [Apus.Engine.Game](../Apus.Engine.Game.pas) | [Timing](timing.md), [MeshStress](../demo/3-advanced/MeshStress) |
 | Drive a running UI from a test | `ui.tree`, `ui.element` | [Apus.Engine.RobotAPI](../Apus.Engine.RobotAPI.pas) | [Robot API](../robot_api_protocol.md) |
 
@@ -76,10 +76,10 @@ identify dependencies and test a small subset independently.
 
 | Task | Entry point | Source | Example or guide |
 |---|---|---|---|
-| Read and write typed settings | `TConfig` | [Apus.Config](../Base/Apus.Config.pas) | [Configuration](config_files.md), [tests](../Base/tests/TestConfig.dpr) |
-| Read assets through file providers | `Files.Exists`, `Files.LoadAsBytes`, `Files.Save` | [Apus.Files](../Base/Apus.Files.pas) | [File tests](../Base/tests/TestFiles.dpr) |
+| Read and write typed settings | `TConfig` | [Apus.Config](../Base/Apus.Config.pas) | [Configuration](config_files.md), [saving settings](../Base/manual/storage.md#settings-and-live-values) |
+| Read assets through file providers | `Files.Exists`, `Files.LoadAsBytes`, `Files.Save` | [Apus.Files](../Base/Apus.Files.pas) | [Archive providers](../Base/manual/storage.md#add-an-archive-or-overlay) |
 | Locate bundled resources and writable folders | `BaseDir`, `AppDataDir`, `LogDir`, `TempDir` | [Apus.Core](../Base/Apus.Core.pas) | [Application bundles](../platform/BUILDING_BUNDLES.md) |
-| Store numbers independently of locale | `Conv.ToStr(v,maxDec,minDec,'.')`, `Conv.ToFloat` | [Apus.Conv](../Base/Apus.Conv.pas) | [Conversion tests](../Base/tests/TestConv.dpr) |
+| Store numbers independently of locale | `Conv.ToStr(v,maxDec,minDec,'.')`, `Conv.ToFloat` | [Apus.Conv](../Base/Apus.Conv.pas) | [Conversion rules](../Base/manual/foundation.md#parse-and-format-deliberately) |
 | Read a `name=value` command-line option | `GetParam` | [Apus.Utils](../Base/Apus.Utils.pas) | [Application startup](../Apus.Engine.GameApp.pas) |
 
 ### Standard widget themes

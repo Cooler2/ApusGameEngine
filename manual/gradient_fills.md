@@ -86,7 +86,7 @@ A ramp is a texture switch on top of the program switch (the border has its own 
 | Function | Use |
 |---|---|
 | `IsVisible` | false for `fkNone` and for fully transparent colors |
-| `ColorAt(x,y,box)`, `ParamAt`, `ColorAtParam`, `GetLine` | CPU evaluation: custom geometry, tests (edge fills give the inner color, ramps are ignored) |
+| `ColorAt(x,y,box)`, `ParamAt`, `ColorAtParam`, `GetLine` | CPU evaluation: custom geometry (edge fills give the inner color, ramps are ignored) |
 | `Add(c)`, `Sub(c)`, `MixWith(c,t)` | `Color.Add/Sub/Mix` on every stop - derived state colors |
 | `Faded(k)` | alpha of every stop multiplied by `k` (fades); a ramp is not faded |
 | `TFill.Mix(a,b,t,r)` | interpolate two fills (see "Transitions"); false if they can't be |
@@ -276,9 +276,6 @@ there:
 
 ## See also
 
-- `demo/2-features/Draw2D` - screen 3 (`-screen=3`) shows every fill feature: angles, stops, spread,
+- [Draw2D](../demo/2-features/Draw2D) - screen 3 (`-screen=3`) shows every fill feature: angles, stops, spread,
   edge fills, units, transparency, ramps, `Mix` and a cross-fade; screen 2 - `RoundRect`
   with gradients and per-corner radii.
-- `tests/TestFill.dpr` (CPU), `tests/TestFillShapes.dpr`, `tests/TestStyleFill.dpr` (GL) -
-  executable examples of every case above.
-- `tests/BenchUIShapes.dpr` - the bench behind the performance notes.

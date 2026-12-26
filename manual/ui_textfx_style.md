@@ -107,7 +107,3 @@ Run [StyleDemo](../demo/2-features/StyleDemo). The first two buttons show
 a wrapper and a separate caption child beside an icon. Press each button
 and watch how the text moves with the rest of the content. The disabled
 sample shows how the wrapper follows the button state.
-
-For executable examples of clipping, opacity and effect caching, see
-[TestTextFXStyle](../tests/TestTextFXStyle.dpr) and
-[TestTextEffects](../tests/TestTextEffects.dpr).

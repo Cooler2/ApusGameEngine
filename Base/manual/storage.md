@@ -1,10 +1,10 @@
 # Buffers, files and settings
 
-[Base manual](../README.md) · [Collections](collections.md) · [Geometry](geometry.md)
+[Base manual](../README.md) · [API reference](../foundation_api_ref.md#files-and-configuration) · [Collections](collections.md) · [Geometry](geometry.md)
 
 A format reader can take a `TBuffer` and know nothing about the origin
 of its bytes. Feed it a file in a converter, a block in an asset pack or
-a few deliberately truncated bytes in a test. Keep the owner of the
+a message received over TCP. Keep the owner of the
 bytes alive for the entire read.
 
 ## Write and read a small file
@@ -67,8 +67,7 @@ the end of the view's lifetime.
   identifiers. Check `BytesLeft` if trailing data would be an error.
 - Catch `EBufferOverrun` at the record or file boundary. Truncated reads,
   invalid seeks and overflowing flex integers can raise it even in a
-  release build. Discard a partially decoded record. See
-  [buffer tests](../tests/TestTypes.dpr).
+  release build. Discard a partially decoded record.
 
 For repeated bytes such as masks, try `RLE.Pack` and `RLE.Unpack` from
 [Apus.Compress](../Apus.Compress.pas). `LZ.Compress` handles repeated
@@ -76,7 +75,6 @@ sequences in text-like data. Its `String8` result contains binary data.
 Store it byte for byte. `Patch.Create` compares two equal-sized blocks
 and `Patch.Apply` updates a copy of the original in place. Keep the base
 version with the patch and measure on real data before choosing a codec.
-See [round trips](../tests/TestCompress.dpr).
 
 ## Choose the file operation
 
@@ -104,7 +102,7 @@ When `tile.png` and `tile.jpg` represent the same asset, `Files.SelectFile`
 returns the winning index or -1. By default the newest file wins, with
 earlier entries winning ties. Implement `IFileSelector` on the outermost
 provider to give layer priority precedence over timestamps. Delegate a
-miss with `Files.SelectFile(names,next)`. See [file tests](../tests/TestFiles.dpr).
+miss with `Files.SelectFile(names,next)`.
 
 ## Settings and live values
 
@@ -144,7 +142,8 @@ The second constructor argument makes a missing file optional. A syntax
 error still sets `LoadError`. On an initial load failure,
 reads give defaults and `Save` leaves the broken file untouched. For a live editor,
 `ReloadIfChanged` keeps the previous valid content after a failed reload.
-Obtain fresh node handles after a successful reload. The
+A `TCfgNode` follows its path through reloads. If a key disappears, the
+handle reports it as missing. Keep its `TConfig` alive. The
 [CTL3 guide](../../manual/config_files.md) covers includes, defaults,
 format compatibility and preservation of comments.
 
@@ -154,5 +153,4 @@ Use [Apus.Publics](../Apus.Publics.pas) for live inspection or expressions.
 can rebuild dependent data and clear it. `EvalFloat('Radius*2')` reads
 the current value. Keep both addresses stable, call `UnpublishVar(@radius)`
 before releasing the storage and account for descriptions surviving
-unpublication when reusing names. See [public variable tests](../tests/TestPublics.dpr)
-and [configuration tests](../tests/TestConfig.dpr).
+unpublication when reusing names.

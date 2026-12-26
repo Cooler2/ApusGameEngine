@@ -1,8 +1,8 @@
 # Values, time and UTF-8
 
-[Base manual](../README.md) · [API quick reference](../foundation_api_ref.md) · [Collections](collections.md)
+[Base manual](../README.md) · [API reference](../foundation_api_ref.md#strings-and-conversion) · [Collections](collections.md)
 
-A simulation can run in a game, a replay viewer and a test runner. Keep
+A simulation can run in a game, a replay viewer and a batch solver. Keep
 the clock, random state and inputs explicit so that all three can call
 the same update routine.
 
@@ -50,8 +50,7 @@ For repeatable inputs, give each simulation its own `TRandom` and call
 `Init(seed,stream)`. Keep the call order stable. `Int(n)` uses an exclusive
 upper bound, `Range(lo,hi)` includes both endpoints and `Float` gives a
 value in [0, 1). Use `InitUnique` for variation between runs. Keep random
-state private to a worker or synchronize access. See the [clock and
-generator tests](../tests/TestCore.dpr).
+state private to a worker or synchronize access.
 
 ## Read a text field
 
@@ -97,7 +96,7 @@ For a persistent document with typed defaults and sections, use
   `ByteArray` or a [buffer](storage.md).
 - `SplitLines` handles CR, LF and CRLF. Use `SplitOutsideQuotes` when
   quoted delimiters should stay in a field, or `SplitEscaped` for
-  backslash escapes. See [string tests](../tests/TestStrings.dpr).
+  backslash escapes.
 
 ## Parse and format deliberately
 
@@ -112,4 +111,4 @@ Use `Conv.ToStr` for numbers, `FormatSize` for a display size and
 `HexDump` to inspect bytes. `Conv.ToBase64` produces standard padded
 Base64. The decoder accepts unpadded data and treats unknown characters
 as zero. Validate the alphabet and padding separately for a strict file
-format. [Conversion tests](../tests/TestConv.dpr) include standard vectors.
+format.

@@ -88,6 +88,7 @@ See the [releases](https://github.com/Cooler2/ApusGameEngine/releases) and [road
 
 - [Engine manual](manual/README.md) — which projects the engine fits, what you can reuse separately and how the main components work together.
 - [Base library manual](Base/README.md) — choosing and using the Pascal units shared by the engine and standalone programs.
+- [Base API reference](Base/foundation_api_ref.md) — systems, units, interfaces and functions with usage notes.
 - [API guide by task](manual/using_the_engine.md) — units, source files and working examples.
 - [Demo inventory](demo/demo_inventory.md).
 - [Platform build notes](platform/README.md) and [macOS application bundles](platform/BUILDING_BUNDLES.md).

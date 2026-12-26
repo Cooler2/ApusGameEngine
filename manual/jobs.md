@@ -99,7 +99,7 @@ only and never wait for the pool to become idle. At shutdown stop new
 submissions, call `Close`, join producers and then free the pool.
 `Close` drops pending items and waits for running ones. To finish every
 accepted job first, stop producers and call `WaitIdle` before `Close`.
-See [work pool tests](../Base/tests/TestWorkPool.dpr).
+See the [standalone batch example](../Base/manual/runtime.md#run-a-batch).
 
 ## Hand off a result
 
@@ -121,6 +121,6 @@ See [work pool tests](../Base/tests/TestWorkPool.dpr).
 A worker that needs protected access to window state can use `wnd.Lock`.
 On success it also sets the thread's current `window` until `Unlock`.
 It provides no GL context. See [window lifetime](application.md#which-window-am-i-working-with)
-and [EventMan tests](../Base/tests/TestEventMan.dpr).
+and [signal delivery](#choose-signal-delivery).
 
 **Next** · [Images and textures](ch21_resource_system.md)

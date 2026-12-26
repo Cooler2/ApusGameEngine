@@ -78,8 +78,8 @@ See [ProjectTemplate](../demo/1-start/ProjectTemplate/README.md#build-options).
   [task index](using_the_engine.md#2-units-and-examples) also points at
   the implementing units. [UI](../Apus.Engine.UI.pas) re-exports common
   control and layout types.
-- [Base tests](../Base/tests/README.md) and [engine tests](../tests/)
-  show small calls with expected results. The [demo inventory](../demo/demo_inventory.md)
+- The [Base API reference](../Base/foundation_api_ref.md) groups reusable types and calls by unit.
+  The [demo inventory](../demo/demo_inventory.md)
   covers interactive behavior. Check [migration notes](../engine_changes.md)
   before porting code that imports retired units.
 

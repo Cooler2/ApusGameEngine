@@ -1,11 +1,11 @@
 # Geometry, picking and interpolation
 
-[Base manual](../README.md) · [Storage](storage.md) · [CPU images](images.md)
+[Base manual](../README.md) · [API reference](../foundation_api_ref.md#geometry-and-motion) · [Storage](storage.md) · [CPU images](images.md)
 
 A map editor needs distances to lines, a viewer needs to pick a face and
 a simulator needs to reject objects outside the camera view. These are
-CPU calculations. The same code can run in a console test with known
-coordinates.
+CPU calculations. The same code can run in a command-line tool that reads coordinates
+from a file.
 
 ## Pick a line on a map
 
@@ -39,7 +39,7 @@ end.
 The closest point is `(10,0)` and `t` is 1. `ClosestPoint` clamps to
 the segment. For an infinite guide line, `ProjectPoint` gives the
 unclamped parameter (1.2 here) and signed deviation. A zero-length
-segment yields the first endpoint and `t=0`. See [2D tests](../tests/TestGeom2D.dpr).
+segment yields the first endpoint and `t=0`.
 
 `TVec2` and `TVec3` store single-precision coordinates. Their `d` variants
 use doubles. Prefer doubles when small differences between large world
@@ -81,8 +81,7 @@ keep the closest forward hit. The weights of the three vertices are
 `1-u-v`, `u` and `v`. Use them to interpolate texture coordinates or
 vertex colors. Test in one coordinate system. If each object has its own
 scale and you normalize transformed rays, compare hit positions back in
-world space. The [spatial tests](../tests/TestSpatial.dpr) also cover
-spheres, planes and frusta.
+world space.
 
 ## Compose transforms
 
@@ -90,7 +89,7 @@ spheres, planes and frusta.
 transform, then the view, then the projection gives
 `mvp:=model*view*projection`. The engine's OpenGL path uses the same
 bytes with column vectors in GLSL. Transposing again on the CPU would
-change the result. See [matrix tests](../tests/TestGeom3D.dpr).
+change the result.
 
 Build `TFrustum` with `InitFromMVP` and call `IntersectsBox` or
 `IntersectsSphere` to discard objects outside the view. A frustum from
@@ -116,5 +115,4 @@ frame restarts the motion.
 
 For two to four packed `single` components, initialize with
 `Assign(vector,count)`, then use `AnimateVec` and `GetValue` with the
-same layout. See [interruption tests](../tests/TestTweenings.dpr) and
-[scene integration](../../manual/scenes.md#animate-a-value-between-updates).
+same layout. See [scene integration](../../manual/scenes.md#animate-a-value-between-updates).

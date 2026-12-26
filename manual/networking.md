@@ -12,8 +12,8 @@ a live monitoring connection have different lifetimes.
 | Serve requests from a tool or service | [Apus.HttpServer](../Base/Apus.HttpServer.pas) | Poll and dispatch requests, bound handler work |
 | Exchange messages with an existing WebSocket peer | [Apus.WSClient](../Base/Apus.WSClient.pas), [Apus.WebSocket](../Base/Apus.WebSocket.pas) | Use the client transport or integrate the protocol with a transport. See [server and client](websocket_server.md). |
 | Run a game session with login and message delivery over HTTP | [HttpGameClient](../Apus.Engine.HttpGameClient.pas), [HttpGameServer](../Apus.Engine.HttpGameServer.pas) | Account provider, session state, game rules and message format |
-| Use engine connections over UDP | [UdpTransport](../Apus.Engine.UdpTransport.pas) | Manage connection and message lifetimes. See [UDP tests](../tests/TestUdpTransport.dpr). |
-| Implement your own byte stream | [Apus.TCP](../Base/Apus.TCP.pas), [Apus.Socket](../Base/Apus.Socket.pas) | Define message framing, size limits and behavior on partial reads and disconnects. See [TCP tests](../Base/tests/TestTCP.dpr). |
+| Use engine connections over UDP | [UdpTransport](../Apus.Engine.UdpTransport.pas) | Manage connection and message lifetimes. See [UDP delivery](#receive-a-data-block-over-udp). |
+| Implement your own byte stream | [Apus.TCP](../Base/Apus.TCP.pas), [Apus.Socket](../Base/Apus.Socket.pas) | Define message framing, size limits and behavior on partial reads and disconnects. See [framing a stream](../Base/manual/networking.md#frame-a-tcp-stream-or-read-a-datagram). |
 
 ## Handle a single request
 
@@ -94,19 +94,8 @@ account and transport design.
   is still valid. Free the server from the owner that drives `Poll`.
   See [signals and jobs](jobs.md) for shutdown across threads.
 
-## Test without windows
-
-The [loopback test](../tests/TestHttpGameClient.dpr) drives the same
-session units without a GUI. With port 18789 available on Windows x64,
-run the following from the repository root.
-
-```powershell
-.\build.cmd tests\TestHttpGameClient.dpr
-.\bin64\TestHttpGameClient.exe
-```
-
-It checks login, both directions of message delivery, broadcast, logout
-and the final online count. If this succeeds while a scene remains stuck,
-check its `Process` calls and the thread that registered the queued handler.
+If a connected scene never sees a reply, check that it calls `Process`
+regularly and that the thread that registered the queued handler pumps
+signals. For details see [delivery modes](jobs.md#choose-signal-delivery).
 
 **Next** · [WebSocket server and client](websocket_server.md)

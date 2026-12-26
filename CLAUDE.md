@@ -77,7 +77,7 @@ This replaces the old `ADDANSI` pattern. Use `{$IFDEF UNICODE}` directly.
 
 ### Base Library (`Base/Apus.*.pas`) - 57 modules
 
-See the [Base module overview](Base/README.md#module-overview) and [per-module build and test status](Base/engine5_status.md).
+See the [Base API reference by system](Base/foundation_api_ref.md#systems) and [per-module build and test status](Base/engine5_status.md).
 
 **Module Groups:**
 - **Foundation**: Core, Types, Classes, Containers, HashMaps, EventMan, Lib (re-export facade)

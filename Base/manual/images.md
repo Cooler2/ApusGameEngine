@@ -1,6 +1,6 @@
 # Images in CPU memory
 
-[Base manual](../README.md) · [Geometry](geometry.md) · [Workers and events](runtime.md)
+[Base manual](../README.md) · [API reference](../foundation_api_ref.md#images-and-software-drawing) · [Geometry](geometry.md) · [Workers and events](runtime.md)
 
 An asset compiler can decode a bitmap, build a normal map and write a
 new file without opening a window. An editor can do the same work and
@@ -49,8 +49,7 @@ end.
 The program prints `16x16`. `SaveTGA` returns a byte array. To write it
 to disk, import [Apus.Files](../Apus.Files.pas) and call
 `Files.Save('normal.tga',encoded)`. The normal's X, Y and Z components
-are encoded in red, green and blue. The alpha channel is opaque. The
-[filter tests](../tests/TestGfxFilters.dpr) cover edge sampling and
+are encoded in red, green and blue. The alpha channel is opaque.
 [NormalMap](../../demo/3-advanced/NormalMap) shows the lighting result.
 
 ## Access pixels safely
@@ -98,8 +97,7 @@ allocate a half-size destination and pass the **source** dimensions to
 Codec support depends on the build. FPC has a PNG path through FPImage.
 Delphi needs `LODEPNG` for PNG. The LodePNG path reduces 16-bit samples to
 eight bits and can load grayscale as `ipfMono8`. WebP decoding requires
-`WEBP` and its decoder library. Check [format tests](../tests/TestGfxFormats.dpr)
-with the flags and runtime libraries used by your application.
+`WEBP` and its decoder library.
 
 ## Display and reuse
 
@@ -108,5 +106,4 @@ for upload and resource lifetime. For text drawn repeatedly, the
 [dynamic glyph cache](../Apus.GlyphCache.pas) allocates rectangles in
 an atlas. `Find` looks up a glyph, `TryAlloc` can fail when space runs
 out and `Keep` protects subsequent lookups from eviction until `Release`.
-The caller supplies the pixel storage. See [cache tests](../tests/TestGlyphCache.dpr)
-and [text and DPI](../../manual/text_and_dpi.md) for engine font selection.
+The caller supplies the pixel storage. See [text and DPI](../../manual/text_and_dpi.md) for engine font selection.
