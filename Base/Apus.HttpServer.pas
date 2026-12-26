@@ -9,13 +9,13 @@ interface
 uses Apus.Core, Apus.Types, Apus.TCP, Apus.HashMaps, Apus.WebSocket;
 
 type
-  THttpReqHandle = type cardinal;            // opaque: connection slot + generation
+  THttpReqHandle = type uint64; // opaque: identifies one request, or its upgraded WebSocket
   THttpCompress  = (csNone,csAuto,csForce);  // deflate; default csNone (admin-tier, see Respond)
 
   // Internal (exposed only because they are fields of THttpServer):
   TConnSlot=record       // stable connection registry slot (survives TCP array compaction)
     conn:TObject;         // THttpConn occupying this slot (nil if free)
-    generation:word;      // bumped on release; part of the handle for stale detection
+    generation:cardinal;  // advanced for each request, even on a reused connection
     active:boolean;
   end;
   TIPRec=record          // per-IP penalty with lazy time decay
@@ -178,9 +178,9 @@ type
   THttpConn=class(TTCPServerUser)
     owner:THttpServer;
     slot:integer;          // index into owner.fSlots, -1 if not registered
-    generation:word;
     ctx:THttpContext;
     awaiting:boolean;      // a request was dispatched, response not yet sent
+    resumeInput:boolean;  // a pipelined request is waiting behind a long poll
     deferred:boolean;      // parked long-poll
     deferDeadline:int64;
     wantClose:boolean;     // close after the current response is flushed
@@ -214,17 +214,6 @@ var
 // ============================================================================
 //  Helpers
 // ============================================================================
-function EncodeHandle(slot:integer;generation:word):THttpReqHandle;
-begin
-  result:=THttpReqHandle((cardinal(generation) shl 16) or (cardinal(slot) and $FFFF));
-end;
-
-procedure DecodeHandle(handle:THttpReqHandle;out slot:integer;out generation:word);
-begin
-  slot:=integer(cardinal(handle) and $FFFF);
-  generation:=word((cardinal(handle) shr 16) and $FFFF);
-end;
-
 // Strict dotted IPv4 ('a.b.c.d', each 0..255) in the in_addr layout (first octet in the low byte)
 function ParseIPv4(const st:String8;out ip:cardinal):boolean;
 var
@@ -501,14 +490,9 @@ end;
 
 procedure THttpContext.Defer(timeoutMS:integer);
 var
-  slot:integer;
-  gen:word;
   c:THttpConn;
 begin
-  DecodeHandle(fHandle,slot,gen);
-  if (slot<0) or (slot>high(fServer.fSlots)) then exit;
-  if (not fServer.fSlots[slot].active) or (fServer.fSlots[slot].generation<>gen) then exit;
-  c:=THttpConn(fServer.fSlots[slot].conn);
+  c:=THttpConn(fServer.ConnFromHandle(fHandle));
   if (c=nil) or not c.awaiting then exit; // already answered (or upgraded to WebSocket)
   if timeoutMS<=0 then timeoutMS:=fServer.fDefaultDeferTimeout;
   c.deferred:=true;
@@ -601,7 +585,7 @@ end;
 
 function THttpConn.HandleValue:THttpReqHandle;
 begin
-  result:=EncodeHandle(slot,generation);
+  result:=(uint64(owner.fSlots[slot].generation) shl 32) or cardinal(slot);
 end;
 
 procedure THttpConn.WriteRaw(const httpText:String8);
@@ -795,6 +779,9 @@ begin
   if owner.fGeoIP then ctx.country:=GetCountryByIP(clientIP);
 
   // dispatch
+  // A late reply must not satisfy the next request on this keep-alive connection.
+  with owner.fSlots[slot] do
+    if generation=high(cardinal) then generation:=1 else inc(generation);
   ctx.fHandle:=HandleValue;
   awaiting:=true;
   deferred:=false;
@@ -840,6 +827,13 @@ begin
     buf.Skip(buf.BytesLeft);
     exit;
   end;
+  if deferred then begin
+    // Keep the unread tail in TCP until the outstanding response has gone out.
+    resumeInput:=true;
+    if buf.BytesLeft>owner.fMaxRequestSize then Disconnect;
+    exit;
+  end;
+  resumeInput:=false;
   if buf.size<=0 then exit;
   SetLength(whole,buf.size);
   move(buf.data^,whole[1],buf.size);
@@ -850,6 +844,7 @@ begin
     inc(offset,consumed);
     if wantClose or deferred or (ws<>nil) then break; // stop pipelining on close/long-poll/upgrade
   end;
+  if deferred and (offset<buf.size) then resumeInput:=true;
   if offset>0 then buf.Skip(offset); // consume processed bytes; remainder stays buffered
   if wantClose then buf.Skip(buf.BytesLeft);
   if (ws<>nil) and (buf.BytesLeft>0) then begin // frames right behind the upgrade request
@@ -906,12 +901,10 @@ begin
   if n<0 then begin
     n:=length(fSlots);
     SetLength(fSlots,n+1);
-    fSlots[n].generation:=1; // start at 1 so handle 0 stays an "invalid" sentinel
   end;
   fSlots[n].conn:=conn;
   fSlots[n].active:=true;
   THttpConn(conn).slot:=n;
-  THttpConn(conn).generation:=fSlots[n].generation;
   inc(fActiveCount);
 end;
 
@@ -921,18 +914,19 @@ begin
   if not fSlots[slot].active then exit;
   fSlots[slot].active:=false;
   fSlots[slot].conn:=nil;
-  inc(fSlots[slot].generation); // invalidate outstanding handles
   dec(fActiveCount);
 end;
 
 function THttpServer.ConnFromHandle(handle:THttpReqHandle):TObject;
-var slot:integer; gen:word;
+var slot:integer; gen:cardinal; c:THttpConn;
 begin
   result:=nil;
-  DecodeHandle(handle,slot,gen);
+  slot:=integer(cardinal(handle));
+  gen:=cardinal(handle shr 32);
   if (slot<0) or (slot>high(fSlots)) then exit;
   if (not fSlots[slot].active) or (fSlots[slot].generation<>gen) then exit;
-  result:=fSlots[slot].conn;
+  c:=THttpConn(fSlots[slot].conn);
+  if c.awaiting or (c.ws<>nil) then result:=c;
 end;
 
 function THttpServer.WsConn(handle:THttpReqHandle):TObject;
@@ -1122,10 +1116,15 @@ begin
       end;
       continue;
     end;
+    if c.resumeInput and not c.deferred and c.Connected then begin
+      c.resumeInput:=false;
+      c.ProcessBufferedData;
+      continue;
+    end;
     if c.deferred and (nowT>=c.deferDeadline) then begin
       body:='';
       if Assigned(fOnDeferExpired) then body:=fOnDeferExpired(c.HandleValue);
-      c.SendResponse(body,'text/plain','');  // empty 200 => client re-polls
+      if c.deferred then c.SendResponse(body,'text/plain',''); // the callback may have replied
       continue;
     end;
     if c.wantClose and not c.awaiting then begin

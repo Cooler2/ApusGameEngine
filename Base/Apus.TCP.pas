@@ -30,6 +30,8 @@ type
   procedure onConnected; virtual;
   procedure onDisconnected; virtual;
   function GetUserName:string; virtual; // return something to identify user
+ protected
+  procedure ProcessBufferedData; // resume a paused parser from the polling thread
  private
   sock:TNativeSocket;
   readPos,writePos:integer;
@@ -377,10 +379,29 @@ procedure TTCPServerUser.onDisconnected;
 begin
 end;
 
+procedure TTCPServerUser.ProcessBufferedData;
+var
+  buf:TBuffer;
+begin
+  if (sock=0) or (readPos=writePos) then exit;
+  buf.CreateFrom(data[readPos],writePos-readPos);
+  try
+    onDataReceived(buf);
+    inc(readPos,buf.CurrentPos);
+  except
+    on e:Exception do begin
+      Log.Warn('User %s onReceive error: '+ExceptionMsg(e),[GetUserName]);
+      CloseSocket(sock);
+      sock:=0;
+      Log.Warn('User %s disconnected',[GetUserName]);
+    end;
+  end;
+  CompactBuffer(data,readPos,writePos);
+end;
+
 procedure TTCPServerUser.ReadData;
 var
   res:integer;
-  buf:TBuffer;
 begin
   ReserveRecv(data,writePos);
   res:=recv(sock,data[writePos],length(data)-writePos,0);
@@ -389,19 +410,7 @@ begin
       Log.Debug('User %s sent %d bytes: %s',[GetUserName,res,Conv.HexDump(@data[writePos],Min(res,16))]);
     lastData:=Now;
     inc(writePos,res);
-    buf.CreateFrom(data[readPos],writePos-readPos);
-    try
-      onDataReceived(buf);
-      inc(readPos,buf.CurrentPos);
-    except
-      on e:Exception do begin
-        Log.Warn('User %s onReceive error: '+ExceptionMsg(e),[GetUserName]);
-        CloseSocket(sock);
-        sock:=0;
-        Log.Warn('User %s disconnected',[GetUserName]);
-      end;
-    end;
-    CompactBuffer(data,readPos,writePos);
+    ProcessBufferedData;
   end else
   if res=0 then begin
     Log.Info('Client %s closed connection',[GetUserName]);

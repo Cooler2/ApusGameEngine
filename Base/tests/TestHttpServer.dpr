@@ -84,8 +84,10 @@ begin
     gLastHandle:=ctx.Handle;
     ctx.Defer(10000); // long; the test completes it explicitly
   end
-  else if ctx.uri='expire' then
-    ctx.Defer(200)    // short; let it time out via OnDeferExpired
+  else if ctx.uri='expire' then begin
+    gLastHandle:=ctx.Handle;
+    ctx.Defer(200); // short; let it time out via OnDeferExpired
+  end
   else if ctx.uri='ws' then begin
     // authorized before the upgrade: a cookie or a token in the query
     if (ctx.Cookie('session')='secret') or (ctx.Param('token')='secret') then begin
@@ -288,6 +290,55 @@ begin
     Check(body=payload,'raw body not echoed verbatim: ['+body+']');
   end else
     Check(false,'no response to raw POST');
+  EndTest;
+end;
+
+procedure TestKeepAliveHandles(server:THttpServer);
+var
+  client:TCollectClient;
+  buf:TBuffer;
+  req:String8;
+  old:THttpReqHandle;
+  deadline:int64;
+begin
+  StartTest('Deferred replies belong to one request, including pipelined requests');
+  client:=TCollectClient.Create;
+  try
+    client.Connect('127.0.0.1:'+IntToStr(SERVER_PORT),2000);
+    gLastHandle:=0;
+    req:='GET /expire HTTP/1.1'#13#10'Host: x'#13#10#13#10+
+         'GET /defer HTTP/1.1'#13#10'Host: x'#13#10#13#10;
+    buf.CreateFrom(req);
+    client.SendData(buf);
+    deadline:=CoreTime.Ticks+3000;
+    repeat
+      server.Poll;
+      client.Poll;
+      Sleep(1);
+    until (gLastHandle<>0) or (CoreTime.Ticks>deadline);
+    old:=gLastHandle;
+    Check(server.IsAlive(old),'first request parked');
+    repeat
+      server.Poll;
+      client.Poll;
+      Sleep(1);
+    until ((gLastHandle<>old) and client.response.Contains('EXPIRED-BODY')) or
+      (CoreTime.Ticks>deadline);
+    Check((gLastHandle<>old) and not server.IsAlive(old) and server.IsAlive(gLastHandle),
+      'second request dispatched after expiry');
+    server.Respond(old,'STALE');
+    server.Respond(gLastHandle,'CURRENT');
+    repeat
+      server.Poll;
+      client.Poll;
+      Sleep(1);
+    until client.response.Contains('CURRENT') or (CoreTime.Ticks>deadline);
+    Check(client.response.Contains('CURRENT') and not client.response.Contains('STALE'),
+      'late response ignored');
+    Check(not server.IsAlive(gLastHandle),'completed handle retired');
+  finally
+    client.Free;
+  end;
   EndTest;
 end;
 
@@ -1255,6 +1306,7 @@ begin
     TestPostUrlEncoded(server);
     TestPostRawBody(server);
     TestDeferredLongPoll(server);
+    TestKeepAliveHandles(server);
     TestDeferExpiry(server);
     TestNotFound(server);
     TestWsEcho;
