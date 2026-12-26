@@ -121,9 +121,21 @@ log.txt
 
 # Local-only working material (kept out of the repo on purpose)
 /manual/*
-# ...except the normative chapters: they define the intended behaviour, the code is
-# reviewed against them ("the text wins and the code is the thing to fix"), so they
-# have to be versioned together with the code they govern.
+# Version the normative chapters alongside the code they govern.
+# Publish the companion project and the images captured from it.
+# Keep local outlines, working drafts and compiler output out of the manual.
+!/manual/using_the_engine.md
+!/manual/first_scene.md
+!/manual/drawing.md
+!/manual/scenes.md
+!/manual/dialog.md
+!/manual/postcard/
+/manual/postcard/*
+!/manual/postcard/Postcard.dpr
+!/manual/postcard/PostcardApp.pas
+!/manual/postcard/day.png
+!/manual/postcard/preview.png
+!/manual/postcard/edit.png
 !/manual/ch18_application_lifecycle.md
 !/manual/ch21_resource_system.md
 !/manual/aem_static_assets.md

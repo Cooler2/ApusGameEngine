@@ -1,132 +1,60 @@
 # Using Apus Engine
 
-Start with [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas) to see a
-running scene. [Build and run it](../README.md) and click **Change color**.
-Follow the click from `TMainScene.Load`, where the button is created, to
-`ChangeColor`, which updates `palette`. On the next frame, `Render` uses the
-new palette to draw the orbit and sprites. The same texture is drawn many times.
-`InitGfx` loads it once and `Destroy` releases it.
+[Manual contents](README.md) · [Units by task](#2-units-and-examples) · [Troubleshooting](#4-when-something-goes-wrong)
 
 ## Your first scene
 
-Copy [ProjectTemplate](../demo/1-start/ProjectTemplate/README.md) and run it
-unchanged first. You should see a blue window with an **Exit** button.
-Keep the entry point and application class. In `ProjectTemplateApp.pas`,
-`SetupApplication` sets window and renderer options. `CreateScenes` creates
-the scene named `Main` and asks the engine to show it.
+If you are starting from scratch, follow [Your first scene](first_scene.md).
+It takes you from two Pascal files to a running window. The next chapters
+turn it into a [postcard editor](postcard/PostcardApp.pas) with a preview
+and a modal dialog. For an empty project with IDE files, copy
+[ProjectTemplate](../demo/1-start/ProjectTemplate/README.md).
 
-Add a button that changes the background. The scene needs one bit of state
-and a method to toggle it. Replace the `TMainScene` declaration with this one.
+## 1. Finding your way around the code
 
-```pascal
-TMainScene=class(TUIScene)
- dark:boolean;
- procedure ToggleBackground;
- procedure Load; override;
- procedure Render; override;
-end;
-```
+The easiest way to find an unfamiliar API is to follow a working example
+back to its declaration. In [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas),
+find `draw.Centered`. [Apus.Engine.API](../Apus.Engine.API.pas) declares
+`draw` and its drawing interface. [Apus.Engine.Draw](../Apus.Engine.Draw.pas)
+implements the operation. Start at the interface for argument types and
+overloads. Go to the implementation when you need to trace a draw call.
 
-Keep the `sceneMain` variable and the application methods. Replace the scene
-methods at the end of the unit with the following code.
-
-```pascal
-procedure TMainScene.Load;
-var
- btn:TUIButton;
-begin
- btn:=TUIButton.Create(180,36,UI,'Main\Background').Setup('Change background');
- btn.Center;
- btn.onClickMethod:=ToggleBackground;
-
- btn:=TUIButton.Create(80,30,UI,'Main\Close').Setup('Exit');
- btn.SetPos(UI.clientWidth-16,16,pivotTopRight).SetAnchors(1,0,1,0);
- Link('UI\Main\Close\OnClick','Engine\Cmd\Exit');
-end;
-
-procedure TMainScene.ToggleBackground;
-begin
- dark:=not dark;
-end;
-
-procedure TMainScene.Render;
-begin
- if dark then gfx.target.Clear($FF16212D)
-  else gfx.target.Clear($FF406080);
- inherited;
-end;
-```
-
-Rebuild and click **Change background** twice. The window should turn dark,
-then blue again. Resize it. `Center` keeps the first button centered.
-The second button uses its top-right corner as the pivot. Its anchors
-keep it 16 logical units from the top and right edges of the parent.
-
-The two buttons illustrate different ways to handle a click. A method can
-change the state of this particular scene. `Link` connects the other button's
-signal to a command the engine already understands. Click **Exit** to close
-the application.
-
-Keep drawing in `Render`. `Load` builds the controls before the scene is shown
-and can run without a graphics context. In `Render`, `inherited` draws the
-controls over the background. If you clear the screen after that call, you
-paint over the buttons.
-
-For a second screen, see [Scenes](../demo/2-features/Scenes/Scenes.dpr).
-`SceneA` and `SceneB` are instances of the same class. `TTransitionEffect`
-switches between them. `SceneW` is a dialog drawn over the current scene in
-the same OS window. For a separate OS window, see
-[WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas).
-
-## 1. Where the documentation is
-
-| What | Where |
-|---|---|
-| Published manual chapters | [`manual/README.md`](README.md) |
-| Threads, phases, where state lives, `Create` → `Prepare` → `Run` | [`ch18_application_lifecycle.md`](ch18_application_lifecycle.md) |
-| Images and textures: loading, sharing, `liffAllowChange`, freeing at run time, render-thread rules | [`ch21_resource_system.md`](ch21_resource_system.md) |
-| Config files (CTL3, `Apus.Config`) | [`config_files.md`](config_files.md) |
-| Fonts, text size, DPI, custom drawers | [`text_and_dpi.md`](text_and_dpi.md) |
-| Which signals the engine sends (UI, combo, window...) | [`engine_signal_inventory.md`](engine_signal_inventory.md) |
-| Robot API: automating and testing a running application | [`robot_api_protocol.md`](../robot_api_protocol.md) |
-| Working demos with a one-line description each | [`demo/demo_inventory.md`](../demo/demo_inventory.md) |
-| What changed since engine4 | [`engine_changes.md`](../engine_changes.md), [`Base/engine5_changes.md`](../Base/engine5_changes.md) |
-| What is done, in progress, planned | [`engine5_feature_roadmap.md`](../engine5_feature_roadmap.md) |
-
-Below that level, the documentation is the comment next to the declaration in the unit's
-interface section. If a comment and the code disagree, or a contract you need is not
-written anywhere, that is a defect of the engine: report it, do not just work around it.
+The [Base library](../Base/README.md) sits underneath these units. Its file,
+string, geometry and network code can also run in a program with no window.
+For example, the [WebSocket server](websocket_server.md) needs no graphics
+context. For smaller examples of individual APIs, look in
+[Base/tests](../Base/tests/) and [tests](../tests/).
 
 ## 2. Units and examples
 
 | Task | Units | Look at |
 |---|---|---|
-| Application skeleton, scenes | `Apus.Engine.GameApp` (`TGameApplication`), `Apus.Engine.Scene`, `Apus.Engine.UIScene` | `demo/1-start/ProjectTemplate`, `demo/1-start/HelloEngine`, `demo/2-features/Scenes` |
-| Global drawing objects | `Apus.Engine.API`: `game`, `gfx`, `draw`, `txt`, `shader`, `transform` | ch18 |
-| UI elements and widgets | `Apus.Engine.UITypes` (`TUIElement`), `Apus.Engine.UIWidgets` (button, combo, scrollbar, edit box...), `Apus.Engine.UILayout` | `demo/2-features/UILab`, `demo/2-features/WindowLab`, `demo/2-features/StyleDemo` |
-| A custom-drawn UI element in the stock look | `Apus.Engine.DefaultStyle`: `DrawElementBox`, `ResolveUITextStyle`, `WriteUIText`; text alignment `TTextAlignment` is in `Apus.Engine.Types` | `text_and_dpi.md` (custom drawers) |
-| Commands shared by menus, toolbar buttons and shortcuts (Undo, Save...) | `Apus.Engine.Actions` (`TUIAction`), `TGameScene.AddAction`/`UpdateActions`, `TUIPopupMenu.Add(action)`, `TUIButton.action` | `manual/ui_actions.md`, `demo/2-features/UILab` (Menus / actions) |
-| Keyboard, mouse, controllers and gamepad navigation | `Apus.Engine.Keys`, `Apus.Engine.Window`, `Apus.Engine.Controller`, `TGameBase.DPadCustomPoint` | `demo/2-features/InputDemo` (SDL backend for controllers) |
+| Application skeleton, scenes | `Apus.Engine.GameApp` (`TGameApplication`), `Apus.Engine.Scene`, `Apus.Engine.UIScene` | [ProjectTemplate](../demo/1-start/ProjectTemplate), [HelloEngine](../demo/1-start/HelloEngine), [Scenes](../demo/2-features/Scenes) |
+| Global drawing objects | `Apus.Engine.API`: `game`, `gfx`, `draw`, `txt`, `shader`, `transform` | [Application lifecycle](ch18_application_lifecycle.md) |
+| UI elements and widgets | `Apus.Engine.UITypes` (`TUIElement`), `Apus.Engine.UIWidgets` (button, combo, scrollbar, edit box...), `Apus.Engine.UILayout` | [UILab](../demo/2-features/UILab), [WindowLab](../demo/2-features/WindowLab), [StyleDemo](../demo/2-features/StyleDemo) |
+| A custom-drawn UI element in the stock look | `Apus.Engine.DefaultStyle`: `DrawElementBox`, `ResolveUITextStyle`, `WriteUIText`; text alignment `TTextAlignment` is in `Apus.Engine.Types` | [Text and DPI](text_and_dpi.md) (custom drawers) |
+| Commands shared by menus, toolbar buttons and shortcuts (Undo, Save...) | `Apus.Engine.Actions` (`TUIAction`), `TGameScene.AddAction`/`UpdateActions`, `TUIPopupMenu.Add(action)`, `TUIButton.action` | [UI actions](ui_actions.md), [UILab](../demo/2-features/UILab) (Menus / actions) |
+| Keyboard, mouse, controllers and gamepad navigation | `Apus.Engine.Keys`, `Apus.Engine.Window`, `Apus.Engine.Controller`, `TGameBase.DPadCustomPoint` | [InputDemo](../demo/2-features/InputDemo) (SDL backend for controllers) |
 | Messages to the user (result, refusal, error) | `Apus.Engine.Notifications`: `ShowToast(text, kind)` | |
-| Text and fonts | `Apus.Engine.TextDraw` (`txt`) | `demo/2-features/TextDemo`, `text_and_dpi.md` |
-| 2D primitives, gradients | `Apus.Engine.Draw` (`draw`) | `demo/2-features/Draw2D`, `gradient_fills.md` |
-| Images, textures, sampling | `Apus.Engine.Resources` (`TTexture`, `LoadImage` flags) | `demo/3-advanced/AdvTex`, ch21 |
-| Custom shaders | `shader` (`IShader.Build`, `UseCustom`), `Apus.Engine.ShadersGL` | `demo/3-advanced/NormalMap`, `demo/3-advanced/ShadowMap` |
-| Meshes, procedural shapes, OBJ | `Apus.Engine.Mesh`, `Apus.Engine.GpuMesh`, `Apus.Engine.MeshShapes`, `Apus.Engine.OBJLoader` | `demo/2-features/MeshLab`, `demo/1-start/Simple3D` |
-| Debug lines and gizmos in 3D | `Apus.Engine.DebugDraw` | `demo/2-features/MeshLab` |
-| Sound (opt-in, `-dSDLMIX`) | `Apus.Engine.Sound`, `Apus.Engine.SoundSDL` | `demo/2-features/SoundDemo` |
-| Config / experiment description | `Apus.Config` | `config_files.md` |
+| Text and fonts | `Apus.Engine.TextDraw` (`txt`) | [TextDemo](../demo/2-features/TextDemo), [Text and DPI](text_and_dpi.md) |
+| 2D primitives, gradients | `Apus.Engine.Draw` (`draw`) | [Draw2D](../demo/2-features/Draw2D), [Gradient fills](gradient_fills.md) |
+| Images, textures, sampling | `Apus.Engine.Resources` (`TTexture`, `LoadImage` flags) | [AdvTex](../demo/3-advanced/AdvTex), [Images and textures](ch21_resource_system.md) |
+| Custom shaders | `shader` (`IShader.Build`, `UseCustom`), `Apus.Engine.ShadersGL` | [NormalMap](../demo/3-advanced/NormalMap), [ShadowMap](../demo/3-advanced/ShadowMap) |
+| Meshes, procedural shapes, OBJ | `Apus.Engine.Mesh`, `Apus.Engine.GpuMesh`, `Apus.Engine.MeshShapes`, `Apus.Engine.OBJLoader` | [MeshLab](../demo/2-features/MeshLab), [Simple3D](../demo/1-start/Simple3D) |
+| Debug lines and gizmos in 3D | `Apus.Engine.DebugDraw` | [MeshLab](../demo/2-features/MeshLab) |
+| Sound (opt-in, `-dSDLMIX`) | `Apus.Engine.Sound`, `Apus.Engine.SoundSDL` | [SoundDemo](../demo/2-features/SoundDemo) |
+| Config / experiment description | `Apus.Config` | [Configuration](config_files.md) |
 | Any file access | `Apus.Files`: `Files.Exists`, `Files.LoadAsBytes`, `Files.Save`... | |
 | Application folders | `Apus.Core`: `BaseDir` (read-only resources; the `.app` Resources on macOS), `AppDataDir`, `LogDir`, `TempDir` | |
 | Numbers in files, independent of the locale | `Apus.Conv`: `Conv.ToStr(v, maxDec, minDec, '.')`, `Conv.ToFloat` | |
 | Command-line `name=value` parameters | `Apus.Utils`: `GetParam` | |
-| Automated GUI tests | `Apus.Engine.RobotAPI` | `robot_api_protocol.md` |
+| Automated GUI tests | `Apus.Engine.RobotAPI` | [Robot API](../robot_api_protocol.md) |
 
 ### Standard widget themes
 
 Call `ApplyTheme('dark')` or `ApplyTheme('light')` from `Apus.Engine.Style` to select the
 palette. Standard widgets resolve their style tokens when drawing. The theme switch in
-`demo/2-features/UILab` applies both palettes to the same controls.
+[UILab](../demo/2-features/UILab) applies both palettes to the same controls.
 
 | Widget | Style keys |
 | --- | --- |
@@ -144,7 +72,7 @@ Use `element.style.SetAttr` to change individual keys on a stock widget. Assigni
 application palette. `input` defaults to `&surface-alt` and `control-border` to `&border-light`
 when omitted from an application theme.
 
-## 3. Conventions you cannot guess
+## 3. Names, ownership and input
 
 - **UI element names are identifiers.** Letters, digits, `_` and `\`; no spaces, no
   leading digit. Names live in a per-class registry: a second live element with the same
@@ -158,7 +86,7 @@ when omitted from an application theme.
 - **Two opposite key-handler conventions.** `TUIElement.onKey` returns **false** when it
   consumed the key; `TGameScene.onKeyDown/onKeyUp` return **true** when they consumed it.
   Routing order: the focused element (after its ancestors' `onDescendantKey` filters) →
-  UI hotkeys → scene hotkeys (`RegisterHotKey`) → `onKeyDown`. A key the focused element
+  UI hotkeys → scene actions and hotkeys (`RegisterHotKey`) → `onKeyDown`. A key the focused element
   consumes never reaches the scene.
 - **Widget events.** Use `onClickMethod` for a button handler on an object.
   A slider calls `onChanging` as the value moves and `onChange` when the user
@@ -236,7 +164,7 @@ crop over the original rectangle can blur even a stationary window. See
 - On a texture with mipmaps, `fltBilinear` selects the nearest mip level and
   interpolates texels within it. Use `fltTrilinear` to blend adjacent levels.
 
-## 6. Connecting this page to a consumer project
+## 6. Linking this guide from your project
 
 In the project's `CLAUDE.md` (agents that support includes):
 
@@ -244,6 +172,6 @@ In the project's `CLAUDE.md` (agents that support includes):
 @<engine checkout>/manual/using_the_engine.md
 ```
 
-In `AGENTS.md` and for humans, a plain sentence: "Before using an engine API, read
-`<engine checkout>/manual/using_the_engine.md`; the engine documentation it links to is
-the reference, report contracts it does not cover."
+For other tools, link to `manual/using_the_engine.md` in your project
+instructions. Point to the copy in the engine checkout your project builds
+against, so the guide and the code stay together.
