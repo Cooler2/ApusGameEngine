@@ -206,6 +206,44 @@ begin
   ClearTokens;
   Check((not HasToken('x')) and (not HasToken('y')),'ClearTokens');
   Check(GetToken('absent','def')='def','GetToken defVal');
+  SetToken(UTF8.FromWide(#$0410#$0411),'utf8');
+  Check(ExpandToken('&'+UTF8.FromWide(#$0430#$0431))='utf8','UTF-8 names are case-insensitive');
+  EndTest;
+end;
+
+// A complete theme can already exceed 128 names before the application adds its own.
+procedure TestLargePalette;
+var
+  pairs:Strings8;
+  i:integer;
+  fill:TFill;
+begin
+  StartTest('Large theme and application palette');
+  SetLength(pairs,300);
+  for i:=0 to high(pairs) do
+    pairs[i]:='swatch-'+Conv.ToStr(i)+'='+Conv.ToStr(i);
+  SetDefaultToken('swatch-299','fallback');
+  DefineTheme('large',pairs);
+  ApplyTheme('large');
+  Check(GetToken('swatch-0')='0','first entry survives growth');
+  Check(GetToken('swatch-128')='128','first entry past old limit');
+  Check(GetToken('swatch-299')='299','last theme entry overrides default');
+  SetToken('swatch-299','');
+  Check(HasToken('swatch-299') and (GetToken('swatch-299')=''),'empty override still hides default');
+  SetTokenColor('menu-fill',$FF262C34);
+  Check(ParseStyleFill('&menu-fill',fill) and (fill.stops[0].color=$FF262C34),'application fill after a large theme');
+  SetToken(' MENU-FILL ','$FF445566');
+  Check(ParseStyleFill('&menu-fill',fill) and (fill.stops[0].color=$FF445566),'update invalidates cached fill');
+  RemoveToken('SWATCH-128');
+  Check(not HasToken('swatch-128') and HasToken('menu-fill'),'remove one entry after growth');
+  ApplyTheme('light');
+  Check(not HasToken('swatch-0') and not HasToken('menu-fill'),'theme switch drops old palette and overrides');
+  Check(GetToken('swatch-299')='fallback','default survives theme switch');
+  ApplyTheme('large');
+  Check(GetToken('swatch-128')='128','reapplying restores removed entries');
+  ClearTokens;
+  Check(not HasToken('swatch-128') and (GetToken('swatch-299')='fallback'),'clear keeps only defaults');
+  ApplyTheme('light');
   EndTest;
 end;
 
@@ -613,6 +651,7 @@ begin
   TestRadii;
   TestParts;
   TestTokenLayers;
+  TestLargePalette;
   writeln;
   if testsFailed=0 then
     writeln('All tests passed ('+IntToStr(testsTotal)+')')
