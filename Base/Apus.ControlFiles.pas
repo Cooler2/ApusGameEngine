@@ -1243,21 +1243,24 @@ function ctlGetBool(key:String8):boolean;
   finally critSect.Leave; end;
  end;
 
-function ctlGetInt(key:String8):integer;
+// The default changes the fallback only. Both forms accept a quoted integer.
+function ReadIntValue(const key:String8;default:integer;required:boolean):integer;
  var
   o:TObject;
  begin
   critSect.Enter;
   try
-  o:=FindItem(key);
-  if (o<>nil) and (o is TIntValue) then
-   result:=(o as TIntValue).value
-  else
-  if (o<>nil) and (o is TStringValue) then
-   result:=StrToIntDef((o as TStringValue).value,0)
-  else
-   raise EWarning.Create(MessageKeyIncorrect+key);
+   o:=FindItem(key);
+   if o is TIntValue then exit(TIntValue(o).value);
+   if o is TStringValue then exit(StrToIntDef(TStringValue(o).value,default));
+   if required then raise EWarning.Create(MessageKeyIncorrect+key);
+   result:=default;
   finally critSect.Leave; end;
+ end;
+
+function ctlGetInt(key:String8):integer;
+ begin
+  result:=ReadIntValue(key,0,true);
  end;
 
 function ctlGetReal(key:String8):double;
@@ -1274,19 +1277,23 @@ function ctlGetReal(key:String8):double;
   finally critSect.Leave; end;
  end;
 
-function ctlGetStr(key:String8):String8;
+function ReadStrValue(const key,default:String8;required:boolean):String8;
  var
   o:TObject;
  begin
   critSect.Enter;
   try
-  o:=FindItem(key);
-  if (o<>nil) and ((o is TStringValue) or (o is TIntValue)) then begin
-   if (o is TStringValue) then result:=(o as TStringValue).value else
-   if (o is TIntValue) then result:=Conv.ToStr((o as TIntValue).value);
-  end else
-   raise EWarning.Create(MessageKeyIncorrect+key);
+   o:=FindItem(key);
+   if o is TStringValue then exit(TStringValue(o).value);
+   if o is TIntValue then exit(Conv.ToStr(TIntValue(o).value));
+   if required then raise EWarning.Create(MessageKeyIncorrect+key);
+   result:=default;
   finally critSect.Leave; end;
+ end;
+
+function ctlGetStr(key:String8):String8;
+ begin
+  result:=ReadStrValue(key,'',true);
  end;
 
 function ctlGetBool(key:String8;default:boolean):boolean;
@@ -1304,17 +1311,8 @@ function ctlGetBool(key:String8;default:boolean):boolean;
  end;
 
 function ctlGetInt(key:String8;default:integer):integer;
- var
-  o:TObject;
  begin
-  critSect.Enter;
-  try
-  o:=FindItem(key);
-  if (o<>nil) and (o is TIntValue) then
-   result:=(o as TIntValue).value
-  else
-   result:=default;
-  finally critSect.Leave; end;
+  result:=ReadIntValue(key,default,false);
  end;
 
 function ctlGetReal(key:String8;default:double):double;
@@ -1332,17 +1330,8 @@ function ctlGetReal(key:String8;default:double):double;
  end;
 
 function ctlGetStr(key:String8;default:String8):String8;
- var
-  o:TObject;
  begin
-  critSect.Enter;
-  try
-  o:=FindItem(key);
-  if (o<>nil) and (o is TStringValue) then
-   result:=(o as TStringValue).value
-  else
-   result:=default;
-  finally critSect.Leave; end;
+  result:=ReadStrValue(key,default,false);
  end;
 
 function ctlGetStrInd(key:String8;index:Integer):String8;

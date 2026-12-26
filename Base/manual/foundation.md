@@ -80,6 +80,11 @@ end.
 The result is `640 Map`. `TNameValueList` splits a short list into pairs,
 trims each side and searches linearly. `Item` returns an empty string on
 a miss. Use `HasName` to distinguish a missing key from an empty value.
+Assign the result of `TNameValueList.Init` as shown above. Calling
+`options.Init(...)` can discard the result in FPC. To replace the contents
+in place, use `options.Load(...)` with a string or an array of pairs.
+`Save` and `Load` use literal, nonempty separators. Values containing
+the item separator need a different format.
 For a persistent document with typed defaults and sections, use
 [configuration files](storage.md#settings-and-live-values).
 

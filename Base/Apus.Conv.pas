@@ -40,7 +40,7 @@ type
     {$IFDEF UNICODE}
     class function ToFloat(const st:UnicodeString):double; overload; static;
     {$ENDIF}
-    // Parse boolean from string ('true','yes','1','+' -> true). Old name: ParseBool
+    // Parse boolean from string ('true','yes','on','1','+' -> true). Old name: ParseBool
     class function ToBool(const st:String8):boolean; overload; static;
     {$IFDEF UNICODE}
     class function ToBool(const st:UnicodeString):boolean; overload; static;
@@ -345,7 +345,8 @@ class function Conv.ToBool(const st:String8):boolean;
 begin
   result:=false;
   if length(st)=0 then exit;
-  if st[1] in ['T','t','Y','y','1','+'] then result:=true;
+  if st[1] in ['T','t','Y','y','1','+'] then exit(true);
+  result:=(length(st)=2) and ((st[1]='o') or (st[1]='O')) and ((st[2]='n') or (st[2]='N'));
 end;
 
 {$IFDEF UNICODE}
@@ -353,7 +354,8 @@ class function Conv.ToBool(const st:UnicodeString):boolean;
 begin
   result:=false;
   if length(st)=0 then exit;
-  if CharInSet(st[1],['T','t','Y','y','1','+']) then result:=true;
+  if CharInSet(st[1],['T','t','Y','y','1','+']) then exit(true);
+  result:=(length(st)=2) and ((st[1]='o') or (st[1]='O')) and ((st[2]='n') or (st[2]='N'));
 end;
 {$ENDIF}
 

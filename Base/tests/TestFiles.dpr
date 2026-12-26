@@ -1102,6 +1102,10 @@ begin
     Check((ctlGetInt('types.ctl:\I3')=5) and (ctlGetInt('types.ctl:\I5')=Low(integer)),'ctl: integer values');
     Check((abs(ctlGetReal('types.ctl:\F3')+0.025)<1e-12) and (ctlGetReal('types.ctl:\F4')=2147483648.0),'ctl: float values');
     Check(ctlGetStr('types.ctl:\S6')='42','ctl: quoted number is a string');
+    Check(ctlGetInt('types.ctl:\S6',-1)=ctlGetInt('types.ctl:\S6'),'ctl: quoted integer with default');
+    Check(ctlGetStr('types.ctl:\I1','missing')='42','ctl: integer as string with default');
+    Check(ctlGetInt('types.ctl:\S4',-1)=-1,'ctl: invalid integer uses fallback');
+    Check(ctlGetInt('types.ctl:\absent',-1)=-1,'ctl: absent integer uses fallback');
     FreeControlFile(h);
   finally
     Files.SetProvider(prev);

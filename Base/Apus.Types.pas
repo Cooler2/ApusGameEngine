@@ -54,10 +54,13 @@ type
   // If you have many items, consider using hash instead
   TNameValueList=record
     items:array of TNameValue;
-    // Init from a string 'name1=value1;..;nameN=valueN'
+    // Use list:=TNameValueList.Init(...) for construction. FPC can discard
+    // the temporary in list.Init(...). Use Load to replace an existing list.
     constructor Init(st:string8;itemSeparator:string8=';';valueSeparator:string8='='); overload;
     // Init from array of strings 'name=value'
     constructor Init(list:Strings8;valueSeparator:string8='='); overload;
+    procedure Load(const st:String8;const itemSeparator:String8=';';const valueSeparator:String8='='); overload;
+    procedure Load(const list:Strings8;const valueSeparator:String8='='); overload;
     function Save(itemSeparator:string8=';';valueSeparator:string8='='):string8;
     function Count:integer;
     function HasName(name:string8):boolean; // check if there is an item with given name
@@ -616,17 +619,48 @@ end;
 { TNameValueList }
 
 constructor TNameValueList.Init(list:Strings8;valueSeparator:string8);
+begin
+  Load(list,valueSeparator);
+end;
+
+constructor TNameValueList.Init(st:string8;itemSeparator,valueSeparator:string8);
+begin
+  Load(st,itemSeparator,valueSeparator);
+end;
+
+procedure TNameValueList.Load(const list:Strings8;const valueSeparator:String8);
 var
   i:integer;
 begin
+  if valueSeparator='' then raise EError.Create('Empty value separator');
   SetLength(items,length(list));
   for i:=0 to high(list) do
     items[i].InitFrom(list[i],valueSeparator);
 end;
 
-constructor TNameValueList.Init(st:string8;itemSeparator,valueSeparator:string8);
+procedure TNameValueList.Load(const st,itemSeparator,valueSeparator:String8);
+var
+  parts:Strings8;
+  start,p,n:integer;
 begin
-  self:=TNameValueList.Init(st.Split(itemSeparator[1]),valueSeparator);
+  if itemSeparator='' then raise EError.Create('Empty item separator');
+  // Split treats a string as a set of delimiters. Save writes a literal separator.
+  if st='' then parts:=nil
+  else if length(itemSeparator)=1 then parts:=st.Split(itemSeparator[1])
+  else begin
+    start:=1;
+    n:=0;
+    repeat
+      p:=st.IndexOf(itemSeparator,start);
+      if n=length(parts) then SetLength(parts,2*n+8);
+      if p=0 then parts[n]:=copy(st,start,MaxInt)
+        else parts[n]:=copy(st,start,p-start);
+      inc(n);
+      start:=p+length(itemSeparator);
+    until p=0;
+    SetLength(parts,n);
+  end;
+  Load(parts,valueSeparator);
 end;
 
 procedure TNameValueList.Add(list:TNameValueList);
@@ -676,6 +710,7 @@ function TNameValueList.Save(itemSeparator,valueSeparator:string8):string8;
 var
   i:integer;
 begin
+  if (itemSeparator='') or (valueSeparator='') then raise EError.Create('Empty list separator');
   result:='';
   for i:=0 to high(items) do begin
     if i>0 then result:=result+itemSeparator;

@@ -75,6 +75,8 @@ begin
   Check(Conv.ToBool('Yes')=true,'ToBool(Yes)');
   Check(Conv.ToBool('1')=true,'ToBool(1)');
   Check(Conv.ToBool('+')=true,'ToBool(+)');
+  Check(Conv.ToBool('ON') and Conv.ToBool(String8('On')),'ToBool(on)');
+  Check(not Conv.ToBool('off') and not Conv.ToBool('once'),'only on matches');
   Check(Conv.ToBool('false')=false,'ToBool(false)');
   Check(Conv.ToBool('no')=false,'ToBool(no)');
   Check(Conv.ToBool('0')=false,'ToBool(0)');

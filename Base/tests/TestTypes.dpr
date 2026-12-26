@@ -121,6 +121,7 @@ var
 begin
   StartTest('Types.NameValue');
   nv.Init('mode','on');
+  Check(nv.GetBool,'bool on');
   Check(nv.Named('mode'),'named exact');
   Check(nv.Named('MODE'),'named case-insensitive');
   Check(nv.Join='mode=on','join default');
@@ -200,6 +201,14 @@ begin
   saved:=l.Save(';','=');
   Check(Pos('a=1',string(saved))>0,'save contains a');
   Check(Pos('b=22',string(saved))>0,'save contains updated b');
+  l.Load(arr);
+  Check((l.Count=2) and (l.Item['y']='20'),'replace from array');
+  l.Load('x=10;y=20;z=30');
+  Check((l.Count=3) and (l.Item['z']='30'),'replace from text');
+  l2:=TNameValueList.Init(l.Save('||','=>'),'||','=>');
+  Check((l2.Count=3) and (l2.Item['y']='20'),'literal multi-byte separators');
+  l.Load('');
+  Check(l.Count=0,'empty list');
   EndTest;
 end;
 

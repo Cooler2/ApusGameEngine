@@ -141,7 +141,7 @@ Load a UTF-8 dictionary with `LoadDictionary` or register pairs with `AddTransla
 | `TIntRange`, `TFloatRange` | `Init`, `Width`, `Rand` | Width is the difference of the bounds. Integer random selection includes both ends. |
 | `TArray<T>` | `Add`, `Insert`, `Remove`, `Find`, `Contains`, `Last`, `IsEmpty`, `Count`, `Pop` | Qualify with `Apus.Types` to distinguish it from the RTL array. `Remove` preserves order by default. |
 | `TNameValue` | `Init`, `InitFrom`, `Named`, `GetInt`, `GetFloat`, `GetDate`, `GetBool`, `Join` | `InitFrom` splits and trims a pair. |
-| `TNameValueList` | `Init`, `Item`, `HasName`, `Find`, `Count`, `Add`, `Save` | Linear search. A missing name returns an empty value. Use `HasName` to tell it apart from a present empty value. |
+| `TNameValueList` | `Init`, `Load`, `Item`, `HasName`, `Find`, `Count`, `Add`, `Save` | Assign the constructor result or call `Load` in place. A missing name returns an empty value. Use `HasName` to tell it apart from a present empty value. |
 | `TBuffer` | `Create`, `CreateFrom`, `Read`, `ReadByte`, `ReadBool`, `ReadWord`, `ReadInt`, `ReadUInt`, `ReadFloat`, `ReadDouble`, `ReadString`, `ReadFlex` | A borrowed view. Keep the source alive and stable. Fixed-width numeric values are little-endian. |
 | Reader position | `Slice`, `Skip`, `Seek`, `Need`, `BytesLeft`, `CurrentPos` | `Slice(n,true)` advances the parent cursor. Use `Need` before allocating from a count. Short reads raise `EBufferOverrun`. |
 | `TWriteBuffer` | `Init`, `Reset`, `Seek`, `Skip`, `Write`, `WriteByte`, `WriteBool`, `WriteWord`, `WriteInt`, `WriteUInt`, `WriteFloat`, `WriteDouble`, `WriteFlex`, `WriteStr`, `AsBuffer` | `WriteStr` writes a flex length and UTF-8 bytes for `ReadString`. `AsBuffer` exposes the prefix ending at `position`. Take the view after the last write. |
@@ -208,7 +208,7 @@ Load a UTF-8 dictionary with `LoadDictionary` or register pairs with `AddTransla
 
 [Apus.ControlFiles.pas](Apus.ControlFiles.pas) · [Configuration guide](../manual/config_files.md) · [Systems](#systems)
 
-CTL2 compatibility. `TControlFile` provides `Create`, `Save`, `KeyExists`, `GetKeyType`, `GetKeys`, `GetBool`, `GetInt`, `GetReal`, `GetStr`, `GetStrInd`, `GetStrCnt`, `CreateSection`, `SetBool`, `SetInt`, `SetReal`, `SetStr`, `SetStrInd`, `SetStrCnt`, `AddStr`, `DeleteKey` and `GetAbsPath`.
+CTL2 compatibility. `TControlFile` provides `Create`, `Save`, `KeyExists`, `GetKeyType`, `GetKeys`, `GetBool`, `GetInt`, `GetReal`, `GetStr`, `GetStrInd`, `GetStrCnt`, `CreateSection`, `SetBool`, `SetInt`, `SetReal`, `SetStr`, `SetStrInd`, `SetStrCnt`, `AddStr` and `DeleteKey`. `GetInt` accepts quoted integers and `GetStr` accepts integers, including when you supply a default.
 
 The shared file API uses `UseControlFile`, `IsKeyExists`, the corresponding `ctlGet…`, `ctlSet…`, `ctlAddStr`, `ctlCreateSection`, `ctlDeleteKey`, `SaveControlFile`, `SaveAllControlFiles` and `FreeControlFile`. [Apus.Config](#apusconfig) reads CTL2 text and saves edits in CTL3 syntax.
 
