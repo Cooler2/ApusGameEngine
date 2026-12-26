@@ -117,7 +117,9 @@ type
   end;
 
 var
+  // Least recently returned first. Only idle clients are in this array.
   idleClients:array[1..20] of TPooledClient;
+  idleCount:integer;
 {$IFEND}
 
   {$IFDEF IOS}
@@ -224,6 +226,11 @@ var
  {$ENDIF}  // IOS
 
 {$IFNDEF IOS}
+const
+  HTTP_AGENT='ApusEngine/5';
+  HTTP_ACCEPT='*/*';
+  HTTP_ENCODING='identity'; // Both transports must return the same uncompressed body.
+
 function THTTPWorker.ContentHeader:String8;
 var
   n:integer;
@@ -263,14 +270,43 @@ begin
     SameText(GetHeader(ResponseHeaders,'Connection'),'close');
 end;
 
-procedure TPooledClient.DoMethod(const method,url:string;stream:TStream;const codes:array of integer);
+function RequestOrigin(const url:string):string;
 var
   n:integer;
-  target:string;
 begin
   n:=pos('://',url)+3;
   while (n<=length(url)) and not (url[n] in ['/','?','#']) do inc(n);
-  target:=copy(url,1,n-1);
+  result:=copy(url,1,n-1);
+end;
+
+function TakeClient(const target:string):TPooledClient;
+var
+  i,j:integer;
+begin
+  result:=nil;
+  critSect.Enter;
+  try
+    // Prefer a warm connection. Repurpose the oldest only when the pool is full.
+    for i:=idleCount downto 1 do
+      if (idleClients[i].origin=target) or ((i=1) and (idleCount=high(idleClients))) then begin
+        result:=idleClients[i];
+        for j:=i to idleCount-1 do idleClients[j]:=idleClients[j+1];
+        idleClients[idleCount]:=nil;
+        dec(idleCount);
+        break;
+      end;
+  finally
+    critSect.Leave;
+  end;
+  if result=nil then result:=TPooledClient.Create(nil);
+end;
+
+procedure TPooledClient.DoMethod(const method,url:string;stream:TStream;const codes:array of integer);
+var
+  target:string;
+begin
+  // Redirects can change the origin after checkout.
+  target:=RequestOrigin(url);
   if origin<>target then begin
     DisconnectFromServer;
     Cookies.Clear;
@@ -291,21 +327,8 @@ var
   data:TMemoryStream;
   body:TStringStream;
   header:String8;
-  i:integer;
 begin
-  client:=nil;
-  critSect.Enter;
-  try
-    for i:=1 to high(idleClients) do
-      if idleClients[i]<>nil then begin
-        client:=idleClients[i];
-        idleClients[i]:=nil;
-        break;
-      end;
-  finally
-    critSect.Leave;
-  end;
-  if client=nil then client:=TPooledClient.Create(nil);
+  client:=TakeClient(RequestOrigin(url));
   body:=nil;
   data:=nil;
   try
@@ -319,7 +342,9 @@ begin
     end;
     client.OnDataReceived:=Received;
     client.RequestHeaders.Clear;
-    client.AddHeader('X-Dont-Compress','1');
+    client.AddHeader('User-Agent',HTTP_AGENT);
+    client.AddHeader('Accept',HTTP_ACCEPT);
+    client.AddHeader('Accept-Encoding',HTTP_ENCODING);
     data:=TMemoryStream.Create;
     if postdata='' then
       client.HTTPMethod('GET',url,data,[])
@@ -339,12 +364,11 @@ begin
     // Only return a client after the entire response has been read.
     critSect.Enter;
     try
-      for i:=1 to high(idleClients) do
-        if idleClients[i]=nil then begin
-          idleClients[i]:=client;
-          client:=nil;
-          break;
-        end;
+      if idleCount<high(idleClients) then begin
+        inc(idleCount);
+        idleClients[idleCount]:=client;
+        client:=nil;
+      end;
     finally
       critSect.Leave;
     end;
@@ -382,7 +406,7 @@ begin
     if not httpUseCookies then flags:=flags or INTERNET_FLAG_NO_COOKIES;
     if parts.nScheme=INTERNET_SCHEME_HTTPS then flags:=flags or INTERNET_FLAG_SECURE;
     verb:='GET';
-    headers:='Accept: */*'#13#10;
+    headers:='Accept: '+HTTP_ACCEPT+#13#10+'Accept-Encoding: '+HTTP_ENCODING+#13#10;
     body:=nil;
     if postdata<>'' then begin
       verb:='POST';
@@ -491,7 +515,6 @@ procedure InitHTTPrequests;
 {$IFDEF DELPHI}
 var
   ms:cardinal;
-  decode:longbool;
 {$ENDIF}
 begin
   critSect.Enter;
@@ -502,15 +525,13 @@ begin
     {$ELSE}
     {$IFDEF DELPHI}
     if hMain<>nil then exit;
-    hMain:=InternetOpen('ENGINE3_CLIENT',INTERNET_OPEN_TYPE_PRECONFIG,nil,nil,0);
+    hMain:=InternetOpen(HTTP_AGENT,INTERNET_OPEN_TYPE_PRECONFIG,nil,nil,0);
     if hMain=nil then RaiseLastOSError;
     ms:=4000;
     InternetSetOptionA(hMain,INTERNET_OPTION_CONNECT_TIMEOUT,@ms,4);
     ms:=30000;
     InternetSetOptionA(hMain,INTERNET_OPTION_RECEIVE_TIMEOUT,@ms,4);
     InternetSetOptionA(hMain,INTERNET_OPTION_SEND_TIMEOUT,@ms,4);
-    decode:=true;
-    InternetSetOptionA(hMain,INTERNET_OPTION_HTTP_DECODING,@decode,SizeOf(decode));
     {$ENDIF}
     {$ENDIF}
   finally
@@ -691,7 +712,8 @@ begin
     InternalCleanup;
     {$ELSE}
     {$IFDEF FPC}
-    for i:=1 to high(idleClients) do FreeAndNil(idleClients[i]);
+    for i:=1 to idleCount do FreeAndNil(idleClients[i]);
+    idleCount:=0;
     {$ELSE}
     if hMain<>nil then InternetCloseHandle(hMain);
     hMain:=nil;

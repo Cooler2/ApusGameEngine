@@ -14,12 +14,13 @@ const
 
 type
   TRouter=class
+    name:String8;
     parked:THttpReqHandle;
     procedure Request(ctx:THttpContext);
   end;
 
 var
-  server:THttpServer;
+  server,otherServer:THttpServer;
   router:TRouter;
   signals,lastID:integer;
   syncDone,consumed:TLightweightEvent;
@@ -29,7 +30,11 @@ var
 
 procedure TRouter.Request(ctx:THttpContext);
 begin
-  if ctx.uri='wait' then begin
+  if ctx.uri='headers' then
+    ctx.Respond(name+'|'+ctx.Header('User-Agent')+'|'+ctx.Header('Accept')+'|'+
+      ctx.Header('Accept-Encoding')+'|'+ctx.Header('X-Dont-Compress')+'|'+ctx.contentType,
+      'text/plain','',csForce)
+  else if ctx.uri='wait' then begin
     parked:=ctx.Handle;
     ctx.Defer(5000);
   end else if ctx.uri='missing' then
@@ -86,6 +91,7 @@ begin
   deadline:=CoreTime.Ticks+4000;
   repeat
     server.Poll;
+    if otherServer<>nil then otherServer.Poll;
     HandleSignals;
     Sleep(1);
   until (lastID=id) or (CoreTime.Ticks>=deadline);
@@ -99,6 +105,35 @@ begin
   end else
     Check((status=httpStatusFailed) and (response<>''),'error with response body');
   Check(GetRequestState(id)=-1,'consumed result');
+end;
+
+procedure TestOrigins;
+const
+  SECOND_URL='http://127.0.0.1:38182/headers';
+  HEADERS='|ApusEngine/5|*/*|identity||';
+var
+  other:TRouter;
+begin
+  StartTest('Keep connections per origin and send consistent GET and POST headers');
+  other:=TRouter.Create;
+  try
+    otherServer:=THttpServer.Create(38182);
+    otherServer.onRequest:=other.Request;
+    router.name:='first';
+    other.name:='second';
+    AwaitResult(HTTPRequest(URL+'headers','payload',EVENT_NAME,3000,ctBinary),
+      200,'first'+HEADERS+'application/octet-stream');
+    AwaitResult(HTTPRequest(SECOND_URL,'',EVENT_NAME),200,'second'+HEADERS);
+    server.Poll;
+    Check(server.ConnectionCount=1,'first connection stays open while using the second port');
+    AwaitResult(HTTPRequest(URL+'headers','',EVENT_NAME),200,'first'+HEADERS);
+    otherServer.Poll;
+    Check(otherServer.ConnectionCount=1,'second connection stays open on return to the first port');
+  finally
+    FreeAndNil(otherServer);
+    other.Free;
+  end;
+  EndTest;
 end;
 
 procedure TestRequests;
@@ -214,6 +249,7 @@ begin
     server.onRequest:=router.Request;
     SetEventHandler(EVENT_NAME,Completed,emQueued);
     try
+      TestOrigins;
       TestRequests;
       TestReentrantResult;
       TestCancel;

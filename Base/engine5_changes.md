@@ -4,6 +4,12 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## HTTP client headers and reuse (2026-12-27)
+
+- Desktop clients send `User-Agent: ApusEngine/5` and `Accept-Encoding: identity`.
+  FPC replaces `X-Dont-Compress` with this standard header and reuses idle
+  connections by origin when alternating between servers.
+
 ## Network request and connection lifetime (2026-12-26)
 
 - Store HTTP handles as `THttpReqHandle` (now 64 bits). Each keep-alive

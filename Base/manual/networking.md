@@ -71,6 +71,12 @@ yields `httpStatusFailed` and can still carry an HTTP code and body.
 A code of zero means no HTTP status was available. Read `GetRequestError`
 before consuming the result if you need the transport error.
 
+On desktop, both clients send `User-Agent: ApusEngine/5` and request
+uncompressed responses with `Accept-Encoding: identity`. Keep-alive
+connections can be reused across requests to the same origin. For HTTPS
+with FPC, include a TLS handler such as `opensslsockets` in the program
+and deploy its runtime dependencies. Delphi on Windows uses WinINet.
+
 Keep track of outstanding IDs. `CancelRequest` discards the result and
 frees the slot immediately. Ignore queued signals for cancelled IDs.
 On desktop, a worker already inside a blocking network call can continue
