@@ -447,9 +447,9 @@ The low-level interface exposes `TNativeSocket`, `TSockAddr`, `SOCKADDR_IN`, `TF
 
 [Apus.HttpRequests.pas](Apus.HttpRequests.pas) · [Request lifetime](manual/networking.md#request-and-response-lifetime) · [Systems](#systems)
 
-`HTTPRequest` returns an ID. Empty post data selects GET. Build POST data with `FormatPostBody` and `TContentType`. Register a completion [signal](#apuseventman) before submitting. Read `GetRequestState` or `GetRequestError` as needed. `GetRequestResult` consumes a completed result. Capture the HTTP status separately. `CancelRequest` cancels obsolete work.
+`HTTPRequest` returns an ID. Empty post data selects GET. Build POST data with `FormatPostBody` and `TContentType`. Register a completion [signal](#apuseventman) before submitting. Read `GetRequestState` or `GetRequestError` as needed. `GetRequestResult` consumes a completed result. Capture the HTTP status separately. `CancelRequest` releases the ID. Ignore already queued signals for that ID.
 
-`HTTPSyncRequestGet` blocks its caller. Keep it off an interactive thread. `InitHTTPrequests` and `DoneHTTPrequests` provide optional lifecycle control. `httpUseCookies` applies across requests.
+`HTTPSyncRequestGet` blocks its caller. Keep it off an interactive thread. `InitHTTPrequests` and `DoneHTTPrequests` provide optional process-wide lifecycle control. Shutdown waits for workers. `httpUseCookies` applies across requests.
 
 ### Apus.HttpServer
 
@@ -458,7 +458,7 @@ The low-level interface exposes `TNativeSocket`, `TSockAddr`, `SOCKADDR_IN`, `TF
 | Scope | Operations | Usage |
 |---|---|---|
 | `THttpServer` | `Create`, `Poll`, `onRequest`, `ConnectionCount`, `IsAlive`, `RemoteIP`, `Close` | Defaults to loopback. `Poll` drives I/O and callbacks. |
-| `THttpContext` | `Param`, `HasParam`, `Cookie`, `Header`, `HeaderCount`, `Handle`, `Respond`, `RespondError`, `Defer` | Valid only in the callback. For a deferred response, store the `THttpReqHandle` and call the server's `Respond` or `RespondError` later. `THttpCompress` selects compression. |
+| `THttpContext` | `Param`, `HasParam`, `Cookie`, `Header`, `HeaderCount`, `Handle`, `Respond`, `RespondError`, `Defer` | Valid only in the callback. For a deferred response, store the `THttpReqHandle` and call the server's `Respond` or `RespondError` later. `csNone` sends plain bytes. With deflate accepted, `csAuto` compresses only when smaller and `csForce` compresses any nonempty body. |
 | Upgrade | `IsWebSocket`, `AcceptWebSocket`, `onWsMessage`, `onWsClose`, `WebSocket` | Without a message callback, drain the session with `Receive`. |
 | WebSocket output | `WsSend`, `WsSendText`, `WsPendingBytes`, `WsSetDeadline`, `WsClose` | `WsClose` starts a handshake. `Close` drops the connection. Watch the queue size for slow readers. |
 | Limits | `onDeferExpired`, `defaultDeferTimeout`, `keepAliveTimeout`, `maxRequestSize`, `maxConnections`, `wsMaxMessageSize`, `wsMaxSendQueue`, `wsPingInterval` | Keep limits appropriate for the expected payload. Timeouts use milliseconds. |

@@ -4,6 +4,20 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## Network request and connection lifetime (2026-12-26)
+
+- Store HTTP handles as `THttpReqHandle` (now 64 bits). Each keep-alive
+  request gets its own handle. A WebSocket keeps its upgrade handle.
+  Server responses now honor deflate preferences when requested.
+- `GetRequestResult` returns the request state. Read the numeric HTTP code
+  through its optional output pointer. Only 2xx responses count as success.
+  `CancelRequest` invalidates the ID immediately. Ignore any queued event
+  for that ID. A zero timeout on `HTTPSyncRequestGet` uses transport defaults.
+- `FormatPostBody` preserves the input array in text mode. Delphi and FPC
+  both write binary lengths as one byte or a marker and three little-endian bytes.
+- Reconnecting a `TTCPClient` discards unread bytes. `TSocket.Accept` now
+  returns false when no connection is waiting.
+
 ## Buffer, file and value handling (2026-12-26)
 
 - `TBuffer.CreateFrom(String8)` borrows the original bytes on both compilers.

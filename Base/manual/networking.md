@@ -66,13 +66,28 @@ With `HTTPRequest`, empty post data selects GET. Register the completion
 request ID. `GetRequestResult` consumes a completed result, so give one
 listener responsibility for reading it. Pass a pointer to an integer
 for the HTTP response code and keep it separate from request status.
-Cancel obsolete requests with `CancelRequest`. Keep synchronous
-`HTTPSyncRequestGet` away from a UI thread.
+A successful 2xx response yields `httpStatusCompleted`. A failed request
+yields `httpStatusFailed` and can still carry an HTTP code and body.
+A code of zero means no HTTP status was available. Read `GetRequestError`
+before consuming the result if you need the transport error.
+
+Keep track of outstanding IDs. `CancelRequest` discards the result and
+frees the slot immediately. Ignore queued signals for cancelled IDs.
+On desktop, a worker already inside a blocking network call can continue
+until that call returns or times out. It cannot publish a result to the
+next owner of the slot. Consume or cancel every request. There are 20 slots.
+
+`HTTPSyncRequestGet` blocks the caller. A positive timeout sets a deadline
+in milliseconds. Zero leaves timing to the transport. Keep it off the UI
+thread. `DoneHTTPrequests` waits for workers and closes shared transports.
+Call it only when the application has stopped submitting requests.
 
 On a server, `THttpContext` is valid during `onRequest`. Call `Respond`
 or `RespondError` for an immediate answer. For long polling, call `Defer`
-and keep `Handle` for the eventual response. A slot can be reused after
-disconnect, so use the full handle. For a WebSocket endpoint see
+and keep the full 64-bit `THttpReqHandle` for the eventual response.
+The handle expires when the request is answered, even if the connection
+stays open. A WebSocket upgrade keeps the handle for the session.
+For a WebSocket endpoint see
 [upgrade and authorization](../../manual/websocket_server.md).
 
 ## Frame a TCP stream or read a datagram
@@ -84,7 +99,12 @@ length-prefixed message, read the header through a copy of the cursor.
 Check the length against your limit. Only advance the original cursor
 when the entire message is present. Loop while complete messages remain.
 Copy data needed after the callback. Watch `SendQueueSize` when producing
-data faster than a peer can receive it.
+data faster than a peer can receive it. A new connection starts with
+empty buffers. You can reconnect from `onDisconnect`.
+
+`TSocket.Accept` returns true only after it has set up a non-blocking
+peer socket. On false, check the listener's `lastError`. A value of
+`WSAEWOULDBLOCK` means there is no pending connection.
 
 For `TSocket.ReceiveFrom` reset the size argument to buffer capacity
 on each call. Success returns the received size and sender. IP is in
