@@ -4,6 +4,12 @@
 
 ## 1. Finding your way around the code
 
+Agents working with Apus Engine need to know **both manuals**. Use
+[Base by task](../Base/README.md#choose-a-unit) for the Pascal library
+and the [engine manual](README.md) for the application around it.
+For example, to load a custom image format, check pixel storage in Base
+and texture lifetime in the engine before choosing the return type.
+
 For a new interactive application, start with [project setup](projects.md)
 and [Application, runtime and windows](application.md). To add a feature
 to an existing project, find the relevant call below in the checkout

@@ -6,6 +6,15 @@ project combines custom graphics with a complex interface. A strategy
 game can overlay a map with unit orders, menus and tooltips. A drawing
 tool can surround a zoomable canvas with palettes and property editors.
 
+The engine shares its foundation with standalone Pascal programs.
+The **[Base library manual](../Base/README.md)** covers UTF-8, collections,
+files, geometry, image processing, background jobs and networking.
+These units also work in tools and servers with their own main loop.
+
+**For coding agents** — read the opening pages of both manuals. Look up
+data structures and operations in Base. Use this manual to find out when
+the engine runs the code and who owns the result.
+
 **How much of the engine do you need?**
 
 - **A complete application.** You define screens, controls and behavior
@@ -42,17 +51,21 @@ inspect widgets and capture frames.
 
 ## What can I use separately?
 
-A batch image converter can decode a bitmap, resize it and save the
-result using only Base. A game can use those same operations before
-creating a texture for the renderer.
+The [Base library manual](../Base/README.md#choose-a-unit) explains how
+to use the shared Pascal units in isolation. For example, a converter
+can [generate a normal map](../Base/manual/images.md#make-a-normal-map)
+from a height field and write it to disk. A game can run the same code
+before [creating a texture](ch21_resource_system.md).
 
 | Need | Reusable units | Working code |
 |---|---|---|
-| Vectors, intersections and transforms | [Apus.Geom2D](../Base/Apus.Geom2D.pas), [Apus.Geom3D](../Base/Apus.Geom3D.pas) | [Vector and geometry tests](../Base/tests/TestGeom2D.dpr) |
-| Files, data roots and typed settings | [Apus.Files](../Base/Apus.Files.pas), [Apus.Config](../Base/Apus.Config.pas) | [File providers](../Base/tests/TestFiles.dpr), [configuration](config_files.md) |
-| Pixels, image formats and filters | [Apus.Images](../Base/Apus.Images.pas), [Apus.GfxFormats](../Base/Apus.GfxFormats.pas), [Apus.GfxFilters](../Base/Apus.GfxFilters.pas) | [Formats](../Base/tests/TestGfxFormats.dpr), [filters](../Base/tests/TestGfxFilters.dpr) |
-| Events, interpolation and background jobs | [Apus.EventMan](../Base/Apus.EventMan.pas), [Apus.Tweenings](../Base/Apus.Tweenings.pas), [Apus.WorkPool](../Base/Apus.WorkPool.pas) | [Events](../Base/tests/TestEventMan.dpr), [tweening](../Base/tests/TestTweenings.dpr), [job scheduling](../Base/tests/TestWorkPool.dpr) |
-| HTTP or WebSocket connections | [Apus.HttpServer](../Base/Apus.HttpServer.pas), [Apus.WebSocket](../Base/Apus.WebSocket.pas), [Apus.WSClient](../Base/Apus.WSClient.pas) | [Server and client](websocket_server.md) |
+| [UTF-8 text and conversion](../Base/manual/foundation.md#read-a-text-field) | [Apus.Strings](../Base/Apus.Strings.pas), [Apus.Conv](../Base/Apus.Conv.pas) | [Byte and character counts](../Base/README.md#build-a-first-program) |
+| [Collections and indexes](../Base/manual/collections.md) | [Apus.Containers](../Base/Apus.Containers.pas), [Apus.HashMaps](../Base/Apus.HashMaps.pas) | [Indexing by name](../Base/manual/collections.md#keep-an-index-into-a-growing-array) |
+| [Vectors, intersections and transforms](../Base/manual/geometry.md) | [Apus.Geom2D](../Base/Apus.Geom2D.pas), [Apus.Geom3D](../Base/Apus.Geom3D.pas) | [Vector and geometry tests](../Base/tests/TestGeom2D.dpr) |
+| [Files, buffers and typed settings](../Base/manual/storage.md) | [Apus.Types](../Base/Apus.Types.pas), [Apus.Files](../Base/Apus.Files.pas), [Apus.Config](../Base/Apus.Config.pas) | [File providers](../Base/tests/TestFiles.dpr), [configuration](config_files.md) |
+| [Pixels, image formats and filters](../Base/manual/images.md) | [Apus.Images](../Base/Apus.Images.pas), [Apus.GfxFormats](../Base/Apus.GfxFormats.pas), [Apus.GfxFilters](../Base/Apus.GfxFilters.pas) | [Formats](../Base/tests/TestGfxFormats.dpr), [filters](../Base/tests/TestGfxFilters.dpr) |
+| [Events and background jobs](../Base/manual/runtime.md), [interpolation](../Base/manual/geometry.md#choose-how-a-value-moves) | [Apus.EventMan](../Base/Apus.EventMan.pas), [Apus.Tweenings](../Base/Apus.Tweenings.pas), [Apus.WorkPool](../Base/Apus.WorkPool.pas) | [Events](../Base/tests/TestEventMan.dpr), [tweening](../Base/tests/TestTweenings.dpr), [job scheduling](../Base/tests/TestWorkPool.dpr) |
+| [HTTP or WebSocket connections](../Base/manual/networking.md) | [Apus.HttpServer](../Base/Apus.HttpServer.pas), [Apus.WebSocket](../Base/Apus.WebSocket.pas), [Apus.WSClient](../Base/Apus.WSClient.pas) | [Server and client](websocket_server.md) |
 | Read or generate a triangle mesh without a display | [Apus.Engine.OBJLoader](../Apus.Engine.OBJLoader.pas), [Apus.Engine.Mesh](../Apus.Engine.Mesh.pas), [Apus.Engine.MeshShapes](../Apus.Engine.MeshShapes.pas) | [OBJ parsing](../tests/TestObjMesh.dpr), [procedural geometry](../tests/TestMeshShapes.dpr) |
 
 `ParseMeshOBJ` returns a `TMesh` containing
@@ -66,6 +79,12 @@ run the [demo](../demo/demo_inventory.md) closest to your hardest
 requirement and try it with your own data before committing to a port.
 
 ## Contents
+
+### Shared foundation
+
+The [Base library manual](../Base/README.md) has its own task index,
+standalone programs and [module directory](../Base/README.md#module-overview).
+Start there for code that can run outside the application framework.
 
 ### Part I · Engine fundamentals
 
@@ -112,6 +131,6 @@ requirement and try it with your own data before committing to a port.
 ### Reference and examples
 
 - [API by task](using_the_engine.md) · [Engine signals](engine_signal_inventory.md) · [Robot API](../robot_api_protocol.md)
-- [Base library](../Base/README.md) · [Demo inventory](../demo/demo_inventory.md)
+- [Demo inventory](../demo/demo_inventory.md)
 - Migrating from Engine 4 — [engine changes](../engine_changes.md) and [Base changes](../Base/engine5_changes.md)
 - Optional [Postcard workshop](postcard/README.md) — build a small application in four steps.

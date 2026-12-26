@@ -2,6 +2,16 @@
 
 This file provides guidance to Claude Code when working on the Apus Game Engine refactoring.
 
+## Manuals for agents
+
+Every agent working with Apus Engine must be familiar with **both** manuals.
+Read both entry pages before choosing an API, then follow the relevant chapters.
+
+- [Apus Engine manual](manual/README.md) covers application structure, rendering, UI, resources and integration.
+- [Base library manual](Base/README.md) covers the shared Pascal foundation, including strings, collections, files, geometry, images, events and workers. Check here for reusable code even when working on an engine feature.
+
+When a task crosses layers, check both sides of the boundary, such as CPU image ownership and texture lifetime. Verify signatures and behavior against the units and tests in this checkout.
+
 ## Overview
 
 **Apus Game Engine** - cross-platform 2D/3D game engine in Delphi/Pascal by Ivan Polyacov. Used in Spectromancer, Astral Heroes, Astral Towers.
@@ -67,7 +77,7 @@ This replaces the old `ADDANSI` pattern. Use `{$IFDEF UNICODE}` directly.
 
 ### Base Library (`Base/Apus.*.pas`) - 57 modules
 
-Full table with descriptions: `Base/README.md`; per-module build/test status: `Base/engine5_status.md`.
+See the [Base module overview](Base/README.md#module-overview) and [per-module build and test status](Base/engine5_status.md).
 
 **Module Groups:**
 - **Foundation**: Core, Types, Classes, Containers, HashMaps, EventMan, Lib (re-export facade)

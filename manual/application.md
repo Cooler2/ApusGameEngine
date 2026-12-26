@@ -10,10 +10,11 @@ operations your program performs.
 
 ## Using selected units
 
-The [Base library](../Base/README.md) includes strings, containers, math,
-files, configuration, work queues, networking and image processing. Start
-with the unit that provides the operation you need. Add `Base` and
-`Base/extra` to the compiler's unit search path. Keep the corresponding
+For a standalone program using strings, collections, math, files,
+configuration, background jobs, networking or image processing, follow the
+[Base library manual](../Base/README.md#choose-a-unit). Its
+[first program](../Base/README.md#build-a-first-program) needs only Base.
+Add `Base` and `Base/extra` to the compiler's unit search path. Keep the corresponding
 include files and dependencies available to the compiler. Some optional
 features, such as FreeType font rendering, also use external libraries.
 
