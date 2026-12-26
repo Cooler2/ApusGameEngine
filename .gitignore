@@ -147,6 +147,8 @@ log.txt
 !/manual/ch21_resource_system.md
 !/manual/aem_static_assets.md
 !/manual/model_materials.md
+!/manual/meshes.md
+!/manual/shaders.md
 !/manual/engine_signal_inventory.md
 !/manual/ui_textfx_style.md
 !/manual/ui_color_picker.md

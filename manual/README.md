@@ -90,12 +90,11 @@ requirement and try it with your own data before committing to a port.
 
 ### Part IV · 3D graphics
 
-Start with [Simple3D](../demo/1-start/Simple3D) for camera setup and
-[MeshLab](../demo/2-features/MeshLab) for vertices, indices and mesh operations.
-
+- [From a mesh to a 3D view](meshes.md) — geometry, uploads, cameras, object transforms and shadow passes.
 - [Static AEM models](aem_static_assets.md) — Blender export, textures and levels of detail.
 - [Stock materials](model_materials.md) — procedural meshes, imported models and shadows.
 - [Sky and panoramas](Sky.md) — environment rendering and camera setup.
+- [Shaders](shaders.md) — stock programs, fragment effects, PBR hooks and custom GLSL.
 
 ### Reference and examples
 

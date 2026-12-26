@@ -1,6 +1,6 @@
 # Apus.Engine.Sky
 
-[Apus Engine manual](README.md) · Part IV · [Previous](model_materials.md)
+[Apus Engine manual](README.md) · Part IV · [Previous](model_materials.md) · [Next](shaders.md)
 
 Optional clear-day and panorama sky renderer. Create one `TSky` per scene and call `Draw`
 on the render thread, after setting a perspective projection and camera, before
