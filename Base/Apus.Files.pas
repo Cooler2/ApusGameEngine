@@ -65,6 +65,7 @@ type
     // - LoadAsString removes UTF-8 BOM when reading from file start.
     // - Save(String8) writes UTF-8 BOM by default; pass addBOM=false for raw text.
     class procedure Save(const fname:String8; const data:String8; addBOM:boolean=true); overload; static;
+    // Save the whole view, independent of readPos. Pass a Slice for a subrange.
     class procedure Save(const fname:String8; const data:TBuffer); overload; static;
 
     // --- Block I/O: one-shot open+seek+read/write+close ---
@@ -570,21 +571,38 @@ end;
 
 { Files record — whole-file I/O }
 
-class function Files.ReadBytes(f:TFileHandle; size:NativeInt):ByteArray;
+// Providers may transfer fewer bytes than requested. Only the handle API exposes
+// partial transfers to the caller. A complete block must make progress or fail.
+procedure ReadExact(f:TFileHandle; buf:PByte; size:NativeInt);
 var
-  offset:NativeInt;
   request,count:integer;
 begin
-  Assert(size>=0);
-  SetLength(result,size);
-  offset:=0;
-  while offset<size do begin
-    if size-offset>MaxInt then request:=MaxInt
-      else request:=size-offset;
-    count:=fileSystem.Read(f,@result[offset],request);
-    if count<=0 then raise EError.Create('Short file read');
-    inc(offset,count);
+  while size>0 do begin
+    if size>MaxInt then request:=MaxInt else request:=size;
+    count:=fileSystem.Read(f,buf,request);
+    if (count<=0) or (count>request) then raise EError.Create('Short file read');
+    inc(buf,count);
+    dec(size,count);
   end;
+end;
+
+procedure WriteExact(f:TFileHandle; buf:PByte; size:integer);
+var
+  count:integer;
+begin
+  while size>0 do begin
+    count:=fileSystem.Write(f,buf,size);
+    if (count<=0) or (count>size) then raise EError.Create('Short file write');
+    inc(buf,count);
+    dec(size,count);
+  end;
+end;
+
+class function Files.ReadBytes(f:TFileHandle; size:NativeInt):ByteArray;
+begin
+  if size<0 then raise EError.Create('Negative read size');
+  SetLength(result,size);
+  ReadExact(f,pointer(result),size);
 end;
 
 class function Files.LoadAsBytes(const fname:String8; numBytes:int64; startFrom:int64):ByteArray;
@@ -624,10 +642,10 @@ class procedure Files.Save(const fname:String8; buf:pointer; size:integer);
 var
   f:TFileHandle;
 begin
+  if (size<0) or ((size>0) and (buf=nil)) then raise EError.Create('Invalid save buffer');
   f:=fileSystem.OpenNew(fname);
   try
-    if (buf<>nil) and (size>0) then
-      fileSystem.Write(f,buf,size);
+    WriteExact(f,buf,size);
   finally
     fileSystem.Close(f);
   end;
@@ -654,8 +672,8 @@ begin
   if addBOM and not UTF8.HasBOM(data) then begin
     f:=OpenNew(fname);
     try
-      f.WriteMem(@BOM,3);
-      f.WriteMem(@data[1],length(data));
+      WriteExact(f,@BOM[0],3);
+      WriteExact(f,pointer(data),length(data));
     finally
       f.Close;
     end;
@@ -665,7 +683,7 @@ end;
 
 class procedure Files.Save(const fname:String8; const data:TBuffer);
 begin
-  // TODO: needs real TBuffer
+  Save(fname,data.data,data.size);
 end;
 
 { Files record — block I/O }
@@ -674,12 +692,12 @@ class procedure Files.ReadBlock(const fname:String8; buf:pointer; size:integer; 
 var
   f:TFileHandle;
 begin
+  if (size<0) or ((size>0) and (buf=nil)) then raise EError.Create('Invalid block buffer');
   f:=fileSystem.OpenRead(fname);
   try
-    if offset>0 then
-      fileSystem.Seek(f,offset,0);
-    if fileSystem.Read(f,buf,size)<>size then
-      raise EError.Create('ReadBlock failed: '+string(fname));
+    if (offset>0) and (fileSystem.Seek(f,offset,0)<>offset) then
+      raise EError.Create('Seek failed: '+string(fname));
+    ReadExact(f,buf,size);
   finally
     fileSystem.Close(f);
   end;
@@ -689,12 +707,12 @@ class procedure Files.WriteBlock(const fname:String8; buf:pointer; size:integer;
 var
   f:TFileHandle;
 begin
+  if (size<0) or ((size>0) and (buf=nil)) then raise EError.Create('Invalid block buffer');
   f:=fileSystem.Open(fname);
   try
-    if offset>0 then
-      fileSystem.Seek(f,offset,0);
-    if fileSystem.Write(f,buf,size)<>size then
-      raise EError.Create('WriteBlock failed: '+string(fname));
+    if (offset>0) and (fileSystem.Seek(f,offset,0)<>offset) then
+      raise EError.Create('Seek failed: '+string(fname));
+    WriteExact(f,buf,size);
   finally
     fileSystem.Close(f);
   end;
@@ -716,9 +734,9 @@ begin
       try
         repeat
           n:=fileSystem.Read(src,@buf[0],sizeof(buf));
-          if n>0 then
-            fileSystem.Write(dst,@buf[0],n);
-        until n<sizeof(buf);
+          if (n<0) or (n>sizeof(buf)) then exit(false);
+          WriteExact(dst,@buf[0],n);
+        until n=0;
       finally
         fileSystem.Close(dst);
       end;

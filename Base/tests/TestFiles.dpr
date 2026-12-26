@@ -27,6 +27,7 @@ end;
 procedure TestSaveLoad;
 var
   bytes:ByteArray;
+  view:TBuffer;
   s:String8;
 begin
   StartTest('Save/Load');
@@ -53,6 +54,14 @@ begin
   s:='raw data';
   Files.Save(TestDir+'/raw.bin',@s[1],length(s));
   Check(Files.LoadAsString(TestDir+'/raw.bin')='raw data','pointer save');
+  view:=TBuffer.CreateFrom(s);
+  view.Skip(4);
+  Files.Save(TestDir+'/view.bin',view);
+  Check(Files.LoadAsString(TestDir+'/view.bin')=s,'save whole view regardless of cursor');
+  Files.Save(TestDir+'/view.bin',view.Slice(4));
+  Check(Files.LoadAsString(TestDir+'/view.bin')='data','save slice');
+  Files.Save(TestDir+'/view.bin',view.Slice(0));
+  Check(Files.LoadAsString(TestDir+'/view.bin')='','empty view truncates file');
 
   EndTest;
 end;
@@ -657,7 +666,7 @@ type
     fallback:IFileProvider;
     names:Strings8;
     contents:array of ByteArray;
-    readLimit:integer;
+    readLimit,writeLimit:integer;
     constructor Create(prev:IFileProvider);
     function Key(const fname:String8):String8;
     function IsMine(const fname:String8):boolean;
@@ -879,6 +888,8 @@ var
 begin
   mf:=Mine(f);
   if mf=nil then exit(fallback.Write(f,buf,size));
+  if writeLimit<0 then exit(0);
+  if (writeLimit>0) and (size>writeLimit) then size:=writeLimit;
   if mf.pos+size>length(mf.data) then SetLength(mf.data,mf.pos+size);
   if size>0 then move(buf^,mf.data[mf.pos],size);
   inc(mf.pos,size);
@@ -904,13 +915,32 @@ var
   data:ByteArray;
   caught:boolean;
 begin
-  StartTest('Files reads complete short VFS reads');
+  StartTest('Files completes partial VFS transfers');
   prev:=Files.GetProvider;
   memory:=TMemFileProvider.Create(prev);
   provider:=memory;
   Files.SetProvider(provider);
   try
     memory.readLimit:=2;
+    memory.writeLimit:=1;
+    Files.Save('vfs/bom.txt','ABCDE',true);
+    Check(Files.LoadAsString('vfs/bom.txt')='ABCDE','short writes of BOM and text');
+    Check(Files.CopyFile('vfs/bom.txt','vfs/copy.txt') and
+      (Files.LoadAsString('vfs/copy.txt')='ABCDE'),'copy across short reads and writes');
+    SetLength(data,3);
+    Files.ReadBlock('vfs/copy.txt',@data[0],3,3);
+    Files.WriteBlock('vfs/copy.txt',@data[0],3,5);
+    Check(Files.LoadAsString('vfs/copy.txt')='ABABC','short block transfers');
+    memory.writeLimit:=-1;
+    caught:=false;
+    try
+      Files.Save('vfs/full.bin',data);
+    except
+      on EError do caught:=true;
+    end;
+    Check(caught,'stalled write fails');
+    Check(not Files.CopyFile('vfs/bom.txt','vfs/full.bin'),'stalled copy fails');
+    memory.writeLimit:=1;
     Files.Save('vfs/sample.txt','ABCDE',false);
     Check(Files.LoadAsString('vfs/sample.txt')='ABCDE','whole file');
     data:=Files.LoadAsBytes('vfs/sample.txt',4,1);

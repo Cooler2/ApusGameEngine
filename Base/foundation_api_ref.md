@@ -145,7 +145,7 @@ Load a UTF-8 dictionary with `LoadDictionary` or register pairs with `AddTransla
 | `TBuffer` | `Create`, `CreateFrom`, `Read`, `ReadByte`, `ReadBool`, `ReadWord`, `ReadInt`, `ReadUInt`, `ReadFloat`, `ReadDouble`, `ReadString`, `ReadFlex` | A borrowed view. Keep the source alive and stable. Fixed-width numeric values are little-endian. |
 | Reader position | `Slice`, `Skip`, `Seek`, `Need`, `BytesLeft`, `CurrentPos` | `Slice(n,true)` advances the parent cursor. Use `Need` before allocating from a count. Short reads raise `EBufferOverrun`. |
 | `TWriteBuffer` | `Init`, `Reset`, `Seek`, `Skip`, `Write`, `WriteByte`, `WriteBool`, `WriteWord`, `WriteInt`, `WriteUInt`, `WriteFloat`, `WriteDouble`, `WriteFlex`, `WriteStr`, `AsBuffer` | `WriteStr` writes a flex length and UTF-8 bytes for `ReadString`. `AsBuffer` exposes the prefix ending at `position`. Take the view after the last write. |
-| `TBitStream` | `Init`, `Put`, `Get`, `SetBit`, `GetBit`, `SizeInBytes` | Counts passed to `Init`, `Put` and `Get` are in bits. Track the number of valid bits separately from the byte count. |
+| `TBitStream` | `Init`, `Put`, `Get`, `SetBit`, `GetBit`, `SizeInBytes` | Counts are in bits. `Put` takes up to 32 bits from a cardinal or a block from caller storage. `Get` raises `EBufferOverrun` if the request exceeds the remaining bits. |
 
 ### Apus.Containers
 
@@ -185,7 +185,7 @@ Load a UTF-8 dictionary with `LoadDictionary` or register pairs with `AddTransla
 | Scope | Operations | Usage |
 |---|---|---|
 | `Files` metadata and paths | `Exists`, `GetFileInfo`, `SafeName`, `FixName`, `AddFixNameRule`, `IsPathRelative`, `GetFullName`, `GetPath`, `GetDir`, `GetName`, `GetExt`, `ChangeExt`, `MatchMask`, `WaitFor` | `GetPath` includes the trailing separator. `GetDir` normally omits it. Extensions include the dot. Use [storage roots](#apuscore) for packaged apps. |
-| Whole files and ranges | `LoadAsBytes`, `LoadAsString`, `Save`, `ReadBlock`, `WriteBlock`, `CopyFile`, `MakeBakFile`, `Rename`, `Delete` | Text saves add a BOM by default. For a [TBuffer](#apustypes) pass `data` and `size` to `Save`. The overload taking the view alone does nothing. |
+| Whole files and ranges | `LoadAsBytes`, `LoadAsString`, `Save`, `ReadBlock`, `WriteBlock`, `CopyFile`, `MakeBakFile`, `Rename`, `Delete` | Text saves add a BOM by default. `Save` writes a whole [TBuffer](#apustypes) regardless of its cursor. Pass a slice for a subrange. |
 | Streaming | `OpenRead`, `Open`, `OpenNew`, `OpenAppend`, `Read`, `ReadBytes`, `Write`, `Seek`, `Position`, `FileSize`, `SetSize`, `Close` | `OpenNew` truncates. `Read` returns the count, `ReadBytes` requires an exact count. Close in `finally`. |
 | `TFileHandle` | `Init`, `Raw`, `Read`, `Write`, `ReadMem`, `WriteMem`, `Seek`, `Close` | `ReadMem` and `WriteMem` take pointers. Copying the handle does not open a second file. |
 | `Folder` | `Exists`, `Create`, `Writable`, `Delete`, `Copy`, `Move`, `Find`, `ListFiles`, `ListItems`, `ListFolders`, `Roots` | `Delete` is recursive. `ListFiles` gives names. `ListItems` returns `TFolderItems` with `TFolderItem.name`, `hidden` and `TFileInfo`. |

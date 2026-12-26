@@ -30,7 +30,7 @@ begin
   writer.WriteUInt(7);
   writer.WriteStr('north');
   view:=writer.AsBuffer;
-  Files.Save('sample.bin',view.data,view.size);
+  Files.Save('sample.bin',view);
 
   bytes:=Files.LoadAsBytes('sample.bin');
   reader:=TBuffer.CreateFrom(bytes);
@@ -42,9 +42,9 @@ end.
 
 [Apus.Types](../Apus.Types.pas) gives the writer a growable byte array.
 The initial 64 bytes are a capacity estimate. `AsBuffer` exposes the
-prefix ending at `position`. Take the view after the last write and use
-the pointer and size overload of `Files.Save`. The overload accepting a
-`TBuffer` alone has an empty implementation.
+prefix ending at `position`. Take the view after the last write. `Files.Save`
+writes the entire view, even after you have read part of it. To save only
+the unread bytes, pass `view.Slice(view.BytesLeft)`.
 
 A `TBuffer` is a borrowed view with its own cursor. Neither a copy nor a
 slice keeps the bytes alive. In particular, assigning a view of the
