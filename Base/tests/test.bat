@@ -42,7 +42,10 @@ if "%1"=="" (
 )
 
 REM BuildTest links the FreeType bindings for both platforms.
-if /I "%TEST%"=="BuildTest" set "PATH=%~dp0..\..\bin64;%~dp0..\..\bin;%PATH%"
+if /I "%TEST%"=="BuildTest" (
+  set "PATH=%~dp0..\..\bin64;%~dp0..\..\bin;%PATH%"
+  if /I not "%~2"=="delphi" set "FLAGS=%FLAGS% -Fu..\extra"
+)
 
 REM Delete old results and stale .ppu/.o from Base/ (left by IDE)
 del /q %LOG64% 2>nul

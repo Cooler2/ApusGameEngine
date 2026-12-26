@@ -14,8 +14,9 @@ RAD Studio command prompt (or run `rsvars.bat`), then run `test.bat Types delphi
 Both `dcc64` and `dcc32` must be on PATH. The Delphi run enables LodePNG using
 the DLLs in this folder. A failed build or test on either target returns a
 nonzero exit code. The next invocation replaces both result files.
-`test.bat BuildTest delphi` links the desktop Base units into a single
-program and runs its initialization with the repository's FreeType DLLs.
+Run `test.bat BuildTest` (FPC) or `test.bat BuildTest delphi` to link the desktop
+Base units into a single program and run its initialization with the repository's
+FreeType DLLs.
 If no name is given, `TestCore` is used by default.
 
 **Examples:**

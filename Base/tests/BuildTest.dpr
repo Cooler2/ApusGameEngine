@@ -1,4 +1,4 @@
-﻿// Compile all Base modules in Delphi to check for errors and dependencies.
+﻿// Compile and initialize the desktop Base modules with FPC or Delphi.
 program BuildTestDelphi;
 {$APPTYPE CONSOLE}
 
