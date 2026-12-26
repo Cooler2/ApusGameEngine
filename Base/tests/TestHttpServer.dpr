@@ -1,7 +1,7 @@
 ﻿{$APPTYPE CONSOLE}
 program TestHttpServer;
 uses
-  SysUtils,
+  SysUtils, Classes, {$IFDEF FPC}ZStream{$ELSE}System.ZLib{$ENDIF},
   Apus.Core,
   Apus.Types,
   Apus.Strings,
@@ -76,6 +76,10 @@ begin
   gHandlerRan:=true;
   if ctx.uri='echo' then
     ctx.Respond(ctx.method+' a='+ctx.Param('a')+' b='+ctx.Param('b'))
+  else if ctx.uri='compress' then
+    ctx.Respond('short','text/plain','',csForce)
+  else if ctx.uri='auto' then
+    ctx.Respond(ctx.Param('text'),'text/plain','',csAuto)
   else if ctx.uri='form' then
     ctx.Respond('name='+ctx.Param('name'))
   else if ctx.uri='raw' then
@@ -256,6 +260,45 @@ begin
     Check(body='GET a=1 b=two','wrong echo body: ['+body+']');
   end else
     Check(false,'no response to GET');
+  EndTest;
+end;
+
+procedure TestCompression(server:THttpServer);
+var
+  source:TMemoryStream;
+  decoder:TDecompressionStream;
+  decoded,st,body:String8;
+
+  procedure Request(const path,accept:String8;encoded:boolean);
+  begin
+    Check(DoRequest(server,'GET /'+path+' HTTP/1.1'#13#10'Host: x'#13#10+
+      'Accept-Encoding: '+accept+#13#10#13#10,st,body,3000,false),'response');
+    Check(gLastResponse.Contains('Content-Encoding: deflate')=encoded,'encoding for '+path);
+    Check(gLastResponse.Contains('Vary: Accept-Encoding'),'vary header');
+  end;
+
+begin
+  StartTest('HTTP deflate negotiation and body');
+  Request('compress','gzip, deflate',true);
+  source:=TMemoryStream.Create;
+  try
+    if body<>'' then source.WriteBuffer(body[1],length(body));
+    source.Position:=0;
+    decoder:=TDecompressionStream.Create(source);
+    try
+      SetLength(decoded,5);
+      decoder.ReadBuffer(decoded[1],5);
+      Check(decoded='short','deflate round trip');
+    finally
+      decoder.Free;
+    end;
+  finally
+    source.Free;
+  end;
+  Request('compress','*, deflate;q=0',false);
+  Request('compress','gzip',false);
+  Request('auto?text=tiny','deflate',false);
+  Request('auto?text='+String8(StringOfChar('z',512)),'deflate',true);
   EndTest;
 end;
 
@@ -1303,6 +1346,7 @@ begin
     gServer:=server;
 
     TestGetQuery(server);
+    TestCompression(server);
     TestPostUrlEncoded(server);
     TestPostRawBody(server);
     TestDeferredLongPoll(server);

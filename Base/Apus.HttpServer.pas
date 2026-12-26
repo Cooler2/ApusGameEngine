@@ -10,7 +10,7 @@ uses Apus.Core, Apus.Types, Apus.TCP, Apus.HashMaps, Apus.WebSocket;
 
 type
   THttpReqHandle = type uint64; // opaque: identifies one request, or its upgraded WebSocket
-  THttpCompress  = (csNone,csAuto,csForce);  // deflate; default csNone (admin-tier, see Respond)
+  THttpCompress  = (csNone,csAuto,csForce);  // deflate if accepted: only when smaller (Auto) or always (Force)
 
   // Internal (exposed only because they are fields of THttpServer):
   TConnSlot=record       // stable connection registry slot (survives TCP array compaction)
@@ -165,7 +165,7 @@ type
   end;
 
 implementation
-uses SysUtils, Apus.Strings, Apus.Conv, Apus.GeoIP, Apus.Log;
+uses SysUtils, Classes, {$IFDEF FPC}ZStream{$ELSE}System.ZLib{$ENDIF}, Apus.Strings, Apus.Conv, Apus.GeoIP, Apus.Log;
 
 const
   CRLF=#13#10;
@@ -198,7 +198,7 @@ type
     procedure onDataReceived(var buf:TBuffer); override;
     function  HandleValue:THttpReqHandle;
     procedure WriteRaw(const httpText:String8);
-    procedure SendResponse(const body,mime,cacheControl:String8);
+    procedure SendResponse(const body,mime,cacheControl:String8;compress:THttpCompress=csNone);
     procedure SendError(const status:String8;const extraHeaders:String8='');
     procedure WsFlush;     // session output to the socket; drops a peer that doesn't read
     procedure WsPump;      // deliver messages, flush, finish a closed WebSocket
@@ -597,10 +597,71 @@ begin
   lastActivity:=CoreTime.Ticks;
 end;
 
-procedure THttpConn.SendResponse(const body,mime,cacheControl:String8);
+// An explicit deflate preference takes precedence over a wildcard.
+function AcceptsDeflate(const header:String8):boolean;
 var
-  m,cc,conn,resp:String8;
+  entries,parts:Strings8;
+  entry,coding,q:String8;
+  i:integer;
+  allowed:boolean;
 begin
+  result:=false;
+  if header='' then exit;
+  entries:=header.ToLower.Split(',');
+  for entry in entries do begin
+    parts:=entry.Split(';');
+    if length(parts)=0 then continue;
+    coding:=parts[0].Trim;
+    if (coding<>'deflate') and (coding<>'*') then continue;
+    allowed:=true;
+    for i:=1 to high(parts) do begin
+      q:=parts[i].Trim;
+      if copy(q,1,2)='q=' then begin
+        q:=copy(q,3,length(q)).Trim;
+        allowed:=(q<>'0') and (q<>'0.') and (q<>'0.0') and (q<>'0.00') and (q<>'0.000');
+      end;
+    end;
+    if coding='deflate' then exit(allowed);
+    result:=allowed;
+  end;
+end;
+
+function DeflateBody(const body:String8):String8;
+var
+  stream:TMemoryStream;
+  encoder:TCompressionStream;
+begin
+  stream:=TMemoryStream.Create;
+  try
+    encoder:=TCompressionStream.Create(clDefault,stream);
+    try
+      encoder.WriteBuffer(body[1],length(body));
+    finally
+      encoder.Free;
+    end;
+    SetLength(result,stream.Size);
+    move(stream.Memory^,result[1],stream.Size);
+  finally
+    stream.Free;
+  end;
+end;
+
+procedure THttpConn.SendResponse(const body,mime,cacheControl:String8;compress:THttpCompress);
+var
+  m,cc,conn,resp,headers,payload,encoded:String8;
+begin
+  payload:=body;
+  headers:='';
+  if (compress<>csNone) and (body<>'') then begin
+    headers:='Vary: Accept-Encoding'+CRLF;
+    if AcceptsDeflate(ctx.Header('Accept-Encoding')) then begin
+      encoded:=DeflateBody(body);
+      if (compress=csForce) or (length(encoded)<length(body)) then begin
+        payload:=encoded;
+        headers:=headers+'Content-Encoding: deflate'+CRLF;
+      end;
+    end;
+  end;
   m:=mime; if m='' then m:='text/plain';
   cc:=cacheControl; if cc='' then cc:='no-cache';
   if keepAlive then conn:='Keep-Alive' else conn:='Close';
@@ -609,8 +670,8 @@ begin
               'Access-Control-Allow-Origin: *'+CRLF+
               'Cache-Control: '+cc+CRLF+
               'Connection: '+conn+CRLF+
-              'Content-Length: '+Conv.ToStr(length(body))+CRLF+CRLF+
-              body;
+              headers+'Content-Length: '+Conv.ToStr(length(payload))+CRLF+CRLF+
+              payload;
   WriteRaw(resp);
   awaiting:=false;
   deferred:=false;
@@ -1026,7 +1087,7 @@ var c:THttpConn;
 begin
   c:=THttpConn(ConnFromHandle(handle));
   if (c=nil) or (not c.awaiting) then exit;
-  c.SendResponse(body,mime,cacheControl);
+  c.SendResponse(body,mime,cacheControl,compress);
 end;
 
 procedure THttpServer.RespondError(handle:THttpReqHandle;status:String8);
