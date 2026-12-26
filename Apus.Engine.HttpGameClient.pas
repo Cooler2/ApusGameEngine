@@ -443,6 +443,8 @@ procedure PollRequest(server:string);
 
 { TMainWorker }
 procedure TMainWorker.Execute;
+ var
+  logoutResponse:String8;
  begin
   userID:=0;
   activePollRequest:=0;
@@ -491,12 +493,12 @@ procedure TMainWorker.Execute;
    // Logout
    if (UserID>0) and (userID<10000) and (state=csLogged) then begin
     if logoutInfo<>'' then logoutInfo:='&C='+Conv.EncodeHex(String8(logoutInfo));
-    HTTPRequest(server+'/logout?A='+IntToStr(userID)+'&B='+ShortMD5(inttostr(userID)+MD5pwd)+logoutInfo,'','HTTP_Event');
-    sleep(200); // wait some time so the notification request at least sent
+    // This thread no longer pumps events. Consume or cancel our own logout request.
+    HTTPSyncRequestGet(server+'/logout?A='+IntToStr(userID)+'&B='+
+      ShortMD5(inttostr(userID)+MD5pwd)+logoutInfo,logoutResponse,200);
    end;
 
    state:=csDisconnected;
-   DoneHTTPrequests; // maybe not needed? - there can be many sessions!
   except
    on e:exception do begin
     state:=csDisconnected;

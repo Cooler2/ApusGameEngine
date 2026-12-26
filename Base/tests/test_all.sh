@@ -31,6 +31,7 @@ TESTS=(
   GfxFormats
   Compress
   TCP
+  HttpRequests
   HttpServer
 )
 

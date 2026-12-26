@@ -45,6 +45,10 @@ test.bat Strings      → runs TestStrings
 | `Geom3D` | 3D geometry |
 | `Spatial` | Spatial primitives |
 | `Compress` | Compression helpers |
+| `TCP` | TCP stream boundaries, reconnects and UDP datagrams |
+| `HttpRequests` | Loopback GET and POST, result lifetime, cancellation, timeouts and binary fields |
+| `HttpServer` | HTTP routing, deferred responses, compression and WebSocket connections |
+| `WebSocket` | WebSocket frame parsing and session state |
 
 ## Running Tests on Linux
 
