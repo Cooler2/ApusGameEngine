@@ -476,6 +476,13 @@ begin
   StartTest('Types.BitStream');
   bs.Init(1);
   Check(bs.size=0,'init size');
+  rejected:=false;
+  try
+    bs.SetBit(0,1);
+  except
+    on EBufferOverrun do rejected:=true;
+  end;
+  Check(rejected,'reserved capacity is not part of the stream');
   bs.Put(cardinal($B),4); // 1011b LSB-first
   Check(bs.size=4,'size after put');
   Check(bs.GetBit(0)=1,'bit0');

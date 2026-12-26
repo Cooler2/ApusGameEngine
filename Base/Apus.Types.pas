@@ -120,7 +120,7 @@ type
     data:array of cardinal;
     size:integer; // number of bits stored
     procedure Init(estimatedSize:integer); // size in bits
-    procedure SetBit(index:integer;value:integer);
+    procedure SetBit(index:integer;value:integer); // update an existing bit, use Put to append
     function GetBit(index:integer):integer;
     procedure Put(data:cardinal;count:integer); overload; // low 0..32 bits, least significant first
     procedure Put(var buf;count:integer); overload; // append count bits to the stream
@@ -349,7 +349,7 @@ var
   i:integer;
   mask:cardinal;
 begin
-  if (index<0) or (index shr 5>=length(data)) then raise EBufferOverrun.Create('Bit index out of storage');
+  if (index<0) or (index>=size) then raise EBufferOverrun.Create('Bit index out of stream');
   i:=index shr 5;
   mask:=cardinal(1) shl (index and 31);
   if value=0 then
@@ -383,8 +383,8 @@ begin
   if count>32 then raise EBufferOverrun.Create('Cannot put more than 32 bits from a cardinal');
   Allocate(count);
   for i:=0 to count-1 do begin
-    SetBit(size,data and 1);
     inc(size);
+    SetBit(size-1,data and 1);
     data:=data shr 1;
   end;
 end;
@@ -397,8 +397,8 @@ begin
   Allocate(count);
   pb:=@buf;
   for i:=0 to count-1 do begin
-    SetBit(size,(pb[i shr 3] shr (i and 7)) and 1);
     inc(size);
+    SetBit(size-1,(pb[i shr 3] shr (i and 7)) and 1);
   end;
 end;
 
