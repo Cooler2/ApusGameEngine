@@ -2103,7 +2103,7 @@ const
 
  procedure FillPolygon(points:PVec2;count:integer;color:cardinal);
   begin
-
+   NotSupported('FillPolygon');
   end;
 
 initialization

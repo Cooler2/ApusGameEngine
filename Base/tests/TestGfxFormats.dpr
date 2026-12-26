@@ -1,10 +1,10 @@
 {$APPTYPE CONSOLE}
 program TestGfxFormats;
 // Tests for Apus.GfxFormats - image file header parsing (CheckImageFormat), PNG save and the DDS data layout.
-// Headers are built in memory, so no image files and no LodePNG library are needed.
+// The fixtures are built in memory. Delphi uses the bundled LodePNG DLLs.
 uses
   SysUtils,
-  Apus.Core, Apus.Images, Apus.GfxFormats;
+  Apus.Core, Apus.Images, Apus.GfxFormats, Apus.FastGFX, Apus.Regions;
 
 {$INCLUDE Test.inc}
 
@@ -370,6 +370,44 @@ var
   loadData:ByteArray;
   loadImage:TRawImage;
 
+procedure UnsupportedPolygon;
+begin
+  FillPolygon(nil,0,0);
+end;
+
+procedure TestRegionQueries;
+var
+  r:TBasicRegion;
+  mask:TBitmapRegion;
+  img:TBitmapImage;
+begin
+  StartTest('Region queries');
+  r:=TBasicRegion.Create(3,2);
+  try
+    Check(r.TestPoint(0,0) and r.TestPoint(0.9,0.9),'filled rectangle');
+    Check(not r.TestPoint(1,0) and not r.TestPoint(-0.1,0),'outside rectangle');
+    r.Invert;
+    Check(not r.TestPoint(0.5,0.5),'inverted rectangle');
+  finally
+    r.Free;
+  end;
+  img:=TBitmapImage.Create(2,1);
+  try
+    img.SetPixel(0,0,$FFFFFFFF);
+    mask:=TBitmapRegion.CreateFromImage(img);
+    try
+      mask.Invert;
+      Check(not mask.TestPoint(0,0) and mask.TestPoint(0.9,0),'inverted bitmap');
+    finally
+      mask.Free;
+    end;
+  finally
+    img.Free;
+  end;
+  Check(RaisesError(UnsupportedPolygon),'unsupported drawing reports failure');
+  EndTest;
+end;
+
 procedure ReadRawPixel;
 begin
   loadImage.GetPixel(0,0);
@@ -491,6 +529,7 @@ begin
     writeln('Testing [GfxFormats] module');
     writeln;
 
+    TestRegionQueries;
     TestPixelAccess;
     TestPNGHeader;
     TestPNGGrayDecode;

@@ -11,10 +11,11 @@ type
  // region of arbitrary shape
  TRegion=class
   procedure Invert; virtual; abstract;
+  // Normalized coordinates, with the right and bottom edges excluded.
   function TestPoint(x,y:single):boolean; virtual; abstract;
  end;
 
- // region based on rectangles
+ // Reserved for rectangle sets. Construction currently raises EError.
  TRectRegion=class(TRegion)
   width,height:integer;
   r1,r2:array of TRect;
@@ -33,7 +34,7 @@ type
   data:array of word;
   // Create rectangular region
   constructor Create(w,h:integer);
-  // Create region from image (if pixel and trMask=trColor then pixel is opaque)
+  // Reserved for color masks. Construction currently raises EError.
   constructor CreateFrom(img:TRawImage;trColor,trMask:integer);
   procedure Invert; override;
   function TestPoint(x,y:single):boolean; override;
@@ -43,7 +44,7 @@ type
   constructor LoadFromBMP(fname:string);
   constructor CreateFromImage(image:TRawImage;downscale:integer=1;threshold:byte=$80);
   function TestPoint(x,y:single):boolean; override;
-  destructor Destroy; override;
+  procedure Invert; override;
  private
   data:array of byte;
   linesize:integer;
@@ -68,12 +69,15 @@ type
 
 { TRegion }
 
-constructor TBasicRegion.Create;
+constructor TBasicRegion.Create(w,h:integer);
 var
  i:integer;
 begin
+ // A run has 15 length bits and the last row starts at word 3*h-1.
+ if (w<0) or (w>$7FFF) or (h<0) or (h>65536 div 3) then
+  raise EError.Create('Invalid basic region dimensions');
  width:=w; height:=h;
- setlength(data,h*6);
+ SetLength(data,h*3);
  for i:=0 to h-1 do begin
   data[i*2]:=h*2+i;
   data[i*2+1]:=1;
@@ -81,27 +85,9 @@ begin
  end;
 end;
 
-constructor TBasicRegion.CreateFrom(img:TRawImage; trColor,trMask:integer);
-var
- x,y:integer;
- size,pos,v:integer;
- pb:PByte;
+constructor TBasicRegion.CreateFrom(img:TRawImage;trColor,trMask:integer);
 begin
- ASSERT(false,'Not implemented');
-{ width:=img.width;
- height:=img.height;
- size:=10000;
- setLength(data,size);
- img.Lock;
- pos:=height*2;
- for y:=0 to height-1 do begin
-  v:=0; pb:=img.data;
-  inc(pb,y*img.pitch);
-  for x:=0 to width-1 do begin
-
-  end;
- end;
- img.Unlock;}
+ NotSupported('TBasicRegion.CreateFrom');
 end;
 
 procedure TBasicRegion.Invert;
@@ -112,16 +98,28 @@ begin
   data[i]:=data[i] xor $8000;
 end;
 
-function TBasicRegion.TestPoint(x, y: single): boolean;
+function TBasicRegion.TestPoint(x,y:single):boolean;
+var
+ row,col,first,i:integer;
 begin
-
+ result:=false;
+ if (width=0) or (height=0) or (x<0) or (x>=1) or (y<0) or (y>=1) then exit;
+ row:=2*round(y*(height-1));
+ col:=round(x*(width-1));
+ first:=data[row];
+ for i:=first to first+data[row+1]-1 do begin
+  dec(col,data[i] and $7FFF);
+  if col<0 then exit((data[i] and $8000)<>0);
+ end;
 end;
 
 { TBitmapRegion }
 
-destructor TBitmapRegion.Destroy;
+procedure TBitmapRegion.Invert;
+var
+ i:integer;
 begin
-
+ for i:=0 to high(data) do data[i]:=data[i] xor $FF;
 end;
 
 constructor TBitmapRegion.LoadFromBMP(fname: string);
@@ -195,17 +193,17 @@ end;
 
 constructor TRectRegion.Create(w, h: integer);
 begin
-
+ NotSupported('TRectRegion.Create');
 end;
 
 procedure TRectRegion.ExcludeRect(r: TRect);
 begin
-
+ NotSupported('TRectRegion.ExcludeRect');
 end;
 
 procedure TRectRegion.IncludeRect(r: TRect);
 begin
-
+ NotSupported('TRectRegion.IncludeRect');
 end;
 
 end.
