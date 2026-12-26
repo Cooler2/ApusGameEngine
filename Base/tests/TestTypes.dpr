@@ -305,6 +305,7 @@ begin
   // CreateFrom(String8)
   s8:='AB';
   b.CreateFrom(s8);
+  Check(b.data=pointer(s8),'string view borrows the original storage');
   Check(b.size=2,'createfrom(str8) size');
   Check(b.ReadByte=ord('A'),'createfrom(str8) b0');
   Check(b.ReadByte=ord('B'),'createfrom(str8) b1');
@@ -459,6 +460,8 @@ procedure TestBitStream;
 var
   bs:TBitStream;
   outByte:byte;
+  src,dst:array[0..255] of byte;
+  rejected:boolean;
   i:integer;
 begin
   StartTest('Types.BitStream');
@@ -497,6 +500,35 @@ begin
   Check(bs.GetBit(3)=0,'setbit: bit3 unchanged');
   bs.SetBit(0,0);
   Check(bs.GetBit(0)=0,'setbit: clear bit0');
+
+  bs.Init(0);
+  for i:=0 to high(src) do src[i]:=i;
+  bs.Put(src,0);
+  bs.Put(cardinal(5),3);
+  bs.Put(src,sizeof(src)*8);
+  Check(bs.size=2051,'large block across a word boundary');
+  rejected:=false;
+  try
+    bs.Put(cardinal(1),33);
+  except
+    on EBufferOverrun do rejected:=true;
+  end;
+  Check(rejected and (bs.size=2051),'reject oversized scalar');
+  bs.Get(outByte,3);
+  Check(outByte=5,'unaligned prefix survives growth');
+  rejected:=false;
+  try
+    bs.Get(dst,2049);
+  except
+    on EBufferOverrun do rejected:=true;
+  end;
+  Check(rejected,'reject read beyond logical end before copying');
+  bs.Get(dst,sizeof(dst)*8);
+  Check(CompareMem(@src,@dst,sizeof(src)),'read position unchanged after failed read');
+  bs.Init(0);
+  bs.Put(src,sizeof(src)*8);
+  bs.Get(dst,sizeof(dst)*8);
+  Check(CompareMem(@src,@dst,sizeof(src)),'one allocation covers the whole block');
   EndTest;
 end;
 

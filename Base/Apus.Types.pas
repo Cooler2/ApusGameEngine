@@ -88,7 +88,7 @@ type
     constructor CreateFrom(sour:pointer;sizeInBytes:integer); overload;
     constructor CreateFrom(var sour;sizeInBytes:integer); overload;
     constructor CreateFrom(bytes:ByteArray); overload;
-    constructor CreateFrom(st:String8); overload;
+    constructor CreateFrom(st:String8); overload; // keep the original string alive and unchanged
     function Slice(length:integer;advance:boolean=false):TBuffer; overload; // from the current position
     function Slice(from,length:integer):TBuffer; overload;
     function ReadByte:byte;
@@ -119,12 +119,12 @@ type
     procedure Init(estimatedSize:integer); // size in bits
     procedure SetBit(index:integer;value:integer);
     function GetBit(index:integer):integer;
-    procedure Put(data:cardinal;count:integer); overload;
+    procedure Put(data:cardinal;count:integer); overload; // low 0..32 bits, least significant first
     procedure Put(var buf;count:integer); overload; // append count bits to the stream
     procedure Get(var buf;count:integer); // read count bits from the stream (from readPos position)
     function SizeInBytes:integer; // return size of stream in bytes
   private
-    capacity,readPos:integer;
+    readPos:integer;
     procedure Allocate(count:integer); // ensure there is space for count bits
   end;
 
@@ -215,8 +215,8 @@ end;
 
 constructor TBuffer.CreateFrom(st:String8);
 begin
-  if st='' then Create(nil,0)
-    else Create(@st[low(st)],length(st));
+  // Taking @st[1] can detach the by-value string in Delphi. Its copy dies on return.
+  Create(pointer(st),length(st));
 end;
 
 procedure TBuffer.Read(var dest;numBytes:integer);
@@ -334,9 +334,9 @@ end;
 
 procedure TBitStream.Init(estimatedSize:integer);
 begin
+  if estimatedSize<0 then raise EError.Create('Negative bit stream size');
   size:=0; readPos:=0;
-  SetLength(data,(estimatedSize+31) div 32);
-  capacity:=length(data)*32;
+  SetLength(data,(int64(estimatedSize)+31) div 32);
   if length(data)>0 then
     FillChar(data[0],length(data)*SizeOf(cardinal),0);
 end;
@@ -346,6 +346,7 @@ var
   i:integer;
   mask:cardinal;
 begin
+  if (index<0) or (index shr 5>=length(data)) then raise EBufferOverrun.Create('Bit index out of storage');
   i:=index shr 5;
   mask:=cardinal(1) shl (index and 31);
   if value=0 then
@@ -356,22 +357,27 @@ end;
 
 function TBitStream.GetBit(index:integer):integer;
 begin
+  if (index<0) or (index>=size) then raise EBufferOverrun.Create('Bit index out of stream');
   result:=(data[index shr 5] shr (index and 31)) and 1;
 end;
 
 procedure TBitStream.Allocate(count:integer);
+var
+  words,grown:integer;
 begin
-  if size+count>capacity then begin
-    capacity:=round((capacity+1024)*1.5);
-    SetLength(data,(capacity+31) div 32);
-  end;
+  if (count<0) or (count>MaxInt-size) then raise EBufferOverrun.Create('Invalid bit stream length');
+  words:=(int64(size)+count+31) div 32;
+  if words<=length(data) then exit;
+  grown:=length(data)+length(data) div 2+32;
+  if grown<words then grown:=words;
+  SetLength(data,grown);
 end;
 
-// Simple non-effective version
 procedure TBitStream.Put(data:cardinal;count:integer);
 var
   i:integer;
 begin
+  if count>32 then raise EBufferOverrun.Create('Cannot put more than 32 bits from a cardinal');
   Allocate(count);
   for i:=0 to count-1 do begin
     SetBit(size,data and 1);
@@ -380,22 +386,16 @@ begin
   end;
 end;
 
-procedure TBitStream.Put(var buf;count:integer); // write count bits to the stream (from curPos position)
+procedure TBitStream.Put(var buf;count:integer);
 var
   pb:PByte;
   i:integer;
-  b:byte;
 begin
   Allocate(count);
-  pb:=@buf; b:=pb^;
-  // simple, non-effective version
+  pb:=@buf;
   for i:=0 to count-1 do begin
-    SetBit(size,b and 1);
-    b:=b shr 1;
+    SetBit(size,(pb[i shr 3] shr (i and 7)) and 1);
     inc(size);
-    if i and 7=7 then begin
-      inc(pb); b:=pb^;
-    end;
   end;
 end;
 
@@ -404,10 +404,10 @@ var
   i:integer;
   pb:PByte;
 begin
-  // simple, non-effective version
-  //pb:=@buf;
+  if (count<0) or (count>size-readPos) then raise EBufferOverrun.Create('Not enough bits in stream');
+  if count=0 then exit;
   pb:=@buf;
-  FillChar(pb^,(count+7) div 8,0);
+  FillChar(pb^,(int64(count)+7) div 8,0);
   for i:=0 to count-1 do begin
     if GetBit(readPos)>0 then
       pb[i shr 3]:=pb[i shr 3] or (1 shl (i and 7));
@@ -417,7 +417,7 @@ end;
 
 function TBitStream.SizeInBytes:integer; // return size of stream in bytes
 begin
-  result:=(size+7) div 8;
+  result:=(int64(size)+7) div 8;
 end;
 
 { TNameValue }
@@ -599,7 +599,8 @@ end;
 
 function TWriteBuffer.AsBuffer:TBuffer;
 begin
-  result.Create(@data[0],position);
+  if (position<0) or (position>length(data)) then raise EBufferOverrun.Create('Invalid write buffer position');
+  result.Create(pointer(data),position);
 end;
 
 constructor TWriteBuffer.Init(expectedSize:integer);

@@ -1141,6 +1141,9 @@ begin
 end;
 
 procedure TestCloseAfterFlush(server:THttpServer);
+const
+  requests:String8='GET /big HTTP/1.1'#13#10'Host: x'#13#10#13#10+
+    'GET /big HTTP/1.1'#13#10'Host: x'#13#10'Connection: close'#13#10#13#10;
 var
   client:TCollectClient;
   wb:TBuffer;
@@ -1160,8 +1163,7 @@ begin
       client.Poll;
       Sleep(1);
     end;
-    wb.CreateFrom(String8('GET /big HTTP/1.1'#13#10'Host: x'#13#10#13#10+
-      'GET /big HTTP/1.1'#13#10'Host: x'#13#10'Connection: close'#13#10#13#10));
+    wb.CreateFrom(requests);
     client.SendData(wb);
     deadline:=CoreTime.Ticks+15000;
     while client.connected and not client.disconnected and (CoreTime.Ticks<deadline) do begin
