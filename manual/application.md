@@ -84,6 +84,7 @@ and a statistics panel. Switching views then leaves the simulation intact.
 
 ## Starting an interactive application
 
+For toolchain setup and a standalone application tree see [Starting a project](projects.md).
 Start with [ProjectTemplate](../demo/1-start/ProjectTemplate/README.md).
 Its [entry point](../demo/1-start/ProjectTemplate/ProjectTemplate.dpr)
 creates the application, calls `Prepare` and `Run`, then frees it.

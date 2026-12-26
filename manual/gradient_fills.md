@@ -261,19 +261,18 @@ there:
 
 ## Limitations
 
-- Linear and edge gradients only; no radial or conic ones (not planned), no text
+- Linear and edge gradients only; no radial or conic ones, no text
   gradients, no blurred shadows (`box-shadow` stays a geometric falloff).
 - Up to 4 stops; use a ramp texture for more.
-- Antialiased shapes: `RoundRect` only (per-corner radii, pill shapes). No ellipse yet.
+- Antialiased shapes: `RoundRect` only (per-corner radii, pill shapes).
   `FillRRect` and `Polygon` with a gradient have geometry edges without antialiasing.
 - Edge gradients need `RoundRect`; other primitives draw them as the inner color.
 - Ramp fills are not faded by `Faded` (and so not by style cross-fades and toast fades).
 - A translucent border replaces the fill under it in a single `RoundRect`, but lies over
   the fill when the box is drawn in layers (cross-fade transitions, a shade over a
   gradient): during such a transition a translucent border looks slightly different.
-- Each shape is its own draw call; the engine does not batch shapes yet.
-- Verified on desktop GL (Windows, NVIDIA). The GLES variant of the shape shader is
-  compiled by CI but not yet tested on a device.
+- Each shape issues its own draw call. For large numbers of shapes, compare
+  [frame timings](timing.md) on the target device.
 
 ## See also
 

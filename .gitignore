@@ -126,6 +126,8 @@ log.txt
 # Keep local outlines, working drafts and compiler output out of the manual.
 !/manual/using_the_engine.md
 !/manual/application.md
+!/manual/projects.md
+!/manual/timing.md
 !/manual/drawing.md
 !/manual/scenes.md
 !/manual/ui.md

@@ -4,7 +4,7 @@
 
 ## 1. Finding your way around the code
 
-For a new interactive application, start with [ProjectTemplate](../demo/1-start/ProjectTemplate/README.md)
+For a new interactive application, start with [project setup](projects.md)
 and [Application, runtime and windows](application.md). To add a feature
 to an existing project, find the relevant call below in the checkout
 your project builds against. Each unit link opens its Pascal source.
@@ -28,12 +28,14 @@ identify dependencies and test a small subset independently.
 |---|---|---|---|
 | Set up the application and canvas | `TGameApplication.SetupApplication`, `CreateScenes` | [Apus.Engine.GameApp](../Apus.Engine.GameApp.pas) | [ProjectTemplate](../demo/1-start/ProjectTemplate/ProjectTemplateApp.pas) |
 | Find the runtime and drawing interfaces | `game`, `gfx`, `draw`, `txt`, `shader`, `transform` | [Apus.Engine.API](../Apus.Engine.API.pas) | [Application lifecycle](ch18_application_lifecycle.md) |
-| Add a window or dispatch work to it | `game.AddWindow`, `TWindow.Lock`, `QueueCall` | [Apus.Engine.API](../Apus.Engine.API.pas), [Apus.Engine.Window](../Apus.Engine.Window.pas) | [WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas) |
+| Add a window or dispatch work to it | `game.AddWindow`, `TWindow.Lock`, `QueueCall` | [Apus.Engine.API](../Apus.Engine.API.pas), [Apus.Engine.Window](../Apus.Engine.Window.pas) | [WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas), [window lifetime](ch18_application_lifecycle.md#attach-a-view-to-an-extra-window) |
 | Schedule updates, switch screens or open a dialog | `TGameScene.Process`, `game.SwitchToScene`, `ShowWindowScene` | [Apus.Engine.Scene](../Apus.Engine.Scene.pas), [Apus.Engine.UIScene](../Apus.Engine.UIScene.pas), [Apus.Engine.SceneEffects](../Apus.Engine.SceneEffects.pas) | [Scenes](../demo/2-features/Scenes/Scenes.dpr), [layer selection](scenes.md#choosing-a-layer) |
 | Notify a thread or schedule background work | `SetEventHandler`, `Signal`, `TWorkPool.Add` | [Apus.EventMan](../Base/Apus.EventMan.pas), [Apus.WorkPool](../Base/Apus.WorkPool.pas) | [Delivery and lifetime](jobs.md) |
-| Interpolate a value over time | `TTweening` | [Apus.Tweenings](../Base/Apus.Tweenings.pas) | [Tweenings](../demo/2-features/Tweenings/TweeningsApp.pas) |
-| Read keys, pointers and gamepads | `onKeyDown`, `controllers`, `TGameBase.DPadCustomPoint` | [Apus.Engine.Keys](../Apus.Engine.Keys.pas), [Apus.Engine.Window](../Apus.Engine.Window.pas), [Apus.Engine.Controller](../Apus.Engine.Controller.pas) | [InputDemo](../demo/2-features/InputDemo/InputDemoApp.pas) (SDL for controllers), [TouchDemo](../demo/2-features/TouchDemo/TouchDemoApp.pas) |
+| Interpolate a value over time | `TTweening` | [Apus.Tweenings](../Base/Apus.Tweenings.pas) | [Tweenings](../demo/2-features/Tweenings/TweeningsApp.pas), [retargeting](scenes.md#animate-a-value-between-updates) |
+| Read keys, pointers and gamepads | `onKeyDown`, `controllers`, `TGameBase.DPadCustomPoint` | [Apus.Engine.Keys](../Apus.Engine.Keys.pas), [Apus.Engine.Window](../Apus.Engine.Window.pas), [Apus.Engine.Controller](../Apus.Engine.Controller.pas) | [InputDemo](../demo/2-features/InputDemo/InputDemoApp.pas), [controller setup](ui.md#controllers-and-directional-navigation), [TouchDemo](../demo/2-features/TouchDemo/TouchDemoApp.pas) |
 | Play samples or stream audio | `sound.Play`, `PlayMusic`, `PlayFile`, `PlayStream` | [Apus.Engine.Sound](../Apus.Engine.Sound.pas), [Apus.Engine.SoundSDL](../Apus.Engine.SoundSDL.pas) | [SoundDemo](../demo/2-features/SoundDemo/SoundDemoApp.pas) (`-dSDLMIX`), [audio](audio.md) |
+| Serve requests or handle WebSockets | `THttpServer`, `TWsClient` | [Apus.HttpServer](../Base/Apus.HttpServer.pas), [Apus.WSClient](../Base/Apus.WSClient.pas) | [WebSockets](websocket_server.md) |
+| Send data blocks over UDP | `NetInit`, `TConnection.SendData`, `GetMsg`, `NetDone` | [Apus.Engine.UdpTransport](../Apus.Engine.UdpTransport.pas) | [UDP](networking.md#receive-a-data-block-over-udp), [tests](../tests/TestUdpTransport.dpr) |
 | Exchange game messages over HTTP | `TGameServer`, `Connect`, `SendData` | [Apus.Engine.HttpGameServer](../Apus.Engine.HttpGameServer.pas), [Apus.Engine.HttpGameClient](../Apus.Engine.HttpGameClient.pas) | [Session flow](networking.md), [server](../demo/2-features/Networking/NetServerScene.pas), [client](../demo/2-features/Networking/NetClientScene.pas) |
 
 ### Widgets and debugging
@@ -46,6 +48,7 @@ identify dependencies and test a small subset independently.
 | Draw a custom control in the stock style | `DrawElementBox`, `ResolveUITextStyle`, `WriteUIText`, `TTextAlignment` | [Apus.Engine.DefaultStyle](../Apus.Engine.DefaultStyle.pas), [Apus.Engine.Types](../Apus.Engine.Types.pas) | [Text and DPI](text_and_dpi.md) |
 | Display a temporary message | `ShowToast(text,kind)` | [Apus.Engine.Notifications](../Apus.Engine.Notifications.pas) | [Startup warnings](../Apus.Engine.GameApp.pas) |
 | Inspect controls and tune values at runtime | `Ctrl+Shift+I`, `TTunerWindow` | [Apus.Engine.UIInspector](../Apus.Engine.UIInspector.pas), [Apus.Engine.Tuner](../Apus.Engine.Tuner.pas) | [Tuner test](../tests/TestTuner.dpr) |
+| Measure frame stutter | `window.timings`, Robot `fps` | [Apus.Engine.Window](../Apus.Engine.Window.pas), [Apus.Engine.Game](../Apus.Engine.Game.pas) | [Timing](timing.md), [MeshStress](../demo/3-advanced/MeshStress) |
 | Drive a running UI from a test | `ui.tree`, `ui.element` | [Apus.Engine.RobotAPI](../Apus.Engine.RobotAPI.pas) | [Robot API](../robot_api_protocol.md) |
 
 ### Graphics and assets
@@ -158,7 +161,8 @@ crop over the original rectangle can blur even a stationary window. See
 
 ## 4. When something goes wrong
 
-- The log is `game.log` in `LogDir`. **Read it from the first error, not the last.**
+- Look for `Logs/game.log` beside the executable. Bundles and read-only installs
+  use `LogDir`. Check `appSetup.logFile` for a custom name. **Start at the first error.**
   An exception inside an event handler is caught and logged (`Error in event handler`,
   `Error in handling event`) and execution continues; the visible failure (often an access
   violation in the frame, `Error in main loop`, repeated every frame) can come much later.

@@ -110,7 +110,7 @@ drops the lookup table and its references. Existing views remain valid.
   icon from a level atlas can keep that entire level's sheet alive.
 - Reusing a sheet reduces texture changes. Draw order, shader changes,
   clipping and render targets still matter. Preserve painter's order for
-  translucent sprites. Compare frame timings before and after
+  translucent sprites. Compare [frame timings](timing.md) before and after
   changing the packing strategy.
 
 **Next** · [Text and DPI](text_and_dpi.md)

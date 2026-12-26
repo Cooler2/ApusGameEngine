@@ -15,7 +15,7 @@ tool can surround a zoomable canvas with palettes and property editors.
   You can parse models, process pixels or run a WebSocket server without
   opening an engine window. See [what works separately](#what-can-i-use-separately).
 
-[API by task](using_the_engine.md#2-units-and-examples) · [Architecture](application.md) · [Contents](#contents) · [Build and run](../README.md#download-and-try-it)
+[API by task](using_the_engine.md#2-units-and-examples) · [Architecture](application.md) · [Contents](#contents) · [Start a project](projects.md) · [Build and run](../README.md#download-and-try-it)
 
 ## Is it a fit for my project?
 
@@ -25,6 +25,7 @@ tool can surround a zoomable canvas with palettes and property editors.
 | An editor, simulator or visualization tool | A custom drawing surface with widgets, menus, actions, keyboard focus, themes and multiple windows. Try [UILab](../demo/2-features/UILab) and [WindowLab](../demo/2-features/WindowLab). | Widgets are drawn by the engine. If native VCL or LCL controls are essential, keep that UI and consider the data and geometry units below. |
 | A 3D viewer or a game with static environments | Procedural meshes, OBJ geometry, a Blender export path, materials, lighting, shadows and custom shaders. Inspect [MeshLab](../demo/2-features/MeshLab) and [ModelMaterials](../demo/2-features/ModelMaterials). | Check the asset pipeline with one of your models. The [static AEM workflow](aem_static_assets.md) covers geometry and materials. A rigged character also needs a skeleton and animation system. |
 | A port of an existing Pascal game | Keep your simulation in Pascal and draw sprites and text from its state. Start with [HelloEngine](../demo/1-start/HelloEngine). | Inventory asset formats, coordinate conventions and timing assumptions. Decide which parts of the old loop will become input handlers, simulation updates and drawing. |
+| A game with music, voice lines or online play | [SoundDemo](../demo/2-features/SoundDemo) covers music, voice groups and streamed samples. [Networking](networking.md) demonstrates a game session over HTTP. | Check device support, audio formats and response times with your own data. Define game messages, server rules and recovery after a disconnect. |
 | A command-line tool, asset converter or network service | File access, configuration, geometry, image processing, worker pools, HTTP and WebSocket support. | Keep your own entry point, scheduling and shutdown. Choose units by dependency and the data they consume. |
 
 The standard widgets and scene transitions depend on the engine's window,
@@ -75,7 +76,7 @@ requirement and try it with your own data before committing to a port.
 
 ### Part II · Application and resource lifetime
 
-- [Application lifecycle](ch18_application_lifecycle.md) — startup, frame order, threads, surface changes and shutdown.
+- [Application lifecycle](ch18_application_lifecycle.md) — startup, frame order, threads, [extra windows](ch18_application_lifecycle.md#6-adding-a-window), surface changes and shutdown.
 - [Signals and worker jobs](jobs.md) — delivery threads, cancellation and safe handoff to a window.
 - [Images and textures](ch21_resource_system.md) — sharing, ownership, loading and reloading.
 - [Sprites and atlases](sprites.md) — frame selection, shared views, packing and filtering.
@@ -102,6 +103,11 @@ requirement and try it with your own data before committing to a port.
 - [Sound, music and streams](audio.md) — enable the mixer, play effects, reduce music under speech and stop streams.
 - [Networking](networking.md) — choose a transport, serve requests and manage a game session.
 - [WebSocket server and client](websocket_server.md) — message flow, limits, backpressure and closing.
+
+### Part VI · Building and testing an application
+
+- [Starting and shipping a project](projects.md) — toolchains, repository layout, platform services, data paths and distribution.
+- [Inspecting a running application](timing.md) — UI automation, frame timing and diagnosing slow frames.
 
 ### Reference and examples
 
