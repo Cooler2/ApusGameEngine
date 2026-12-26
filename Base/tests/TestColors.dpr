@@ -1,12 +1,53 @@
 {$APPTYPE CONSOLE}
 {$EXCESSPRECISION OFF}
 program TestColors;
-// Tests for Apus.Colors: bilinear mix (SSE on x64, Pascal elsewhere), HSV, adjustments, sRGB/linear.
+// Tests for Apus.Colors: interpolation, bilinear mix (SSE on x64, Pascal elsewhere), HSV, adjustments, sRGB/linear.
 uses
   SysUtils,
   Apus.Core, Apus.Geom3D, Apus.Colors;
 
 {$INCLUDE Test.inc}
+
+procedure TestColorInterpolation;
+const
+  first=cardinal($40FF0000);
+  last=cardinal($C00000FF);
+var
+  i:integer;
+  t:single;
+  sameMix,sameBlend:boolean;
+begin
+  StartTest('Color.Mix and Color.Blend');
+  Check(Color.Mix(first,last,0)=first,'integer Mix starts at first');
+  Check(Color.Mix(first,last,256)=last,'integer Mix ends at last');
+  Check(Color.Mix(first,last,0.0)=first,'float Mix starts at first');
+  Check(Color.Mix(first,last,1.0)=last,'float Mix ends at last');
+  Check(Color.Mix(first,last,64)=$60BF0040,'quarter Mix interpolates each channel');
+  Check(Color.Blend(first,last,0)=first,'integer Blend starts at first');
+  Check(Color.Blend(first,last,256)=last,'integer Blend ends at last');
+  Check(Color.Blend(first,last,0.0)=first,'float Blend starts at first');
+  Check(Color.Blend(first,last,1.0)=last,'float Blend ends at last');
+  // At t=1/4 both colors contribute equally to premultiplied RGB.
+  Check(Color.Blend(first,last,0.25)=$60800080,'quarter Blend weights RGB by alpha');
+  Check(Color.Blend(first,last,128)=$804000BF,'half Blend keeps the more opaque color dominant');
+  Check(Color.Blend($00FF0000,$FF0000FF,0.5)=$800000FF,'transparent red adds no red');
+  Check(Color.Blend($FFFF0000,$000000FF,128)=$80FF0000,'fade to transparent keeps the hue');
+  Check(Color.Blend($00FF0000,$000000FF,128)=$00800080,'zero alpha retains interpolated RGB');
+  Check(Color.Blend(first,$0000FFFF)=first,'two-argument Blend composites over the background');
+  Check(Color.Mix($FF010203,$FF020304,128)=$FF020204,'ties round to even in every channel');
+  Check(Color.Mix($FFFFFFFF,$FFFFFFFF,63)=$FFFFFFFF,'full channels stay independent');
+  sameMix:=true;
+  sameBlend:=true;
+  for i:=0 to 256 do begin
+    t:=i/256;
+    if Color.Mix(first,last,i)<>Color.Mix(first,last,t) then sameMix:=false;
+    if Color.Mix($F023A5E7,$38F9D04C,i)<>Color.Mix($F023A5E7,$38F9D04C,t) then sameMix:=false;
+    if Color.Blend(first,last,i)<>Color.Blend(first,last,t) then sameBlend:=false;
+  end;
+  Check(sameMix,'Mix agrees at every fixed-point weight');
+  Check(sameBlend,'Blend agrees at every fixed-point weight');
+  EndTest;
+end;
 
 procedure TestBilinearMixF;
 var
@@ -125,6 +166,7 @@ begin
     writeln('Testing [Colors] module');
     writeln;
 
+    TestColorInterpolation;
     TestBilinearMixF;
     TestBilinearMixColor;
     TestHSV;

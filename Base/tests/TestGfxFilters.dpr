@@ -1,6 +1,6 @@
 {$APPTYPE CONSOLE}
 program TestGfxFilters;
-// Tests for Apus.GfxFilters — currently the HeightToNormalMap operation.
+// Tests for Apus.GfxFilters.
 uses
   SysUtils,
   Apus.Core, Apus.Geom3D, Apus.Colors, Apus.GfxFilters;
@@ -171,6 +171,22 @@ begin
   EndTest;
 end;
 
+procedure TestSharpenStrength;
+var
+  pixels:array[0..8] of cardinal;
+  i:integer;
+begin
+  StartTest('Sharpen strength');
+  for i:=0 to high(pixels) do pixels[i]:=$FF202020;
+  pixels[4]:=$FF404040;
+  Sharpen(@pixels[0],12,3,3,0);
+  Check(pixels[4]=$FF404040,'zero strength preserves the source');
+  pixels[4]:=$FF404040;
+  Sharpen(@pixels[0],12,3,3,256);
+  Check(pixels[4]=$FF606060,'full strength selects the sharpened pixel');
+  EndTest;
+end;
+
 procedure TestHeightToNormalMap;
 begin
   StartTest('HeightToNormalMap');
@@ -187,6 +203,7 @@ begin
     writeln('Testing [GfxFilters] module');
     writeln;
 
+    TestSharpenStrength;
     TestDraftBlurPointers;
     TestHeightToNormalMap;
 

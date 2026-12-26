@@ -146,7 +146,7 @@ implementation
            (bStyle.timeDown=0) or
            (pressed and (bStyle.imageDown<>0)) then
          else begin
-          c:=Color.Mix(bStyle.imageColorOver,bStyle.imageColor,tag);
+          c:=Color.Mix(bStyle.imageColor,bStyle.imageColorOver,tag);
           if pressed then c:=bStyle.imageColorDown;
           DrawBtnImage(bPos,btnImages[bStyle.image].image,c,sx,sy);
          end;
@@ -185,7 +185,7 @@ implementation
            if bStyle.colorDisabled<>0 then col:=bStyle.colorDisabled;
            if bStyle.colorShadowDisabled<>0 then col2:=bStyle.ColorShadowDisabled;
          end;
-         if tag>0 then col:=Color.Mix(bStyle.colorOver,col,tag);
+         if tag>0 then col:=Color.Mix(col,bStyle.colorOver,tag);
          if pressed and (bStyle.colorDown<>0) then col:=bStyle.colorDown;
 
          // translate BEFORE splitting into substrings!
@@ -258,7 +258,7 @@ implementation
    // Scrollbar
    if item is TUIScrollBar then with item as TUIScrollBar do begin
     c:=GetStyleColor('color',$FFA8B0BC);
-    v:=Color.Mix(c,$40101010,96);
+    v:=Color.Mix($40101010,c,96);
     d:=Color.Sub(v,$202020);
     c:=Color.Add(v,$202020);
     if horizontal then begin

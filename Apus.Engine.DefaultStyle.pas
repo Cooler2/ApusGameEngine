@@ -1215,7 +1215,7 @@ implementation
     // Default text? (same left margin as the real text)
     if realtext.IsEmpty and (not defaultText.IsEmpty) and (FocusedElement<>control) then begin
      txt.WriteW(font,x1+round((y2-y1)*0.15)+offset,mY,
-      GetStyleColor('placeholder-color',Color.Mix(col,$00808080,160)),defaultText,taLeft,toDontTranslate);
+      GetStyleColor('placeholder-color',Color.Mix($00808080,col,160)),defaultText,taLeft,toDontTranslate);
      gfx.clip.Restore;
      exit;
     end;
@@ -1254,7 +1254,7 @@ implementation
      rest:=copy(completion,length(wst),length(completion)-length(wst));
      txt.PenPositions(font,rest,cpos);
      j:=xStart+round(pos[txtLen]-cpos[0]); // the completion goes on from the pen
-     txt.WriteW(font,j+offset,mY,GetStyleColor('placeholder-color',Color.Mix(col,$00808080,160)),
+     txt.WriteW(font,j+offset,mY,GetStyleColor('placeholder-color',Color.Mix($00808080,col,160)),
       rest,taLeft,toDontTranslate);
     end;
     j:=xStart+offset;

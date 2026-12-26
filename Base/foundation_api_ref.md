@@ -305,7 +305,9 @@ The `Color` namespace operates on packed ARGB. `TARGBColor` exposes the channels
 
 - Construct and inspect — `RGB`, `ARGB`, `ARGBf`, `FromHSV`, `ToHSV`, `Gray`, `GrayAlpha`, `Alpha`, `HasAlpha`, `Swap`, `Lightness`, `Diff`, `SimpleDiff`. Hue is in turns. `HasAlpha` is true only for partial transparency (alpha 1…254).
 - Adjust — `Add`, `Sub`, `Mult`, `Brighten`, `ScaleRGB`, `Contrast`, `Scale`, `SetAlpha`. `Scale` changes alpha. `ScaleRGB` keeps alpha.
-- Interpolate — `Mix`, `Blend`, `BilinearMix`, `BilinearBlend`. **The Mix overloads weight opposite endpoints.** Integer weight 256 selects the first color and 0 the second. Floating factor 1.0 selects the second and 0.0 the first. `BilinearBlend` currently delegates to `BilinearMix`. The free `BilinearMix` takes a pointer to four colors. `BilinearMixF` interpolates scalar values.
+- Interpolate — `Mix` and three-argument `Blend` go from the first color to the second. Zero selects the first. The second is at **256** for an integer weight or **1.0** for a floating weight. The literal `1` advances only 1/256 of the way. Weights outside the range select the nearest endpoint.
+- Transparency — `Mix` interpolates ARGB channels independently. Weighted `Blend` accounts for alpha, so a fade to transparent black retains the visible hue. Two-argument `Blend(background,foreground)` composites the foreground over the background.
+- Four samples — `BilinearBlend` currently delegates to `BilinearMix`. The free `BilinearMix` takes a pointer to four colors. `BilinearMixF` interpolates scalar values.
 - Color space — `SRGBToLinear`, `LinearToSRGB`, `ToLinear`, `FromLinear`. Convert authored sRGB colors before passing them to a linear material. Alpha stays linear.
 
 ### Apus.Images

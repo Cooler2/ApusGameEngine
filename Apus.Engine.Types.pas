@@ -662,23 +662,6 @@ function TPointCompatHelper.IsNear(x,y,radius:single):boolean;
   end;
 
 { TFill }
- // premultiplied interpolation of two straight ARGB colors: a fade to transparent keeps the hue
- function MixPremul(c1,c2:cardinal;t:single):cardinal;
-  var
-   w1,w2,a:single;
-  begin
-   if t<=0 then exit(c1);
-   if t>=1 then exit(c2);
-   w1:=(c1 shr 24)*(1-t);
-   w2:=(c2 shr 24)*t;
-   a:=w1+w2;
-   if a<=0 then exit(Color.Mix(c1,c2,t) and $FFFFFF);
-   result:=cardinal(round(a)) shl 24+
-     cardinal(round((byte(c1 shr 16)*w1+byte(c2 shr 16)*w2)/a)) shl 16+
-     cardinal(round((byte(c1 shr 8)*w1+byte(c2 shr 8)*w2)/a)) shl 8+
-     cardinal(round((byte(c1)*w1+byte(c2)*w2)/a));
-  end;
-
  function FloorF(x:single):single; inline;
   begin
    result:=Int(x);
@@ -815,7 +798,7 @@ function TPointCompatHelper.IsNear(x,y,radius:single):boolean;
    if t<=stops[0].pos then exit(stops[0].color);
    for i:=1 to stopCount-1 do
     if t<stops[i].pos then
-     exit(MixPremul(stops[i-1].color,stops[i].color,(t-stops[i-1].pos)/(stops[i].pos-stops[i-1].pos)));
+     exit(Apus.Colors.Color.Blend(stops[i-1].color,stops[i].color,(t-stops[i-1].pos)/(stops[i].pos-stops[i-1].pos)));
    result:=stops[stopCount-1].color;
   end;
 
@@ -907,7 +890,7 @@ function TPointCompatHelper.IsNear(x,y,radius:single):boolean;
    end;
    if IsPlainFill(a) and IsPlainFill(b) then begin
     if (a.kind=fkNone) and (b.kind=fkNone) then r:=None
-     else r:=Solid(MixPremul(PlainFillColor(a),PlainFillColor(b),t));
+     else r:=Solid(Apus.Colors.Color.Blend(PlainFillColor(a),PlainFillColor(b),t));
     exit;
    end;
    x:=a; y:=b;
@@ -925,7 +908,7 @@ function TPointCompatHelper.IsNear(x,y,radius:single):boolean;
    r.p1.y:=x.p1.y+(y.p1.y-x.p1.y)*t;
    for i:=0 to x.stopCount-1 do begin
     r.stops[i].pos:=x.stops[i].pos+(y.stops[i].pos-x.stops[i].pos)*t;
-    r.stops[i].color:=MixPremul(x.stops[i].color,y.stops[i].color,t);
+    r.stops[i].color:=Apus.Colors.Color.Blend(x.stops[i].color,y.stops[i].color,t);
    end;
   end;
 

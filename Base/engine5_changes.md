@@ -579,6 +579,20 @@ Fixed incorrect return types that could truncate values:
 
 Implementation of `Min/Max(a,b,c:single)` was also fixed to compare `single` values directly (no `trunc()`).
 
+## Apus.Colors interpolation
+
+`Color.Mix` and three-argument `Color.Blend` now use the weight of the **second**
+color in both overloads. For code written against the earlier integer API,
+swap the two colors or replace `value` with `256-value`. Do only one of these.
+Calls with a weight of `128` need no change. Both overloads now clamp weights to their range.
+Integer `Mix` now rounds channels to the nearest value, with ties to even.
+This can change a channel by one compared with the previous truncation.
+
+Keep the order of the floating-point calls. A factor of `1.0` selects
+the second color. Weighted `Blend` now uses the same alpha-aware interpolation
+as gradient fills, including fades to transparent colors. Two-argument
+`Blend(background,foreground)` is unchanged.
+
 ## Apus.Colors (2026-06-09)
 
 Global free functions replaced with static methods on `type Color = record`.
@@ -603,10 +617,10 @@ Rename any such local to `col` or a more specific name before calling `Color.XXX
 | `ColorMult2(c1,c2)` | `Color.Mult(c1,c2)` | |
 | `ColorAlpha(color,alpha)` | `Color.Scale(color,alpha)` | multiplies alpha channel |
 | `ReplaceAlpha(color,alpha)` | `Color.SetAlpha(color,alpha)` | replaces alpha channel |
-| `ColorMix(c1,c2,value:integer)` | `Color.Mix(c1,c2,value:integer)` | |
+| `ColorMix(c1,c2,value:integer)` | `Color.Mix(c2,c1,value)` | Swap colors to preserve the old weight. |
 | `ColorMixF(c1,c2,t:single)` | `Color.Mix(c1,c2,t:single)` | |
-| `ColorBlend(c1,c2,value:integer)` | `Color.Blend(c1,c2,value:integer)` | |
-| `ColorBlendF(c1,c2,value:single)` | `Color.Blend(c1,c2,value:single)` | |
+| `ColorBlend(c1,c2,value:integer)` | `Color.Blend(c2,c1,value)` | Swap colors for the integer overload. |
+| `ColorBlendF(c1,c2,value:single)` | `Color.Blend(c1,c2,t:single)` | |
 | `Blend(background,foreground)` | `Color.Blend(background,foreground)` | alpha-blend overload |
 | `BilinearMix(c0,c1,c2,c3,u,v)` | `Color.BilinearMix(c0,c1,c2,c3,u,v)` | 4-arg cardinal overload |
 | `BilinearBlend(c0,c1,c2,c3,v1,v2)` | `Color.BilinearBlend(c0,c1,c2,c3,v1,v2)` | |

@@ -43,11 +43,14 @@ type
   // alpha manipulation
   class function Scale(color:cardinal;alpha:single):cardinal; static; inline;    // multiply alpha channel
   class function SetAlpha(color:cardinal;alpha:single):cardinal; static; inline; // replace alpha channel
-  // interpolation
+  // Interpolation from c1 to c2. The weight of c2 is 0..256 (integer) or 0..1 (single).
+  // Mix interpolates all four channels independently.
   class function Mix(c1,c2:cardinal;value:integer):cardinal; overload; static;
   class function Mix(c1,c2:cardinal;t:single):cardinal; overload; static;
+  // Blend weights RGB by alpha, so a fade to transparent keeps the visible hue.
   class function Blend(c1,c2:cardinal;value:integer):cardinal; overload; static;
-  class function Blend(c1,c2:cardinal;value:single):cardinal; overload; static;
+  class function Blend(c1,c2:cardinal;t:single):cardinal; overload; static;
+  // Two arguments: composite foreground over background.
   class function Blend(background,foreground:cardinal):cardinal; overload; static;
   class function BilinearMix(c0,c1,c2,c3:cardinal;u,v:single):cardinal; static;
   class function BilinearBlend(c0,c1,c2,c3:cardinal;v1,v2:single):cardinal; static;
@@ -285,23 +288,30 @@ implementation
   end;
 
  class function Color.Mix(c1,c2:cardinal;value:integer):cardinal;
+  const
+   mask=$00FF00FF;
   var
-   val2:integer;
+   rb,ag,w1,w2:cardinal;
   begin
-   val2:=256-value;
-   result:=(byte(c1)*value+byte(c2)*val2) shr 8; // blue
-   c1:=c1 shr 8; c2:=c2 shr 8;
-   result:=result+cardinal((byte(c1)*value+byte(c2)*val2) and $FF00); // green
-   c1:=c1 shr 8; c2:=c2 shr 8;
-   result:=result+cardinal(((byte(c1)*value+byte(c2)*val2) shl 8) and $FF0000); // red
-   c1:=c1 shr 8; c2:=c2 shr 8;
-   result:=result+cardinal(((byte(c1)*value+byte(c2)*val2) and $FF00) shl 16); // alpha
+   if value<=0 then exit(c1);
+   if value>=256 then exit(c2);
+   w1:=256-value;
+   w2:=value;
+   // Two independent 16-bit lanes per product. Each sum is at most 255*256.
+   rb:=(c1 and mask)*w1+(c2 and mask)*w2;
+   ag:=((c1 shr 8) and mask)*w1+((c2 shr 8) and mask)*w2;
+   // Round to nearest, ties to even, as in the single overload.
+   rb:=rb+$007F007F+((rb shr 8) and $00010001);
+   ag:=ag+$007F007F+((ag shr 8) and $00010001);
+   result:=((rb shr 8) and mask) or (ag and $FF00FF00);
   end;
 
  class function Color.Mix(c1,c2:cardinal;t:single):cardinal;
   var
    a,r,g,b:single;
   begin
+   if t<=0 then exit(c1);
+   if t>=1 then exit(c2);
    a:=(c2 shr 24)*t+(c1 shr 24)*(1-t);
    r:=byte(c2 shr 16)*t+byte(c1 shr 16)*(1-t);
    g:=byte(c2 shr 8)*t+byte(c1 shr 8)*(1-t);
@@ -310,41 +320,24 @@ implementation
   end;
 
  class function Color.Blend(c1,c2:cardinal;value:integer):cardinal;
-  var
-   val2,m:integer;
-   a1,a2:byte;
   begin
-   val2:=256-value;
-   a1:=c1 shr 24;
-   a2:=c2 shr 24;
-   result:=((a1*value+a2*val2) and $FF00) shl 16;
-   m:=16842752 div (a1*value+a2*val2+1);
-   value:=m*(value*a1) shr 16;
-   val2:=m*(val2*a2) shr 16;
-   result:=result or cardinal((byte(c1)*value+byte(c2)*val2) shr 8); // blue
-   c1:=c1 shr 8; c2:=c2 shr 8;
-   result:=result or cardinal((byte(c1)*value+byte(c2)*val2) and $FF00); // green
-   c1:=c1 shr 8; c2:=c2 shr 8;
-   result:=result or cardinal(((byte(c1)*value+byte(c2)*val2) shl 8) and $FF0000); // red
+   result:=Color.Blend(c1,c2,value/256);
   end;
 
- class function Color.Blend(c1,c2:cardinal;value:single):cardinal;
+ class function Color.Blend(c1,c2:cardinal;t:single):cardinal;
   var
-   val2,m:single;
-   a1,a2:byte;
+   w1,w2,a:single;
   begin
-   val2:=1-value;
-   a1:=c1 shr 24;
-   a2:=c2 shr 24;
-   result:=round(a1*val2+a2*value) shl 24;
-   m:=255/(a1*value+a2*val2+1);
-   value:=m*(value*a1);
-   val2:=m*(val2*a2);
-   result:=result or cardinal(round(byte(c1)*val2+byte(c2)*value));
-   c1:=c1 shr 8; c2:=c2 shr 8;
-   result:=result or cardinal(round(byte(c1)*val2+byte(c2)*value) shl 8);
-   c1:=c1 shr 8; c2:=c2 shr 8;
-   result:=result or cardinal(round(byte(c1)*val2+byte(c2)*value) shl 16);
+   if t<=0 then exit(c1);
+   if t>=1 then exit(c2);
+   w1:=(c1 shr 24)*(1-t);
+   w2:=(c2 shr 24)*t;
+   a:=w1+w2;
+   if a<=0 then exit(Color.Mix(c1,c2,t));
+   result:=cardinal(round(a)) shl 24+
+     cardinal(round((byte(c1 shr 16)*w1+byte(c2 shr 16)*w2)/a)) shl 16+
+     cardinal(round((byte(c1 shr 8)*w1+byte(c2 shr 8)*w2)/a)) shl 8+
+     cardinal(round((byte(c1)*w1+byte(c2)*w2)/a));
   end;
 
  class function Color.Blend(background,foreground:cardinal):cardinal;

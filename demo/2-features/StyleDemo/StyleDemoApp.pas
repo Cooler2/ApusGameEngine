@@ -434,8 +434,8 @@ procedure DrawButtonSketch(index:integer;x,y:integer);
     end;
   end;
   if index in [10..14] then begin
-   c1:=Color.Mix($002F8EFF,$802F8EFF,120);
-   c2:=Color.Mix($402F8EFF,$C02F8EFF,100);
+   c1:=Color.Mix($802F8EFF,$002F8EFF,120);
+   c2:=Color.Mix($C02F8EFF,$402F8EFF,100);
    draw.Rect(x-2,y-2,x2+2,y2+2,c2);
    draw.FillRect(x+3,y+3,x+8,y2-3,c1);
   end;

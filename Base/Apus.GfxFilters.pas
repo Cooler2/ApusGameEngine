@@ -345,7 +345,7 @@ function Sharpen(buf:pointer;pitch,width,height,strength:integer;inplace:boolean
     v:=v+(b shl 8);
     b:=Clamp(((c0 and $FF0000) shl 3-(c1 and $FF0000)-(c2 and $FF0000)-(c3 and $FF0000)-(c4 and $FF0000)) div $40000,0,255);
     v:=v+(b shl 16);
-    pc^:=Color.Mix(v,c0,strength);
+    pc^:=Color.Mix(c0,v,strength);
     inc(pc); inc(o);
    end;
    inc(pc,2);

@@ -693,7 +693,7 @@ begin
  try
  if mode=sweHide then stage:=255-stage;
  if shadow<>0 then
-  target.shadowColor:=Color.Mix(shadow,shadow and $FFFFFF,stage);
+  target.shadowColor:=Color.Mix(shadow and $FFFFFF,shadow,stage);
 
  try
  if (stage=0) or (stage=255) then begin
