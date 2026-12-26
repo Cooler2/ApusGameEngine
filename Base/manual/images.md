@@ -63,7 +63,12 @@ would give two owners responsibility for the same memory.
 - Check `pixelFormat` before choosing an operation. In `ipfARGB` a
   [packed color](../Apus.Colors.pas) such as `$FF804020` is stored as
   bytes `$20,$40,$80,$FF` on little-endian machines. `Color.ARGB` takes
-  alpha first. `GetPixel` reads a raw pixel, `GetPixelARGB` converts it.
+  alpha first. `GetPixel`, `SetPixel` and `Clear` use the low 8, 16, 24 or 32
+  bits of a raw pixel value. `GetPixelARGB` requires a registered `colorFrom`
+  converter. Unsupported formats raise `EError`.
+- For a 64-bit or 128-bit pixel, use `GetPixelAddress` and the format's
+  component type. Packed sub-byte pixels and compressed blocks need a
+  format-specific reader.
 - Use `ScanLine(y)` or advance by `pitch` bytes. Padding can extend a
   row beyond its last pixel. `FlipVertical` moves the starting pointer
   and reverses the sign of the pitch. Pass the actual pitch for each

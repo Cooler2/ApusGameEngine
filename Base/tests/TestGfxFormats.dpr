@@ -370,6 +370,63 @@ var
   loadData:ByteArray;
   loadImage:TRawImage;
 
+procedure ReadRawPixel;
+begin
+  loadImage.GetPixel(0,0);
+end;
+
+procedure WriteRawPixel;
+begin
+  loadImage.SetPixel(0,0,$FFFFFFFF);
+end;
+
+procedure ReadConvertedPixel;
+begin
+  loadImage.GetPixelARGB(0,0);
+end;
+
+procedure ClearPixels;
+begin
+  loadImage.Clear(0);
+end;
+
+procedure TestPixelAccess;
+var
+  fmt:TImagePixelFormat;
+  storage:array[0..31] of byte;
+begin
+  StartTest('Raw pixel access');
+  loadImage:=TRawImage.Create;
+  try
+    loadImage.width:=2;
+    loadImage.height:=1;
+    loadImage.pitch:=sizeof(storage);
+    loadImage.data:=@storage;
+    for fmt in [ipf1Bit,ipf4Bit,ipfDXT1,ipfDXT5,ipfQuad16f,ipfDuo32f,ipfQuad32f] do begin
+      loadImage.pixelFormat:=fmt;
+      Check(RaisesError(ReadRawPixel),'reject unrepresentable read');
+      Check(RaisesError(WriteRawPixel),'reject unrepresentable write');
+      Check(RaisesError(ReadConvertedPixel),'check format before reading');
+      Check(RaisesError(ClearPixels),'reject unsupported clear');
+    end;
+    loadImage.pixelFormat:=ipfQuad32f;
+    Check(loadImage.GetPixelAddress(1,0)=@storage[16],'wide pixel address');
+    for fmt in [ipfMono8,ipf565,ipfRGB,ipfARGB] do begin
+      loadImage.pixelFormat:=fmt;
+      FillChar(storage,sizeof(storage),$A5);
+      loadImage.Clear($44332211);
+      Check(loadImage.GetPixel(1,0)=(cardinal($44332211) and ($FFFFFFFF shr (32-pixelSize[fmt]))),'raw clear');
+      loadImage.SetPixel(1,0,9);
+      Check(loadImage.GetPixel(1,0)=9,'raw write');
+      Check(storage[2*(pixelSize[fmt] div 8)]=$A5,'row padding untouched');
+    end;
+  finally
+    loadImage.Free;
+    loadImage:=nil;
+  end;
+  EndTest;
+end;
+
 procedure LoadDDSAllocate;
 begin
   loadImage:=nil;
@@ -434,6 +491,7 @@ begin
     writeln('Testing [GfxFormats] module');
     writeln;
 
+    TestPixelAccess;
     TestPNGHeader;
     TestPNGGrayDecode;
     TestPNGSave;

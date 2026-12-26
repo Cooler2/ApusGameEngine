@@ -125,6 +125,8 @@ type
   class function NeedLock:boolean; virtual;  // true if locking is required to access the data
   procedure Lock; virtual;  // fills the fields with actual values
   procedure Unlock; virtual;
+  // Clear, GetPixel and SetPixel use raw values for byte-aligned pixels up to 32 bits.
+  // For wider pixels use GetPixelAddress. Block compression needs a format-specific decoder.
   procedure Clear(color:cardinal); virtual;
   procedure Expand(paddingLeft,paddingTop,paddingRight,paddingBottom:integer;color:cardinal=0); virtual;
   function GetPixel(x,y:integer):cardinal; virtual; // get raw value of pixel
@@ -422,6 +424,14 @@ begin
   inherited;
 end;
 
+// DXT entries in pixelSize describe a block, not one addressable pixel.
+function PixelBytes(format:TImagePixelFormat; maxBytes:integer):integer; inline;
+begin
+ result:=pixelSize[format] shr 3;
+ if (result=0) or (result>maxBytes) or (format in [ipfDXT1,ipfDXT2,ipfDXT3,ipfDXT5]) then
+  raise EError.Create('Unsupported pixel access for '+PixFmt2Str(format));
+end;
+
 procedure TBitmapImage.Expand(paddingLeft,paddingTop,paddingRight,paddingBottom:integer;color:cardinal);
 var
  x,y,ps:integer;
@@ -432,8 +442,7 @@ var
 begin
  newWidth:=width+paddingLeft+paddingRight;
  newHeight:=height+paddingTop+paddingBottom;
- ps:=pixelSize[pixelFormat] div 8;
- ASSERT(ps>0,'Expand does not support sub-byte pixel formats');
+ ps:=PixelBytes(pixelFormat,16);
  GetMem(newData,newWidth*newHeight*ps);
  pb:=newData;
  // Top part
@@ -506,24 +515,23 @@ begin
 end;
 
 { TRawImage }
-procedure TRawImage.Clear(color: cardinal);
+procedure TRawImage.Clear(color:cardinal);
 var
- x,y:integer;
- p1:PByte;
- p2:PCardinal;
+ x,y,bytes:integer;
+ row:PByte;
 begin
- p1:=data;
+ bytes:=PixelBytes(pixelFormat,sizeof(color));
  for y:=0 to height-1 do begin
-  if PixelSize[pixelFormat]=32 then begin // 32 bit image
-   p2:=PCardinal(p1);
-   for x:=0 to width-1 do begin
-    p2^:=color; inc(p2);
-end;
-  end else begin
-   // conversion required
-   // ...
+  row:=ScanLine(y);
+  case bytes of
+   1:FillChar(row^,width,byte(color));
+   4:Mem.FillD(row^,width,color);
+   else
+    for x:=0 to width-1 do begin
+     Move(color,row^,bytes);
+     inc(row,bytes);
+    end;
   end;
-  inc(p1,pitch);
  end;
 end;
 
@@ -575,7 +583,7 @@ begin
  result:=0;
  if (x<0) or (y<0) or (x>=width) or (y>=height) then exit;
  pb:=data;
- size:=pixelSize[PixelFormat] shr 3;
+ size:=PixelBytes(pixelFormat,sizeof(cardinal));
  inc(pb,y*pitch+x*size);
  move(pb^,result,size);
 end;
@@ -586,16 +594,15 @@ var
 begin
  ASSERT((x>=0) and (y>=0) and (x<width) and (y<height));
  pb:=data;
- inc(pb,y*pitch+x*(pixelSize[PixelFormat] shr 3));
+ inc(pb,y*pitch+x*PixelBytes(pixelFormat,16));
  result:=pb;
 end;
 
 function TRawImage.GetPixelARGB(x,y:integer):cardinal;
 begin
- result:=GetPixel(x,y);
- ASSERT(Assigned(colorFrom[pixelFormat]),'Unsupported pixel format for ARGB conversion');
- if not Assigned(colorFrom[pixelFormat]) then exit(0);
- result:=colorFrom[pixelFormat](result);
+ if not Assigned(colorFrom[pixelFormat]) then
+  raise EError.Create('Unsupported ARGB conversion for '+PixFmt2Str(pixelFormat));
+ result:=colorFrom[pixelFormat](GetPixel(x,y));
 end;
 
 procedure TRawImage.SetAsRenderTarget;
@@ -610,7 +617,7 @@ var
 begin
  if (x<0) or (y<0) or (x>=width) or (y>=height) then exit;
  pb:=data;
- size:=pixelSize[PixelFormat] shr 3;
+ size:=PixelBytes(pixelFormat,sizeof(cardinal));
  inc(pb,y*pitch+x*size);
  move(value,pb^,size);
 end;
