@@ -1,7 +1,7 @@
 # Apus Engine — Tests & Benchmarks
 
 This directory contains functional tests and performance benchmarks for the Base library.
-Tests are compiled with FPC and run on both 32-bit and 64-bit targets.
+The Windows runner builds and runs both 64-bit and 32-bit targets with FPC or Delphi.
 
 ## Running Tests
 
@@ -9,7 +9,11 @@ Tests are compiled with FPC and run on both 32-bit and 64-bit targets.
 test.bat [TestName]
 ```
 
-Compiles and runs a test project in both 64-bit and 32-bit mode.
+The default compiler is FPC. To run the same project with Delphi, open the
+RAD Studio command prompt (or run `rsvars.bat`), then run `test.bat Types delphi`.
+Both `dcc64` and `dcc32` must be on PATH. The Delphi run enables LodePNG using
+the DLLs in this folder. A failed build or test on either target returns a
+nonzero exit code. The next invocation replaces both result files.
 If no name is given, `TestCore` is used by default.
 
 **Examples:**
