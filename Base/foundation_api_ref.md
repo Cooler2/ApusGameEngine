@@ -1,82 +1,67 @@
-# Foundation API Quick Reference (Apus Base)
+# Foundation API quick reference
 
-Date: 2026-02-19
-Scope: `Apus.Core`, `Apus.Strings`, `Apus.Conv`, `Apus.Types`, `Apus.Threads`
+[Base manual](README.md) · [Task index](README.md#choose-a-unit) · [All units](README.md#module-overview) · [Engine manual](../manual/README.md)
 
-## Fast module map
+Use the left column to choose an operation. Each heading links to its
+declaring unit. Import `Apus.Core` explicitly for shared types and
+`Apus.Strings` for string helpers, even when using `Apus.Lib`.
 
-- `Apus.Core`: base types + low-level primitives (`Min/Max/Clamp`, `Mem`, `Bits`, `CoreTime`, atomics, spinlock, exceptions).
-- `Apus.Strings`: helpers for `String8`/`String32`, UTF-8 tools, string conversions/hashes.
-- `Apus.Conv`: parse/format primitive values (`ToInt/ToFloat/ToBool/ToStr`, hex/base64/IP, dumps).
-- `Apus.Types`: lightweight data structures (`TArray<T>`, name-value pairs, read/write buffers, ranges).
-- `Apus.Threads`: locks/events + thread lifecycle/registry (`IThread`, `Thread.Start`, diagnostics).
+## [Apus.Core](Apus.Core.pas)
 
-## Where to look first
+| Task | API and conventions |
+|---|---|
+| Choose storage | `String8` for UTF-8, `String16` for wide text, `String32` for a zero-based UCS-4 array, `ByteArray` for bytes |
+| Bound a value | `Clamp(v,lo,hi)`, `Sat(v)` for 0 to 1, `Lerp` for interpolation |
+| Size a block | `NextPow2(v)` rounds up to a power of two, `Pow2(e)` computes two to the power `e`. `AlignUp` and `AlignDown` take a power-of-two alignment. |
+| Copy plain data | `Mem.Copy(src,dst,bytes)`, `Mem.Clear(data,bytes)`, `Mem.Equal(a,b,bytes)`. Use Pascal assignment for records with managed fields. |
+| Fill repeated values | `Mem.Fill` counts bytes. `FillW`, `FillD`, `FillQ` and `FillF` count elements of the respective types. |
+| Change flags | `Bits.SetFlag`, `Clear` and `Modify` take masks. `SetBit` takes an index. `HasAll` and `HasAny` test masks. |
+| Extract a packed field | `Bits.GetBits(data,index,size)` starts at bit zero for the least significant bit. Check field bounds before calling it. |
+| Measure time | `CoreTime.UTC` for dates, `Ticks` for elapsed milliseconds, `TicksUs` for microseconds, `Timer.Get(t)` for seconds since `Timer.Start(t)` |
+| Step a simulation | `TStepClock.Init(rate)`, `Tick` or `Advance(elapsedUs)`, `StepTime`, `Alpha`. `TRandom.Init(seed,stream)` produces repeatable inputs. |
+| Share one flag or counter | `Atomic.Load`, `Store`, `Inc`, `Exchange`, `CmpExchange` on naturally aligned storage. `Inc` returns the new value and `Exchange` returns the old one. |
 
-- Numeric/memory/bit/time primitive: `Apus.Core`.
-- String algorithms and UTF handling: `Apus.Strings`.
-- String<->number formatting/parsing: `Apus.Conv`.
-- Binary packet read/write and small containers: `Apus.Types`.
-- Synchronization and worker threads: `Apus.Threads`.
+[Timing examples](manual/foundation.md#choose-a-clock) · [Core tests](tests/TestCore.dpr)
 
-## Apus.Core (key API)
+## [Apus.Strings](Apus.Strings.pas) and [Apus.Conv](Apus.Conv.pas)
 
-- Types: `String8/String16/String32`, `ByteArray`, `TCPUFeatures`, `half`, `m128`.
-- Global state: `cpuFeatures`, `globalSpinLock`.
-- Math helpers: `Min/Max`, `Clamp`, `Sat`, `Lerp/LerpC`, `Wrap`, `FRound/PRound/SRound`.
-- Utility: `Swap`, `GetPow2`, `Pow2`, `Log2i`, `AlignUp/Down`, `IsAligned`, `Toggle`, `IsNaN`, `HasValue`, `PtrInside`.
-- Locks/barriers: `SpinLock/SpinUnlock`, `MemoryBarrier`.
-- Time: `CoreTime.Now/UTC/Stamp/Ticks/Sleep`.
-- High-res timer: `Timer.Start(out t)` / `Timer.Get(t)` — QPC-based, returns seconds.
-- Memory/bit scopes: `Mem.*`, `Bits.*`.
-- Concurrency primitives: `Atomic.*`.
-- Error/diagnostics: `EBaseException` + derived classes, `ExceptionMsg`, `Stack.Trace`, `GetLastError*`.
+| Task | API and conventions |
+|---|---|
+| Search a `String8` | `IndexOf` and `Substr` use one-based byte positions. A failed search returns zero. `IndexOf` with `ignoreCase` folds ASCII. |
+| Split and join | `Trim`, `Split`, `SplitLines`, `SplitOutsideQuotes`, `SplitEscaped`, `Strings8Helper.Join` |
+| Inspect UTF-8 | `UTF8.IsValid`, `UTF8.HasBOM`, `UTF8.CharCount` |
+| Change representation | `UTF8.Decode` to `String32`, `UTF8.Encode` back, `UTF8.ToWide` and `FromWide` for wide strings |
+| Parse and format | `Conv.ToInt(text,fallback)`, `HexToInt`, `ToFloat`, `ToBool`, `ToStr`, `ToHex`, `FormatSize` |
+| Represent bytes | `Conv.EncodeHex`, `DecodeHex`, `HexDump`, `ToBase64`, `FromBase64`. Standard Base64 output uses `+`, `/` and padding. Allow `Length(text)*3 div 4` bytes for decoding. |
 
-## Apus.Strings (key API)
+[Parsing and validation](manual/foundation.md#parse-and-format-deliberately) · [String tests](tests/TestStrings.dpr) · [Conversion tests](tests/TestConv.dpr)
 
-- `String8Helper`: search/contains/start/end, trim/pad, insert/remove/replace, split/join, quote/escape/url/html helpers.
-- Conversion helpers: `ToInteger/ToInt64/ToDouble/ToBoolean` (internally use `Conv`).
-- `String32Helper`: analog API for `String32` plus implicit conversions (`Delphi`).
-- `Strings8Helper` / `Strings32Helper`: dynamic array helpers (`Add/Insert/Delete/Join/Sort`).
-- `UTF8` scope: `IsValid`, `CharCount`, `Decode/Encode`, `ToWide/FromWide`, case conversion, `Format`.
-- Free functions: `Str8/Str16/Str32`, `FastHash`, `StrHash`.
+## [Apus.Types](Apus.Types.pas) and collections
 
-## Apus.Conv (key API)
+| Task | API and conventions |
+|---|---|
+| Store a range | `TIntRange` and `TFloatRange` expose `min`, `max` and `Width` (maximum minus minimum). |
+| Parse key-value pairs | `TNameValueList.Init`, `HasName`, `Item[name]`, `Save`. `Find` returns -1 on a miss. |
+| Read binary data | `TBuffer.CreateFrom(bytes)`, `ReadUInt`, `ReadFlex`, `ReadString`, `Slice`, `BytesLeft`. Retain the source. `Need` raises `EBufferOverrun` on a short buffer. |
+| Write binary data | `TWriteBuffer.Init(capacity)`, `WriteUInt`, `WriteFlex`, `WriteStr`, `AsBuffer`. Use the view before modifying the writer. |
+| Append and reuse | [TGrowArray<T>](Apus.Containers.pas) · `Reserve`, `Add`, `Count`, `Clear`. Assignment shares backing storage. |
+| Find by name or number | [THashMap<T> and THashMapNum<T>](Apus.HashMaps.pas) · `Init`, `Put`, `Get`, `GetDef`, `Remove` |
+| Read a file | [Files](Apus.Files.pas) · `LoadAsBytes`, `LoadAsString`, `OpenRead`, `ReadBytes`, `Close` |
 
-- Parse: `Conv.ToInt`, `Conv.HexToInt`, `Conv.ToFloat`, `Conv.ToBool`, `Conv.ToIp`.
-- Format: `Conv.ToHex`, `Conv.ToStr(...)` overloads, `FormatInt`, `FormatMoney`, `FormatSize`, `TimeToStr`, `FormatIp`.
-- Binary encoding: `EncodeHex/DecodeHex`, `HexDump/DecDump`.
-- Base64-like helpers: `ToBase64/FromBase64` (non-standard alphabet/format).
+[Collection choices](manual/collections.md) · [Binary round trip](manual/storage.md#write-and-read-a-small-file) · [Type tests](tests/TestTypes.dpr)
 
-## Apus.Types (key API)
+## [Apus.Threads](Apus.Threads.pas) and dispatch
 
-- Ranges: `TIntRange`, `TFloatRange`.
-- Generic container: `TArray<T>` with `Add/Insert/Remove/Find/Pop`.
-- Name-value records: `TNameValue`, `TNameValueList` (`Init`, `Find`, indexed `Item[name]`).
-- Binary read buffer: `TBuffer` (`Read*`, `ReadFlex`, `Slice`, `Seek`, `Skip`).
-- Binary write buffer: `TWriteBuffer` (`Write*`, `WriteFlex`, `WriteStr`, `AsBuffer`).
+| Task | API and conventions |
+|---|---|
+| Protect one invariant | `TLock.Init`, `Enter`, `Leave` in `finally`, `Cleanup` after the last user |
+| Separate readers and writers | `TRWLock.EnterRead` / `LeaveRead`, `EnterWrite` / `LeaveWrite`. `TRWLockD` adds diagnostics. |
+| Publish completion | `TLightweightEvent.Init`, `SetEvent`, `WaitFor`, `ResetEvent`. All waiters can proceed while set. |
+| Wait for a condition | `TCondVar.Wait(lock)` inside a loop, `Signal` for one waiter or `Broadcast` for all. The protected data records the condition. |
+| Start one worker | `Thread.Start` returns `IThread`. Poll `Status`, `Progress` and `StatusText`. `Terminate` requests cancellation. `Wait` joins or times out. |
+| Report from a worker | `TThreadContext.SetError`, `SetResult` or `SetObject`. Use `IThread.TakeObject` to take ownership. |
+| Schedule many jobs | [TWorkPool](Apus.WorkPool.pas) · `Add`, `Cancel`, `WaitIdle`, `Close`. Use key zero for independent items. |
+| Deliver a signal | [Apus.EventMan](Apus.EventMan.pas) · `SetEventHandler`, `Signal`, `HandleSignals`, `RemoveEventHandler` |
+| Diagnose a stall | `Thread.DumpRegistered`, `Thread.DumpLocks`, `Thread.CheckTimeouts`. [Logger.GetTail](Apus.Log.pas) returns raw bytes and can start inside a UTF-8 sequence. |
 
-## Apus.Threads (key API)
-
-- Locking: `TLock` (`Init/Cleanup/Enter/Leave`) with deadlock-level checks.
-- `TSRWLock` (when available).
-- `TLightweightEvent` (`SetEvent/ResetEvent/WaitFor`).
-- Thread runtime: `TThreadContext` (inside worker: status/progress/result/error updates).
-- `IThread` (outside worker: `Wait/Terminate/Kill/Pause`, status polling).
-- `Thread` static scope: `Start`, `Register/Unregister`, `Ping`, `GetName`, diagnostics (`DumpRegistered`, `DumpLocks`, `CheckTimeouts`), bulk stop (`TerminateAll`).
-- Globals: `debugCriticalSections`, threadvar `CurrentThread`.
-
-## Cross-module conventions and gotchas
-
-- String policy: `String8` is UTF-8 default low-level string type across modules.
-- Conversion split: keep parsing/formatting in `Conv`; avoid duplicating such logic in unrelated modules.
-- Buffer ownership: `TBuffer` does not own memory; caller must guarantee lifetime.
-- Thread status flow: worker should publish errors via `CurrentThread.SetError(...)` instead of raw exceptions when recoverable.
-- Base64 note: `Conv.ToBase64/FromBase64` is not RFC 4648 compatible by design.
-
-## Practical usage patterns
-
-- Parse config value: `v := Conv.ToInt(item.Value, 0);`
-- Serialize packet: `wb.WriteUInt(...); wb.WriteStr(...); buf := wb.AsBuffer;`
-- Safe lock scope (Delphi): `var guard := TScopedLock.Create(@lock);`
-- Thread start + poll: `th := Thread.Start('worker%', @Proc, param); ... if th.Status=TThreadStatus.Finished then ...`
+[Worker example](manual/runtime.md#run-a-batch) · [Thread tests](tests/TestThreads.dpr) · [Dispatch in an engine application](../manual/jobs.md)
