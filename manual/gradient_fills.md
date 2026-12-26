@@ -1,7 +1,11 @@
-# Gradient fills (draft)
+# Gradient fills
 
-Draft for review. Covers drawing with gradients (`TFill`) and using them in UI styles.
-Introduced by R-39 (see `engine5_feature_roadmap.md`).
+[Apus Engine manual](README.md) · Part III · [Previous](ui_color_picker.md) · [Next](ui_textfx_style.md)
+
+In [Drawing the lake](drawing.md), `FillGradRect` blends two colors from
+the top of the sky to the horizon. For a third band of color, a diagonal
+gradient or a fill that follows a rounded edge, pass a `TFill` to the
+drawing call. Widget styles can use the same gradients.
 
 ## The fill: `TFill`
 

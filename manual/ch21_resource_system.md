@@ -1,12 +1,16 @@
-# Chapter 21. Resource System: Images and Textures
+# Images and textures
 
-This chapter describes how images are loaded, found, shared and released. It is both a
-user manual and the reference for the intended behaviour: where the current code differs
-from what is written here, the text wins and the code is the thing to fix. See
-"Implementation status" at the end for the exact list.
+[Apus Engine manual](README.md) · Part II · [Previous](ch18_application_lifecycle.md) · [Next](text_and_dpi.md)
 
-Other resource kinds (shaders, buffers, models) follow the same ownership rules but are
-covered in their own chapters.
+The [postcard](drawing.md) draws its disk with a rounded rectangle.
+[HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas) uses an image
+instead. Look for `orb` in that scene. One call to `LoadImageFromFile` in
+`InitGfx` supplies the texture for every sprite in the trail. The scene
+calls `FreeImage` once in its destructor.
+
+What if a second scene asks for the same file? The answer depends on the
+source key, the loading flags and which scenes still hold a reference.
+This chapter follows a texture from the first request to the last release.
 
 ## 1) Concepts
 
@@ -439,9 +443,7 @@ the table.
 - Giving a texture a unique name that another texture already has. Use a `_` prefix
   when the name is only a label.
 
-## 13) Implementation status
-
-Target behaviour is described above. Implemented on 2026-09-16 (branch `engine5`):
+## 13) Loader behavior at a glance
 
 - `tfReadOnly`/`abReadOnly`/`bfReadOnly` renamed to `tfImmutable`/`abImmutable`/`bfImmutable`.
 - `TTexture.SourceKey`: one pure key function (section 3) used by the loader and by
@@ -463,12 +465,7 @@ Target behaviour is described above. Implemented on 2026-09-16 (branch `engine5`
   textures and releases all of them in its destructor. `tex:` is looked up on every use
   and never owned.
 
-Verified with a scratch runtime check (`tmp/sharecheck`, not a repo test): 38 checks
-covering keys, three-form sharing, reference counts, private copies, write refusal,
-views, reload after the last release, and file vs image keys (explicit extensions).
-Not yet covered by a repo test.
-
-Known limits:
+### Releasing and reusing a texture
 
 - `FreeImage` from a thread other than the render thread is asynchronous: the reference
   count and the index update when the render thread processes the request.

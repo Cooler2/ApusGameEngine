@@ -1,9 +1,16 @@
 # Configuration Files (CTL3)
 
-**Status: implemented in `Base/Apus.Config.pas` (tests: `Base/tests/TestConfig.dpr`) and used by
-the engine (`appConfig` of `Apus.Engine.GameApp`, the sound config, `Apus.SCGI`).** This chapter is
-the reference for the intended behaviour of `Apus.Config`: where the code differs from the
-text, the text wins and the code is the thing to fix. Open points are collected in section 12.
+[Apus Engine manual](README.md) · Part II · [Previous](text_and_dpi.md)
+
+In the [postcard editor](dialog.md), clicking **Apply** changes a field in
+memory. To remember it across launches, read the last accepted name from a
+configuration document at startup and write it when the user saves. Keep a
+default in code for the first run. A cancelled edit never reaches the file.
+
+`TGameApplication` opens `appSetup.configFile` during `Prepare` when you
+specify a file. Its `appConfig` field gives you the same `Apus.Config` API
+you can use in a standalone tool. See [application startup](ch18_application_lifecycle.md#4-startup)
+for the order of configuration and command-line options.
 
 ## 1) Purpose and scope
 
@@ -451,16 +458,15 @@ procedure ReportConfigProblem(const msg:String8);
 
 Only the public part is shown; the records also carry private fields.
 
-## 12) Open points
+## 12) Defaults and updates
 
-Settled in review: a document is one file, defaults live in the code (no layering of
-files); levels are small, so no binary encoding of the tree is planned; reloading is
-required (section 9); no two-way binding of variables (an earlier `Exchange` helper was
-dropped: reading and saving stay explicit calls).
+A document represents one file. Supply defaults when reading a missing key.
+Reading a value and saving changes are explicit operations. If a widget
+changes a setting, copy the new value to the document when the user confirms
+the change.
 
-1. **Duplicate scalar keys** are an error (3.5). CTL2 silently kept the last one, so old
-   files with duplicates will stop loading and show the place of the duplicate.
-2. **A signal on every `Set`** is left for later; it does not change this interface.
+CTL2 accepted duplicate scalar keys and kept the last value. CTL3 reports
+the location of the duplicate. Remove the earlier occurrences when migrating.
 
 ## 13) Migration from Apus.ControlFiles
 

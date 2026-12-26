@@ -1,7 +1,17 @@
-# Engine signal inventory (current state)
+# Engine signals
 
-> This is a snapshot of **what the current code actually does**, not the target architecture.
-> The document may go out of date with any change to `Signal(...)` / `DelayedSignal(...)`.
+[Apus Engine manual](README.md) · Reference
+
+In [Your first scene](first_scene.md), `Link` connects
+`UI\Main\Close\OnClick` to `Engine\Cmd\Exit`. Look up the first name
+under `UI\{name}\ONCLICK`. The placeholder stands for the entire widget
+name, including its backslashes. The second name is a command that the
+engine handles. A receiver can also inspect the integer or pointer value
+carried in `tag`. Its meaning depends on the sender.
+
+For scene keyboard input use `RegisterHotKey` or override `onKeyDown` and
+`onKeyUp`. See [Preview](scenes.md) for a scene shortcut and
+[Editing the place name](dialog.md) for a focused widget that handles Enter.
 
 ## How to read this document
 - Signals in `EventMan` are **case-insensitive**. The canonical form (usually an UPPERCASE prefix) is used below; spelling variants are merged into one entry.
@@ -26,11 +36,7 @@
 | `ENGINE\FRAME\END` | notification | `TGame.FrameLoop` (main window) | `frameNum` | The frame is finished (presented if it was rendered). |
 | `ENGINE\ACTIVATEWND` | notification | `TGame`, `TGameApplication` | `0/1` | The window/application activity changed (foreground/background). |
 | `ENGINE\SETACTIVE` | command | Platform backend (`TWindowsPlatform`, `TSDLPlatform`) | `0/1` | Tells the core to apply the active/inactive window state (internal control signal). |
-| `ENGINE\RESIZE` | command | Platform backend (`TWindowsPlatform`, `TSDLPlatform`) | packed `width,height` | Tells the core to recalculate sizes/render area. Source: system window events. |
-| `ENGINE\BEFORERESIZE` | hook | `TWindow` | `0` | Pre-hook before the viewport/UI layout is recalculated. Handy for adaptive logic. |
-| `ENGINE\RESIZED` | notification | `TWindow` | `0` | Post-notification after the resize pipeline has finished. |
-| `ENGINE\DPICHANGED` | notification | `TWindow` | `newDPI` | The window DPI changed. |
-| `ENGINE\DPICHANGED\DONE` | notification | `TGame` | `dpi` | Scale/parameters have been recalculated after a DPI change. |
+| `ENGINE\SURFACECHANGED` | notification | `TWindow.ApplyPendingSurface` | `UIntPtr(wnd)` | The window has applied a surface change. Read `wnd.surface.changes` for the affected properties, including DPI. See [Surface changes](ch18_application_lifecycle.md#7-surface-changes). |
 | `ENGINE\REDRAW` | command | `TWindowsPlatform` | `0` | Request an immediate redraw (usually from `WM_PAINT`). |
 | `ENGINE\EFFECTDONE` | notification | `TWindow` (scene effects) | `UIntPtr(scene)` | A scene effect has finished and is freed: `scene.effect` is already `nil`, a handler may start a new effect. A hide that ends into a show requested meanwhile sends none. |
 | `ENGINE\FRAMECAPTURED` | notification | `TWindow` | `UIntPtr(TBitmapImage)` | A frame was captured and is ready for the consumer. |
@@ -71,9 +77,8 @@
 
 | Canonical signal | Type | Sender | `tag` | Purpose / details |
 |---|---|---|---|---|
-| `MOUSE\MOVE` | notification | Platform backend (`TWindowsPlatform`, `TSDLPlatform`), touch bridge (`TGame`) | packed `x,y` | **Raw motion stream** (e.g. from `WM_MOUSEMOVE`/SDL motion); may arrive often and in bursts between frames. Used to record the current coordinates immediately. |
-| `MOUSE\MOVED` | notification | `TWindow` | packed `x,y` | **Aggregated motion**: published by `FlushMouseInput`, effectively once per frame when the position changed. This is the "useful" data for the frame loop/scenes, already in sync with frame processing. |
-| `MOUSE\BTNDOWN` / `MOUSE\BTNUP` | notification | Platform backend + gamepad bridge (`TGame`) | `button` | Unified mouse button events for scenes/UI. |
+| `MOUSE\MOVE` | notification | `TWindow.FlushMouseInput` | packed `x,y` | The sampled canvas position changed since the previous frame. UI hover is checked even when the pointer stays still. |
+| `MOUSE\BTNDOWN` / `MOUSE\BTNUP` | notification | `TWindow.DeliverMouseButton` | `button` | Unified mouse button events for scenes/UI. |
 | `MOUSE\SCROLL` | notification | Platform backend | `wheelDelta` | Mouse wheel (scroll): 120 per notch, positive - away from the user, on every platform. |
 | `MOUSE\UPDATEPOS` | command | UI widgets (`TUIScrollBar`) | `0` | Request to update the mouse position after a virtual drag/clip. |
 | `KBD\KEYDOWN` / `KBD\KEYUP` | notification | Platform backend, `TWindow.PlatformReleaseKeys` | `keyCode + scanCode<<16` | Low-level keyboard events. `keyCode` - `TKey`, `scanCode` - USB HID usage id (`Scan.XXX`), the same on every platform. On focus loss the held keys get `KEYUP`. |
@@ -84,7 +89,6 @@
 | `ENGINE\MULTITOUCH` | notification | iOS bridge | pointer to a multitouch struct | Multi-touch payload for specific logic. |
 | `JOY\BTNDOWN` / `JOY\BTNUP` | notification | `TSDLPlatform` | `PackTag(button,controller)` | Low-level joystick buttons. |
 | `GAMEPAD\BTNDOWN\{Button}` / `GAMEPAD\BTNUP\{Button}` | notification | `TSDLPlatform` | `PackTag(conButton,controller)` | Gamepad buttons (the button name is in the path). |
-| `SCENE\{SceneName}\KEYDOWN/KEYUP` | notification | `TGame` | `uCode` | Delivers keys to a specific active scene. |
 
 ## UI\* and SCENES\*
 
@@ -182,16 +186,3 @@ If `MUSIC\PLAY` is used in project scripts/configs, it is usually an external al
 | `event:<name>` in `TUIImage.src` | command | UI style/render subsystem | `PtrUInt(control)` | Binds drawing of a UI element to an instant event. |
 | `onClickEvent` (widget setting) | command | UI widgets | `TTag(self)` | User callback signal for buttons/toggles. |
 | `curMsg.event1/event2` | command | Message subsystem | `0` | Yes/No or Ok/Cancel signals for message box scenarios. |
-
-## Cleanup candidates (rename/remove)
-
-### Candidates for renaming/normalization
-- Normalize the `OnXxx` style in event names (`ONIDLE`, `ONRESIZE`, `ONSELECT`, `ONEFFECT`, `ONHINT` etc.) and stop mixing `ON...`/`on...`.
-- Normalize the `EDITBOX`/`SCROLLBAR`/`COMBOBOX` family to a single segment spelling.
-- Fix the canon for `MOUSE\MOVE` vs `MOUSE\MOVED` in the code style and documentation:
-  - `MOUSE\MOVE` = raw high-frequency input stream;
-  - `MOUSE\MOVED` = aggregated "per frame" signal.
-
-### Candidates for removal/narrowing the contract
-- Public use of the legacy `NET\CONN\*` family (UdpTransport/NW2) after the final migration to HttpGameClient.
-- Free user-defined dynamic paths (`event:<name>`, generic `SIGNAL`) in production without validating the source/name.

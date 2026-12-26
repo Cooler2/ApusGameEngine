@@ -1,5 +1,7 @@
 # Text size, DPI, and font lifetime
 
+[Apus Engine manual](README.md) · Part II · [Previous](ch21_resource_system.md) · [Next](config_files.md)
+
 This guide answers five practical questions: how to load a font, obtain a font
 handle, set the scale, draw text, and use a font in UI widgets. Each example says
 where its code runs and what must happen when the window's DPI changes.

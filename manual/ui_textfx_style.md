@@ -1,6 +1,8 @@
 # Optional TextFX captions
 
-Apus.Engine.TextFXStyle adds effect captions without changing the standard button
+[Apus Engine manual](README.md) · Part III · [Previous](gradient_fills.md)
+
+`Apus.Engine.TextFXStyle` adds effect captions without changing the standard button
 background, skin, focus ring or state transitions. Use it for game UI; ordinary
 application controls can keep the default drawer. The module is opt-in.
 
@@ -99,20 +101,13 @@ For translucent text, TextFXStyle uses the original composite DrawTextFX path so
 opacity is applied once to the composed image. A changing RGB color can rebake this
 composite during a transition. This preserves blending at partially covered pixels.
 
-## Showcase and validation
+## Compare the two techniques
 
-Build demo/2-features/StyleDemo/StyleDemo.dpr with build.cmd or build.sh. The first two buttons
-show a wrapper and an icon plus caption child; the disabled sample uses the wrapper
-as well. Inspect them with the Robot API or the physical mouse.
+Run [StyleDemo](../demo/2-features/StyleDemo). The first two buttons show
+a wrapper and a separate caption child beside an icon. Press each button
+and watch how the text moves with the rest of the content. The disabled
+sample shows how the wrapper follows the button state.
 
-Existing TestStyle, TestTextEffects and TestVirtualMouse provide regression checks
-for style parsing, composite/effect-only rendering against a CPU reference, and
-virtual input. TestTextFXStyle checks wrapper equivalence, state/scale behavior,
-caption suppression, child clipping/context ownership, justified labels and child
-font/effect state blocks with a GL context. TestTextEffects and TestTextFXStyle are
-compile-only targets in tests/windows_smoke.ps1, tests/linux_smoke.sh and
-tests/macos_smoke.sh; those scripts do not run the GL checks. Run their executables
-locally after building with build.cmd/build.sh to perform pixel checks. The justified
-label test loads the existing vector font fixture also used by TextDemo (FreeType).
-Runtime screenshots and UI geometry verify the new showcase on this stand; they do not
-establish Delphi or GLES acceptance.
+For executable examples of clipping, opacity and effect caching, see
+[TestTextFXStyle](../tests/TestTextFXStyle.dpr) and
+[TestTextEffects](../tests/TestTextEffects.dpr).

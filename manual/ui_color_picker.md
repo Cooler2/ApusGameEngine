@@ -1,9 +1,16 @@
-﻿# Color Picker (first implementation, API under review)
+﻿# Choosing a color
 
-`Apus.Engine.UIColorPicker` provides an ARGB color button, a replaceable popup
-editor and a shared five-color recent history. Build `demo/2-features/UILab` with `build.cmd UILab`,
-then open **Color picker**. The page includes standard RGBA and RGB buttons, an edge-placement example and an application
-HEX editor supplied through a factory. Color Combo is a separate follow-up.
+[Apus Engine manual](README.md) · Part III · [Previous](ui_actions.md) · [Next](gradient_fills.md)
+
+In the [place dialog](dialog.md), you can keep a draft separate from the
+card until the user clicks Apply. A color preview is different. You want
+to see the new sky against the mountains while you move the sliders,
+and still be able to cancel the change.
+
+`Apus.Engine.UIColorPicker` provides an ARGB button, a replaceable popup
+editor and a shared history of five recent colors. Open **Color picker**
+in [UILab](../demo/2-features/UILab/UILabApp.pas) to compare the RGB and
+RGBA controls with a custom hexadecimal editor.
 
 ## Using the color button
 
@@ -107,5 +114,3 @@ application hotkeys. If `CanAccept=false`, Enter/OK leave the editor open, while
 an outside press cancels the invalid session and continues to its target.
 
 See `THexColorEditor` in `demo/2-features/UILab/UILabApp.pas` for a complete replacement example.
-No new module-specific unit tests are included before API review; existing smoke
-checks and the documented Robot API demo scenarios are separate validation.

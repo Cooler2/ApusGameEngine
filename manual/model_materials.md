@@ -1,5 +1,7 @@
 # Stock materials for 3D meshes
 
+[Apus Engine manual](README.md) · Part IV · [Previous](aem_static_assets.md) · [Next](Sky.md)
+
 Select `shader.UsePBR` before drawing GPU meshes with linear materials. Procedural
 meshes and AEM parts use the same material and light settings. `UseSimple` selects the
 texture-stage shader for subsequent mesh draws. Painter calls such as `draw.Line`

@@ -1,17 +1,19 @@
 ﻿# WebSocket server
 
-A WebSocket is a long-lived, two-way message channel that starts as an ordinary HTTP request.
-In Apus it is part of `THttpServer` (unit `Apus.HttpServer`): one server answers HTTP
-requests and holds WebSocket connections on the same port. The protocol itself (RFC 6455:
-handshake, frames, close handshake, keepalive) is in `Apus.WebSocket` and works without
-sockets; `THttpServer` connects it to `Apus.TCP`.
+[Apus Engine manual](README.md) · Reference
 
-Use it when the server has to push data to a client without waiting for a request: game
-state, chat, notifications. For plain request/response, ordinary HTTP (or a deferred
-long-poll, `ctx.Defer`) is enough.
+A WebSocket starts as an HTTP request and stays open so either side can
+send messages. The [Base library](../Base/README.md) provides both ends.
+`THttpServer` handles HTTP and WebSocket connections on the same port.
+[`TWsClient`](../Base/Apus.WSClient.pas) connects to a `ws://` server.
+See [Client side](#client-side) for an example.
 
-Status: server side only. There is no client transport in the engine yet (see
-[Client side](#client-side)), and no TLS: `wss://` is terminated by a reverse proxy.
+Use this for chat or game updates that the server sends as they happen.
+For a client that fetches a result once, ordinary HTTP may be simpler.
+
+`Apus.WebSocket` implements the handshake, framing, close handshake and
+keepalive. `THttpServer` connects it to `Apus.TCP`. For `wss://` on the
+server, terminate TLS at a [reverse proxy](#behind-a-reverse-proxy).
 
 ## Quick start
 
@@ -339,7 +341,7 @@ protocol.
 
 ## Known limitations
 
-- No TLS, no permessage-deflate, no client transport (see above).
+- No built-in TLS or permessage-deflate.
 - IPv4 only (`Apus.TCP`).
 
 ## Logging

@@ -1,4 +1,6 @@
-# Chapter 18. Application Lifecycle
+# Application lifecycle
+
+[Apus Engine manual](README.md) · Part II · [Next](ch21_resource_system.md)
 
 This chapter follows an Apus Engine application from startup through the
 frame loop to shutdown.
@@ -7,7 +9,7 @@ frame loop to shutdown.
 - Which **state** belongs to the application, a window or a thread?
 - Which **methods** does the engine call again when a window changes size or DPI?
 
-For a working example, follow [your first scene](using_the_engine.md#your-first-scene)
+For a working example, follow [your first scene](first_scene.md)
 and compare [HelloEngine](../demo/1-start/HelloEngine/HelloEngineApp.pas) with
 [WindowLab](../demo/2-features/WindowLab/WindowLabApp.pas). Sections 1–10 cover
 the application API. Section 11 records the intended design for future
@@ -115,7 +117,7 @@ One value, valid everywhere, written rarely and usually by the control thread.
 | `mainWindow` — the primary window | `Apus.Engine.API` |
 | game settings, language code, debug feature flags | `game`, `Apus.Engine.API` |
 | loaded font *faces* (the files, not the handles) | `TTextDrawer` |
-| texture and resource registries | Chapter 21 |
+| texture and resource registries | [Images and textures](ch21_resource_system.md) |
 | the user's UI scale preference ("large fonts") | application settings |
 
 Note the last row: the *preference* is global — it is a property of the program, not

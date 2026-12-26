@@ -1,15 +1,19 @@
-﻿# UI actions (first implementation, API under review)
+﻿# UI actions
 
-An action (`TUIAction`, unit `Apus.Engine.Actions`) is one command with its state: caption,
-shortcuts, hint, enabled, checked. Menu lines, buttons and keys share it: a menu line and a
-toolbar button show the same state, the shortcut runs the same handler, a disabled command
-is disabled everywhere at once. This is step 1 of R-36: actions belong to a scene. Scoped
-bindings (focused subtree, element, window, application) come later.
+[Apus Engine manual](README.md) · Part III · [Next](ui_color_picker.md)
 
-Build `demo/2-features/UILab` with `build.cmd UILab` and open **Menus / actions**: the menus, the toolbar below them
-and the shortcuts are all actions (`TUILabScene.CreateActions` and `UpdateActions` in
-`demo/2-features/UILab/UILabApp.pas`). Undo becomes enabled after a command; View → Panels shows check lines
-(F7/F8), View → Size shows radio lines.
+In the [place dialog](dialog.md), the **Apply** button and the Enter key
+call the same method. Now imagine an **Undo** command available through a
+menu, a toolbar and a shortcut. When the history is empty, the user should
+see both controls disabled and the shortcut should have no effect.
+
+A scene can give all three a single `TUIAction` from `Apus.Engine.Actions`.
+The action carries the command's caption, hint, shortcuts, enabled state
+and check mark. Each control reads the state from that action.
+
+Open **Menus / actions** in [UILab](../demo/2-features/UILab/UILabApp.pas).
+Run a command and watch Undo become available. Compare the toolbar with
+the **View** menu, then find `TUILabScene.CreateActions` and `UpdateActions`.
 
 ## Creating actions
 
@@ -160,11 +164,9 @@ Action state is UI state: change it in the window thread or under the window loc
 and synchronous clicks - already are. An async handler (`onClickAsync`) locks the window
 itself before it touches actions.
 
-## Not there yet
+## Scope
 
-- Only scene actions: no element, window or application scope; no `Bind` of extra keys.
-- No `visible`, icons or radio groups on the action; hide a line or a button yourself.
-- The Robot API does not list or run actions yet.
-
-Report what is missing or awkward: this is a first implementation, and the API may change
-with the next steps of R-36.
+An action belongs to a scene. Set visibility and icons on the individual
+controls. Use a scene shortcut when the binding belongs to that scene.
+For a control that takes priority while it has focus, handle the key in
+the control itself.

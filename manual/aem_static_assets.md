@@ -1,5 +1,7 @@
 # Static AEM models: from Blender to the game
 
+[Apus Engine manual](README.md) · Part IV · [Next](model_materials.md)
+
 AEM is the engine's model format. This chapter covers the experimental format
 AEM 0.1: static models (no animation or skeleton) with several levels of detail. The
 models are exported from Blender with the add-on in this repository and drawn with
