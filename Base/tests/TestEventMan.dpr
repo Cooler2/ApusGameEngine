@@ -16,7 +16,7 @@ const
 var
   eventReceived:string;
   tagReceived:TTag;
-  eventCount:integer;
+  eventCount,queuedCount:integer;
   mtHitMask:cardinal;
   mtHitCount:integer;
   mtStartRegistration:boolean;
@@ -29,12 +29,14 @@ var
   mtQueuedHitByThread:array[1..MTHandlerCount] of boolean;
   mtQueuedLock:TLock;
   danglingWarning:boolean;
+  deliveries:array[1..257] of integer;
 
 procedure ResetCounters;
 begin
   eventReceived:='';
   tagReceived:=0;
   eventCount:=0;
+  queuedCount:=0;
 end;
 
 procedure TestHandler(event:TEventStr;tag:TTag);
@@ -46,9 +48,8 @@ end;
 
 procedure TestHandlerQueued(event:TEventStr;tag:TTag);
 begin
-  eventReceived:=event;
-  tagReceived:=tag;
-  inc(eventCount);
+  inc(queuedCount);
+  TestHandler(event,tag);
 end;
 
 procedure DanglingLogHandler(const msg:String8;category:byte;level:TSeverity);
@@ -202,6 +203,69 @@ begin
   EndTest;
 end;
 
+procedure TestHandlerRemoval;
+begin
+  StartTest('Remove handler by event name');
+  ResetCounters;
+  SetEventHandler('Probe\Mixed\',TestHandler);
+  SetEventHandler('Probe\Other',TestHandler);
+  RemoveEventHandler(TestHandler,'pROBE\Mixed\');
+  Signal('Probe\Mixed');
+  Check(eventCount=0,'same normalization on registration and removal');
+  Signal('Probe\Other');
+  Check(eventCount=1,'other registration remains');
+  RemoveEventHandler(TestHandler);
+  Signal('Probe\Other');
+  Check(eventCount=1,'empty filter removes all registrations');
+  EndTest;
+end;
+
+procedure ClearLinks(event:TEventStr;tag:TTag);
+begin
+  UnlinkAll;
+end;
+
+procedure TestUnlinkAll;
+begin
+  StartTest('Unlink source subtree');
+  ResetCounters;
+  SetEventHandler('Target',TestHandler);
+  Link('Root\A','Target');
+  Link('Root\A\Child','Target');
+  Link('Root\A\Child\Leaf','Target');
+  Link('Root\AB','Target');
+  Link('Outside','Root\A');
+  SetEventHandler('Root\A',TestHandler);
+  UnlinkAll('rOOT\a\');
+  Signal('Root\A\Child\Leaf');
+  Check((eventCount=1) and (eventReceived='Root\A\Child\Leaf'),'all three source links removed');
+  Signal('Root\AB');
+  Check((eventCount=2) and (eventReceived='Target'),'sibling prefix survives');
+  Signal('Outside');
+  Check((eventCount=3) and (eventReceived='Root\A'),'incoming link survives');
+  UnlinkAll;
+  Signal('Outside');
+  Signal('Root\AB');
+  Check(eventCount=3,'empty filter clears all links');
+
+  SetEventHandler('Clear',ClearLinks);
+  Link('During','Target');
+  Link('During','Clear');
+  Signal('During');
+  Check(eventCount=4,'unlink in a callback preserves the current delivery');
+  Signal('During');
+  Check(eventCount=4,'unlink in a callback affects the next signal');
+  SetEventHandler('Parent',TestHandler);
+  Link('Parent\Child','Clear',-1,true);
+  Signal('Parent\Child');
+  Check(eventCount=4,'redirect survives unlink in the target');
+  Signal('Parent\Child');
+  Check(eventCount=5,'parent handles the next signal');
+  RemoveEventHandler(ClearLinks);
+  RemoveEventHandler(TestHandler);
+  EndTest;
+end;
+
 procedure TestQueuedEvents;
 begin
   StartTest('Queued events');
@@ -219,17 +283,57 @@ end;
 
 procedure TestDelayedSignal;
 begin
-  StartTest('Delayed signal');
+  StartTest('Delayed signal delivery modes');
   ResetCounters;
-  SetEventHandler('Delay\Test',TestHandler,emQueued);
-  DelayedSignal('Delay\Test',50,222); // 50ms delay
-  HandleSignals;
-  Check(eventCount=0,'not processed immediately');
-  CoreTime.Sleep(100); // wait for delay
-  HandleSignals;
-  Check(eventCount=1,'processed after delay');
-  Check(tagReceived=222,'delayed tag');
-  RemoveEventHandler(TestHandler);
+  SetEventHandler('Delay',TestHandler); // default mode on the parent
+  SetEventHandler('Delay\Test',TestHandlerQueued,emQueued);
+  SetEventHandler('Delay\Test',TestHandlerQueued,emMixed);
+  {$IFDEF TIME_OVERRIDE}CoreTime.Override(1000000);{$ENDIF}
+  try
+    DelayedSignal('Delay\Test',50,222);
+    Check((eventCount=1) and (queuedCount=0) and (tagReceived=222),'instant parent called inside DelayedSignal');
+    HandleSignals;
+    Check(eventCount=1,'queued and same-thread mixed handlers wait');
+    {$IFDEF TIME_OVERRIDE}CoreTime.Override(1100000);{$ELSE}CoreTime.Sleep(100);{$ENDIF}
+    Check(eventCount=1,'delivery requires a pump');
+    HandleSignals;
+    Check((eventCount=3) and (queuedCount=2) and (tagReceived=222),'both delayed handlers ran');
+  finally
+    {$IFDEF TIME_OVERRIDE}CoreTime.Override(0);{$ENDIF}
+    RemoveEventHandler(TestHandler);
+    RemoveEventHandler(TestHandlerQueued);
+  end;
+  EndTest;
+end;
+
+procedure CountDelivery(event:TEventStr;tag:TTag);
+begin
+  inc(eventCount);
+  if (tag>=low(deliveries)) and (tag<=high(deliveries)) then inc(deliveries[tag]);
+end;
+
+procedure TestDelayedBurst(size:integer);
+var
+  i:integer;
+  once:boolean;
+begin
+  StartTest('Delayed burst of '+IntToStr(size));
+  ResetCounters;
+  FillChar(deliveries,SizeOf(deliveries),0);
+  SetEventHandler('Burst',CountDelivery,emQueued);
+  {$IFDEF TIME_OVERRIDE}CoreTime.Override(1000000);{$ENDIF}
+  try
+    for i:=1 to size do DelayedSignal('Burst',50,i);
+    {$IFDEF TIME_OVERRIDE}CoreTime.Override(1100000);{$ELSE}CoreTime.Sleep(100);{$ENDIF}
+    for i:=1 to (size+99) div 100+1 do HandleSignals;
+    once:=eventCount=size;
+    for i:=1 to size do
+      if deliveries[i]<>1 then once:=false;
+    Check(once,'each tag delivered exactly once');
+  finally
+    {$IFDEF TIME_OVERRIDE}CoreTime.Override(0);{$ENDIF}
+    RemoveEventHandler(CountDelivery);
+  end;
   EndTest;
 end;
 
@@ -385,8 +489,14 @@ begin
     TestBasicSignal;
     TestMultipleHandlers;
     TestLink;
+    TestHandlerRemoval;
+    TestUnlinkAll;
     TestQueuedEvents;
     TestDelayedSignal;
+    TestDelayedBurst(31);
+    TestDelayedBurst(32);
+    TestDelayedBurst(33);
+    TestDelayedBurst(length(deliveries));
     TestPackTag;
     TestEventOfClass;
     TestConcurrentSetEventHandler;

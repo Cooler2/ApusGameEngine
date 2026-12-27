@@ -101,9 +101,16 @@ cross-thread notifications. Register before starting the producer.
 A console application must pump its own queues. An event tag can carry
 an ID. A pointer in the same slot adds no ownership.
 
+With `DelayedSignal(name, delay, tag)`, each registration still chooses its
+own delivery mode. The delay in milliseconds applies to `emQueued` and
+`emMixed`, including on the sending thread. After the delay, the registering
+thread must call `HandleSignals`. An `emInstant` handler runs inside
+`DelayedSignal`, even when registered on a parent of the event.
+
 The [runnable delivery example](../../manual/jobs.md#choose-signal-delivery)
-shows registration and cleanup. When retiring a listener, stop producers and
-account for outstanding calls before freeing the receiver.
+shows registration and cleanup. `RemoveEventHandler` stops new deliveries.
+It leaves queued calls intact. Stop producers and account for outstanding
+calls before freeing the receiver.
 
 ## Find a slow or failed job
 

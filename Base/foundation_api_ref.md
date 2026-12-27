@@ -421,9 +421,9 @@ The glyph pointer is valid until the next `RenderGlyph` **on the same thread**. 
 
 [Apus.EventMan.pas](Apus.EventMan.pas) · [Signal delivery](../manual/jobs.md#choose-signal-delivery) · [Systems](#systems)
 
-- `SetEventHandler` and `RemoveEventHandler` manage a `TEventHandler` for a `TEventStr`. `Signal` and `DelayedSignal` carry a `TTag`. A pointer in a tag carries no ownership. `PackTag`, `ByteFromTag` and `WordFromTag` pack small numeric payloads.
-- `TEventMode` controls delivery. `emInstant` can re-enter the sender. `emQueued` requires `HandleSignals` on the registering thread. `emMixed` can run immediately on that thread and queues cross-thread calls.
-- `EventOfClass` splits hierarchical names. `Link`, `Unlink` and `UnlinkAll` redirect events. A link tag of -1 preserves the original tag. See [engine signal names and payloads](../manual/engine_signal_inventory.md).
+- `SetEventHandler` and `RemoveEventHandler` manage a `TEventHandler` for a `TEventStr`. Both ignore case and a trailing backslash. Removal leaves queued calls intact. `Signal` and `DelayedSignal` carry a `TTag`. A pointer in a tag carries no ownership. `PackTag`, `ByteFromTag` and `WordFromTag` pack small numeric payloads.
+- `TEventMode` controls delivery. `emInstant` can re-enter the sender. `emQueued` requires `HandleSignals` on the registering thread. `emMixed` can run immediately on that thread and queues cross-thread calls. `DelayedSignal` delays only `emQueued` and `emMixed` (milliseconds).
+- `EventOfClass` splits hierarchical names. `Link`, `Unlink` and `UnlinkAll` redirect events. `UnlinkAll(name)` removes outgoing links from that name and its descendants. Omit the argument to remove all links. A link tag of -1 preserves the original tag. See [engine signal names and payloads](../manual/engine_signal_inventory.md).
 
 ## Networking
 

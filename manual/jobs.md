@@ -33,6 +33,11 @@ puts there.
 | `emQueued` | When the registering thread pumps signals | Register on a thread that can service the queue and owns the target state. |
 | `emMixed` | Immediate for a direct signal on the registering thread, otherwise queued | A caller on the same thread may see effects before `Signal` returns. |
 
+Use `DelayedSignal(name, delayMs, tag)` with `emQueued` or `emMixed` for
+a timer. Both wait for the registering thread to call `HandleSignals`
+after the delay. The default `emInstant` handler runs immediately, even
+if another handler for the same signal is waiting for the timer.
+
 For a fixed mapping between names use `Link`. For instance, the
 [project template](../demo/1-start/ProjectTemplate/ProjectTemplateApp.pas)
 maps a button click to the exit command. A link can preserve the original

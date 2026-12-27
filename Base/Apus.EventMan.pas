@@ -21,7 +21,7 @@ type
  // Processing mode (bound by the event handler)
  TEventMode=(emQueued,   // events are put into the thread queue
              emInstant,  // the handler is called immediately in the context of the thread where the event occurred
-             emMixed); // if the event occurred in the same thread, it is handled immediately, otherwise queued
+             emMixed);   // direct same-thread signals run immediately, others are queued
 
  // String that identifies an event
  // Format: category\subcategory\..\sub..subcategory\name
@@ -29,18 +29,19 @@ type
  TEventStr=String8;
  TTag=NativeInt;
 
- // Event handler function. To block handling at more general levels, it must return false
- // In fact, return value is ignored
+ // Handlers receive the original event name, including when registered on a parent.
  TEventHandler=procedure(event:TEventStr;tag:TTag);
 
  // Set event handling procedure
  // event may contain multiple values (comma-separated)
  procedure SetEventHandler(event:TEventStr;handler:TEventHandler;mode:TEventMode=emInstant);
- // Remove a handler
+ // Remove a handler for one name (case-insensitive) or all names. Pending calls remain queued.
  procedure RemoveEventHandler(handler:TEventHandler;event:TEventStr='');
 
- // Signal that an event occurred (handled immediately - in the context of the current thread)
+ // Each registration chooses its own delivery mode.
  procedure Signal(event:TEventStr;tag:TTag=0);
+ // Delay in ms applies to emQueued and emMixed, even on the registering thread.
+ // emInstant handlers still run inside this call on the sending thread.
  procedure DelayedSignal(event:TEventStr;delay:integer;tag:TTag=0);
 
  // Process signals synchronously (a thread that registers synchronous handlers must call this regularly)
@@ -51,7 +52,7 @@ type
  procedure Link(event,newEvent:TEventStr;tag:TTag=-1;redirect:boolean=false);
  // Remove a link between events
  procedure Unlink(event,linkedEvent:TEventStr);
- // Remove all linked events (including those of all subevents)
+ // Remove outgoing links from this name and its descendants. Omit the name to clear all links.
  procedure UnlinkAll(event:TEventStr='');
 
  //procedure LinkProc(event:TEventStr;handler:TProcedure); // TODO: fix string type mismatch
@@ -114,7 +115,7 @@ type
  TThreadQueue=record
   threadID:TThreadIdent;
   queue:array[0..queueMask] of TQueuedEvent;
-  delayed:array[0..31] of TQueuedEvent;
+  delayed:array of TQueuedEvent; // allocated on first use, reused between bursts
   first,last,delcnt:integer;
   procedure LogQueueDump; // writes the state of the whole queue to the log
  end;
@@ -210,6 +211,12 @@ function EventOfClass(event,eventClass:TEventStr;var subEvent:TEventStr):boolean
    result:=Apus.Strings.FastHash(st);
   end;
 
+ function HandlerName(event:TEventStr):TEventStr;
+  begin
+   if (event<>'') and (event[length(event)]='\') then SetLength(event,length(event)-1);
+   result:=event.ToUpper;
+  end;
+
  procedure SetEventHandler(event:TEventStr;handler:TEventHandler;mode:TEventMode=emInstant);
   var
    ThreadID:TThreadIdent;
@@ -224,11 +231,10 @@ function EventOfClass(event,eventClass:TEventStr;var subEvent:TEventStr):boolean
     SetEventHandler(copy(event,1,i-1),handler,mode);
     delete(event,1,i);
    until false;
-   // If the handler already exists - it will not be set again
+   event:=HandlerName(event);
+   if event='' then exit;
+   CritSect.Enter;
    try
-    CritSect.Enter;
-    if event[length(event)]='\' then SetLength(event,length(event)-1);
-
     if mode<>emInstant then begin
      ThreadID:=GetCurrentThreadID;
      n:=-1;
@@ -245,7 +251,6 @@ function EventOfClass(event,eventClass:TEventStr;var subEvent:TEventStr):boolean
     end else
      n:=-1;
 
-    event:=event.ToUpper;
     i:=hash(event);
     // look for an existing handler
     // For queued/mixed handlers thread affinity is a part of registration identity.
@@ -273,6 +278,10 @@ function EventOfClass(event,eventClass:TEventStr;var subEvent:TEventStr):boolean
    i:integer;
    ph,prev,next:PHandler;
   begin
+   if event<>'' then begin
+    event:=HandlerName(event);
+    if event='' then exit; // an invalid filter must not remove every registration
+   end;
    CritSect.Enter;
    try
     if stacksize>0 then Log.Warn('EventMan: Warning - removing event handler during signal processing, not a good style...');
@@ -368,11 +377,45 @@ function EventOfClass(event,eventClass:TEventStr;var subEvent:TEventStr):boolean
    i,h:integer;
    fl:boolean;
    hnd:PHandler;
-   link:PLink;
    ev:TEventStr;
    trID:TThreadIdent;
    cnt:integer;
    hndlist:array[1..150] of TEventHandler;
+
+   // A nested handler can unlink any entry while HandleEvent releases the lock.
+   // Snapshot matching destinations before the first call. A one-entry bucket needs no array.
+   function FollowLinks(link:PLink):boolean;
+    type
+     TDestination=record
+      name:TEventStr;
+      tag:TTag;
+     end;
+    var
+     dest:array of TDestination;
+     n,k:integer;
+     destTag:TTag;
+    begin
+     result:=false;
+     dest:=nil;
+     n:=0;
+     while link<>nil do begin
+      if link.event=event then begin
+       if link.redirect then result:=true;
+       if link.keepOriginalTag then destTag:=tag else destTag:=link.tag;
+       if (n=0) and (link.next=nil) then begin
+        HandleEvent(link.LinkedEvent,destTag,time,caller);
+        exit;
+       end;
+       if n=length(dest) then SetLength(dest,n*2+2);
+       dest[n].name:=link.LinkedEvent;
+       dest[n].tag:=destTag;
+       inc(n);
+      end;
+      link:=link.next;
+     end;
+     for k:=0 to n-1 do HandleEvent(dest[k].name,dest[k].tag,time,caller);
+    end;
+
   begin
    if tag=0 then begin
     i:=event.LastIndexOf('::');
@@ -396,11 +439,9 @@ function EventOfClass(event,eventClass:TEventStr;var subEvent:TEventStr):boolean
       if (hnd.mode=emQueued) or ((hnd.mode=emMixed) and ((time>0) or (threads[hnd.threadNum].threadID<>trID))) then
           with threads[hnd.threadNum] do begin
         if time>0 then begin
-         if delcnt>=31 then begin
-          Log.Force('EventMan: thread delayed queue overflow, event: '+ev+', handler: '+Conv.ToHex(UIntPtr(@hnd.handler),8));
-          LogQueueDump;
-          CoreTime.Sleep(1000);
-          HandleEvent('Error\EventMan\QueueOverflow',TTag(threadID),0,caller);
+         if delcnt=length(delayed) then begin
+          if delcnt=0 then SetLength(delayed,32)
+          else SetLength(delayed,delcnt*2);
          end;
          delayed[delcnt].event:=ev;
          delayed[delcnt].handler:=hnd.handler;
@@ -464,20 +505,7 @@ function EventOfClass(event,eventClass:TEventStr;var subEvent:TEventStr):boolean
      CritSect.Enter;
     end;
 
-    // Process links
-    link:=links[h];
-    fl:=false;
-    while link<>nil do begin
-     if link.event=event then begin
-      if link.keepOriginalTag then
-       HandleEvent(link.LinkedEvent,tag,time,caller)
-      else
-       HandleEvent(link.LinkedEvent,link.tag,time,caller);
-      if link.redirect then fl:=true;
-     end;
-     link:=link.next;
-    end;
-    if fl then break;
+    if (links[h]<>nil) and FollowLinks(links[h]) then break;
 
     // Move on to a more general event
     fl:=true;
@@ -575,7 +603,8 @@ function EventOfClass(event,eventClass:TEventStr;var subEvent:TEventStr):boolean
          calls[count].event:=delayed[j].event;
          calls[count].tag:=delayed[j].tag;
          dec(delcnt);
-         delayed[j]:=delayed[delcnt];
+         if j<>delcnt then delayed[j]:=delayed[delcnt];
+         delayed[delcnt].event:='';
         end else inc(j);
        end;
       end;
@@ -658,15 +687,21 @@ function EventOfClass(event,eventClass:TEventStr;var subEvent:TEventStr):boolean
   var
    i:integer;
    prev,link:PLink;
+   prefix:TEventStr;
   begin
-   event:=event.ToUpper;
+   if event<>'' then begin
+    event:=HandlerName(event);
+    if event='' then exit;
+    prefix:=event+'\';
+   end;
    CritSect.Enter;
    try
     for i:=0 to 255 do
      if links[i]<>nil then begin
       prev:=nil; link:=links[i];
       repeat
-       if link.event=event then DeleteLink(i,prev,link)
+       if (event='') or (link.event=event) or link.event.StartsWith(prefix) then
+        DeleteLink(i,prev,link)
        else begin
         prev:=link;
         link:=link.next;

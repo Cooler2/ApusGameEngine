@@ -4,6 +4,18 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## Threads and events (2026-12-27)
+
+- `IThread.IsRunning` follows the completion event used by `Wait`. A worker
+  can report an error through `SetError` and continue running cleanup.
+- `TWorkPool.Add` and `Cancel` now log `OnDrop` exceptions and return the
+  outcome of the operation. Do not retry cleanup of a dropped payload.
+- `RemoveEventHandler` matches names like `SetEventHandler`. `UnlinkAll(name)`
+  also removes links from child events. **Calling `UnlinkAll` with no
+  argument now clears every link.**
+- The delayed queue grows on demand. Delivery modes are unchanged.
+  `DelayedSignal` delays `emQueued` and `emMixed` handlers only.
+
 ## Collections and lifetime (2026-12-27)
 
 - A rejected rename leaves the original name registered. `TObjectHash` closes
