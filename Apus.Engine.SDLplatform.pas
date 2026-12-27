@@ -505,9 +505,6 @@ constructor TSDLPlatform.Create;
   plName:AnsiString;
   ver:TSDL_Version;
  begin
-  {$IFDEF MSWINDOWS}
-  SetEnvironmentVariable('SDL_AUDIODRIVER','winmm');
-  {$ENDIF}
   // closing the last window is a close request (TWindow.RequestClose), not SDL_QUIT on top of it
   SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE,'0');
   if SDL_Init(SDL_INIT_EVERYTHING)<>0 then
