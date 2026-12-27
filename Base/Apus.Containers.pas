@@ -62,7 +62,7 @@ type
   hSize,count:integer;  // can be readed: size of heap and count of elements
   lastError:TErrorState;    // status of the last operation
   constructor Create(HeapSize:integer); // Create a new heap with given capacity
-  procedure Put(item:TBaseItem); // Put new item into heap
+  procedure Put(item:TBaseItem); // Full: esOverflow, caller retains the rejected item
   function Get:TBaseItem; // Get item from the top of the heap
   destructor Destroy; override; // Destroy the heap (but not its elements if any!)
   procedure ClearAndDestroy; virtual; // Destroy heap and all its elements
@@ -105,6 +105,7 @@ type
   lock:integer;
   used:integer; // first used element (if not equal to last)
   free:integer; // first free element
+  class procedure ClearManaged(var items:array of T;var guard,head,tail:integer); static;
  end;
 
  // Growable array for often appended data (logs, samples, history): Count is separate
@@ -293,7 +294,7 @@ implementation
   var
    p:integer;
   begin
-   if count>hSize then begin
+   if count>=high(items) then begin
     LastError:=esOverflow;
     exit;
    end;
@@ -448,7 +449,10 @@ procedure TGenericTree.InsertChild(item: pointer; index: integer);
 begin
   if index<0 then
    raise EError.Create('GenericTree: invalid index');
-  if index>children.count then index:=children.count;
+  if index>=children.count then begin
+    AddChild(item);
+    exit;
+  end;
   t:=TGenerictree.Create(FreeObjects,PreserveOrder);
   t.data:=item;
   t.parent:=self;
@@ -603,11 +607,39 @@ function TGenQueue<T>.Add(const item:T):boolean;
   end;
  end;
 
+// Keep one reference to each removed value until after the lock is released.
+// The static helper keeps managed locals and the address of Self out of the
+// unmanaged Clear specialization. Temporary space scales with occupancy.
+class procedure TGenQueue<T>.ClearManaged(var items:array of T;var guard,head,tail:integer);
+ var
+  removed:array of T;
+  n,i:integer;
+ begin
+  SpinLock(guard);
+  try
+   n:=tail-head;
+   if n<0 then inc(n,length(items));
+   SetLength(removed,n);
+   for i:=0 to n-1 do begin
+    removed[i]:=items[head];
+    items[head]:=Default(T);
+    inc(head);
+    if head>high(items) then head:=0;
+   end;
+   head:=0; tail:=0;
+  finally
+   SpinUnlock(guard);
+  end;
+ end;
+
 procedure TGenQueue<T>.Clear;
  begin
-  SpinLock(lock);
-  used:=0; free:=0;
-  SpinUnlock(lock);
+  if IsManagedType(T) then ClearManaged(data,lock,used,free)
+  else begin
+   SpinLock(lock);
+   used:=0; free:=0;
+   SpinUnlock(lock);
+  end;
  end;
 
 function TGenQueue<T>.Count:integer;
@@ -641,6 +673,7 @@ function TGenQueue<T>.Get(out item:T):boolean;
    if used<>free then begin
     result:=true;
     item:=data[used];
+    if IsManagedType(T) then data[used]:=Default(T);
     inc(used);
     if used>high(data) then used:=0;
    end else
@@ -902,6 +935,7 @@ function TObjectList.Remove:TObject;
    if count>0 then begin
     dec(count);
     result:=data[count];
+    data[count]:=nil;
    end else
     result:=nil;
   finally
@@ -919,6 +953,7 @@ function TObjectList.RemoveFirst:TObject;
     dec(count);
     if count>0 then
      move(data[1],data[0],count*sizeof(pointer));
+    data[count]:=nil;
    end else
     result:=nil;
   finally
@@ -937,10 +972,13 @@ function TObjectList.Remove(obj:TObject;keepOrder:boolean=false):boolean;
    for i:=0 to count-1 do
     if data[i]=obj then begin
      dec(count);
-     if keepOrder then
-      move(data[i+1],data[i],(count-i)*sizeof(pointer))
-     else
-      data[i]:=data[count];
+     if i<count then begin
+      if keepOrder then
+       move(data[i+1],data[i],(count-i)*sizeof(pointer))
+      else
+       data[i]:=data[count];
+     end;
+     data[count]:=nil;
      result:=true;
      break;
     end;
@@ -962,13 +1000,11 @@ begin
 end;
 
 procedure TObjectList.Clear(freeObjects:boolean=false);
- var list:TObjectArray;
-  obj:TObject;
  begin
   if initialized='' then Init;
   if freeObjects then begin
-   list:=GetAll;
-   for obj in list do obj.Free;
+   FreeAll;
+   exit;
   end;
   SpinLock(lock);
   try
@@ -999,9 +1035,10 @@ procedure TObjectList.FreeAll;
 
 function TObjectList.Get(index:cardinal):TObject;
  begin
+  if initialized='' then exit(nil);
   SpinLock(lock);
   try
-   if index<length(data) then result:=data[index]
+   if index<cardinal(count) then result:=data[index]
     else result:=nil;
   finally
    SpinUnlock(lock);
@@ -1010,6 +1047,7 @@ function TObjectList.Get(index:cardinal):TObject;
 
 function TObjectList.GetAll:TObjectArray;
  begin
+  if initialized='' then exit(nil);
   SpinLock(lock);
   try
    result:=data;

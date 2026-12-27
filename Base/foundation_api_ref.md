@@ -154,10 +154,10 @@ Load a UTF-8 dictionary with `LoadDictionary` or register pairs with `AddTransla
 | Type | Operations | Usage |
 |---|---|---|
 | `TGrowArray<T>` | `Reserve`, `SetCount`, `Add`, `Get`, `ItemPtr`, `Last`, `Pop`, `Count`, `Capacity`, `IsEmpty`, `Clear` | Use for repeated appends. Growth invalidates pointers. `Clear` retains storage. Copying the record shares storage but copies the counters. |
-| `TGenQueue<T>`, `TQueue` | `Init`, `Add`, `Get`, `Empty`, `Count`, `Clear` | The ring reserves one slot. Pass 65 for 64 items. Check the result of `Get(item)` directly. `TQueue` carries `TDataItem`. |
+| `TGenQueue<T>`, `TQueue` | `Init`, `Add`, `Get`, `Empty`, `Count`, `Clear` | The ring reserves one slot. Pass 65 for 64 items. Check the result of `Get(item)` directly. `TGenQueue<T>` drops managed references on dequeue and clear. `TQueue` carries `TDataItem`. |
 | `TPriorityQueue` | `Init`, `Add`, `Get`, `WaitFor`, `IsEmpty`, `UpdatePriorities` | Priorities are in `TDataItem.value`. Recompute with `TPriorityFunc`. For automatic execution see [WorkPool](#apusworkpool). |
-| `TObjectList` | `Add`, `Remove`, `RemoveFirst`, `Get`, `GetAll`, `Clear`, `FreeAll` | `Remove(obj)` can reorder the list. `FreeAll` and `Clear(true)` destroy the objects. Avoid duplicate owning references. |
-| `THeap` | `Create`, `Put`, `Get`, `ClearAndDestroy` | Compare `TBaseItem` descendants (`TIntItem`, `TFloatItem`, `TStrItem`) via `Compare`. Ordinary destruction leaves elements to the caller. |
+| `TObjectList` | `Add`, `Remove`, `RemoveFirst`, `Get`, `GetAll`, `Clear`, `FreeAll` | `Get` returns nil outside the live range. `Remove(obj)` can reorder the list. `FreeAll` and `Clear(true)` destroy the objects. Avoid duplicate owning references. |
+| `THeap` | `Create`, `Put`, `Get`, `ClearAndDestroy` | Compare `TBaseItem` descendants (`TIntItem`, `TFloatItem`, `TStrItem`) via `Compare`. When full, `Put` sets `lastError=esOverflow` and leaves the rejected item with the caller. Ordinary destruction leaves elements to the caller. |
 | `TGenericTree` | `Create`, `AddChild`, `InsertChild`, `GetParent`, `GetIndex`, `GetChildrenCount`, `GetChild`, `Traverse` | Choose ownership and ordering at creation. `TTreeIterator` receives a node. Read its `data` for the payload. `TTree` and `TTreeItem` are unfinished alternatives. |
 
 ### Apus.HashMaps

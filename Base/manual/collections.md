@@ -77,9 +77,11 @@ to pause or retry. Use `Get(item)` and act on its Boolean result. Checking
 `Empty` first leaves a race with other consumers. The parameterless `Get`
 raises `EWarning` on an empty queue.
 
-Dequeuing advances a cursor. Managed references in old slots can remain
-until overwritten or the storage is released. For tasks that need worker
-threads, cancellation and completion, see [background work](runtime.md).
+A successful `Get` transfers the item to the caller and drops the queue's
+reference. For managed types, `Clear` temporarily retains the pending items
+so that interface destructors run after the queue is unlocked. Clearing a
+queue of integers or pointers only resets the cursors. For tasks that need
+worker threads, cancellation and completion, see [background work](runtime.md).
 
 ## Give objects one owner
 

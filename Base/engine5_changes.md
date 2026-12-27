@@ -4,6 +4,18 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## Collections and lifetime (2026-12-27)
+
+- A rejected rename leaves the original name registered. `TObjectHash` closes
+  gaps on deletion, so the order of `ListKeys` and `ListObjects` can change.
+- Initialize generic maps before sharing them between threads. Resizing keeps
+  existing keys visible. `THash.Get` resets the shared cursor even on a miss.
+- `TSimpleHash.Increment` handles first insertion atomically. Use `LiveCount`
+  for active entries and `count` for the slot range, including vacant slots.
+- `TGenQueue<T>` releases its references on dequeue and clear. `TObjectList.Get`
+  returns nil past the last live item. A full `THeap` rejects the next item
+  with `esOverflow`. Unordered trees support insertion at the end.
+
 ## HTTP client headers and reuse (2026-12-27)
 
 - Desktop clients send `User-Agent: ApusEngine/5` and `Accept-Encoding: identity`.

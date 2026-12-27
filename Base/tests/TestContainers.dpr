@@ -104,6 +104,19 @@ begin
   finally
     root.Free;
   end;
+  root:=TGenericTree.Create;
+  try
+    root.InsertChild(@a,0);
+    root.InsertChild(@b,1);
+    root.InsertChild(@c,0);
+    Check((root.GetChild(0).data=@c) and (root.GetChild(1).data=@b) and
+      (root.GetChild(2).data=@a),'unordered insert and append');
+    Check((root.GetChild(2).GetIndex=2) and (root.GetChild(2).GetParent=root),'moved child index');
+    root.GetChild(0).Free;
+    Check(root.GetChild(0).GetIndex=0,'index after deleting an unordered child');
+  finally
+    root.Free;
+  end;
   EndTest;
 end;
 
@@ -132,6 +145,20 @@ begin
     Check(h.Get=nil,'empty get=nil');
     Check(h.lastError=esEmpty,'empty error state');
   finally
+    h.Free;
+  end;
+  h:=THeap.Create(1);
+  item:=TIntItem.Create(1,nil);
+  try
+    h.Put(TIntItem.Create(2,nil));
+    h.Put(item);
+    Check((h.lastError=esOverflow) and (h.count=1),'overflow leaves count intact');
+    Check(TIntItem(h.items[1]).value=2,'overflow leaves heap intact');
+    h.Get.Free;
+    h.Put(item);
+    Check((h.lastError=esNoError) and (h.Get=item),'retry rejected item after removing one');
+  finally
+    item.Free;
     h.Free;
   end;
   EndTest;
@@ -255,6 +282,21 @@ begin
   EndTest;
 end;
 
+type
+  TListItem=class(TObject)
+    destructor Destroy; override;
+  end;
+
+var
+  owningList:TObjectList;
+  detached:boolean;
+
+destructor TListItem.Destroy;
+begin
+  detached:=(owningList.Get(0)=nil);
+  inherited;
+end;
+
 procedure TestObjectList;
 var
   list,list2:TObjectList;
@@ -267,6 +309,7 @@ begin
   o2:=TRefObj.Create;
   o3:=TRefObj.Create;
 
+  Check((list.Get(0)=nil) and (length(list.GetAll)=0),'unused local list is empty');
   Check(list.Add(o1),'add o1');
   Check(list.Add(o2),'add o2');
   Check(list.count=2,'count=2');
@@ -280,6 +323,9 @@ begin
   Check(list.Get(0)=o2,'o2 shifted');
   Check(list.RemoveFirst=o2,'removefirst');
   Check(list.Remove=nil,'remove empty=nil');
+  Check(list.Get(0)=nil,'removed first item is not visible');
+  list.Add(o1);
+  Check((list.Remove=o1) and (list.Get(0)=nil),'removed last item is not visible');
 
   list.Add(o1);
   list.Add(o2);
@@ -298,7 +344,12 @@ begin
 
   list.FreeAll;
   Check(TRefObj.destroyedCount=3,'freeall destroyed all');
+  Check(list.Get(0)=nil,'freed objects are not visible');
   list2.Clear(false);
+  Check(list2.Get(0)=nil,'cleared list is empty');
+  owningList.Add(TListItem.Create);
+  owningList.Clear(true);
+  Check(detached,'clear detaches items before calling destructors');
   EndTest;
 end;
 
@@ -320,6 +371,49 @@ function NewTracked:IInterface;
 begin
   inc(trackedAlive);
   result:=TTracked.Create;
+end;
+
+type
+  TQueueItem=class(TInterfacedObject)
+    destructor Destroy; override;
+  end;
+
+var
+  managedQueue:TGenQueue<IInterface>;
+  queueReleased:integer;
+
+destructor TQueueItem.Destroy;
+begin
+  // Re-entering the queue would deadlock if Clear still held the spinlock.
+  if managedQueue.Empty then inc(queueReleased);
+  inherited;
+end;
+
+procedure TestManagedQueue;
+var
+  item:IInterface;
+  i:integer;
+begin
+  StartTest('Containers.ManagedQueue');
+  managedQueue.Init(3);
+  for i:=1 to 2 do begin
+    item:=TQueueItem.Create;
+    Check(managedQueue.Add(item),'queued');
+    item:=nil;
+    Check(managedQueue.Get(item) and (item<>nil),'received');
+    item:=nil;
+    Check(queueReleased=i,'dequeue leaves no reference in the ring');
+  end;
+  for i:=1 to 2 do begin
+    item:=TQueueItem.Create;
+    Check(managedQueue.Add(item),'wrap around');
+    item:=nil;
+  end;
+  managedQueue.Clear;
+  Check((queueReleased=4) and managedQueue.Empty,'wrapped clear releases after unlocking');
+  managedQueue.Clear;
+  Check(queueReleased=4,'empty clear');
+  EndTest;
 end;
 
 procedure TestGrowArray;
@@ -391,6 +485,7 @@ begin
     TestObjectQueue;
     TestDataQueue;
     TestGenQueue;
+    TestManagedQueue;
     TestPriorityQueue;
     TestObjectList;
     TestGrowArray;
