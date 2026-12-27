@@ -164,9 +164,9 @@ Load a UTF-8 dictionary with `LoadDictionary` or register pairs with `AddTransla
 
 [Apus.HashMaps.pas](Apus.HashMaps.pas) · [Choosing a collection](manual/collections.md) · [Systems](#systems)
 
-- `THashMap<T>` indexes by nonempty `String8` with ASCII case folding. `THashMapNum<T>` uses `int64` keys. Both provide `Init`, `Put`, `Get`, `GetDef`, `HasKey`, `Remove`, `Clear`. Use the Boolean from `Get` when a stored zero is meaningful. Synchronize compound updates yourself.
-- `THash` stores variants. `Init(true)` allows multiple values. Use `Put`, `Get`, `GetAll`, `GetNext`, `AllKeys`, `SortKeys`, `HasKey`, `Remove`. [Database](#apusdatabase) uses this type for query results.
-- `TSimpleHash` stores integer pairs. `Increment` is useful for counters. `Init`, `Clear`, `Put`, `Get`, `HasValue`, `Remove`, `RemoveValue` cover ordinary operations.
+- `THashMap<T>` indexes by nonempty `String8` with ASCII case folding. `THashMapNum<T>` uses `int64` keys. Both provide `Init`, `Put`, `Get`, `GetDef`, `HasKey`, `Remove`, `Clear`. Call `Init` before sharing a map between threads. Use the Boolean from `Get` when a stored zero is meaningful. Synchronize compound updates yourself.
+- `THash` stores variants. `Init(true)` allows multiple values. Use `Put`, `Get`, `GetAll`, `GetNext`, `AllKeys`, `SortKeys`, `HasKey`, `Remove`. Each instance has one cursor. A new `Get` replaces it even on a miss. Keep other readers out during a `Get` / `GetNext` sequence or `GetAll`. [Database](#apusdatabase) uses this type for query results.
+- `TSimpleHash` stores integer pairs. Start with `Init`. `Increment` is atomic even on first insertion. `count` is the upper bound for scanning `keys[0..count-1]`, including holes. `LiveCount` subtracts the holes by walking the free list. `Clear`, `Put`, `Get`, `HasValue`, `Remove`, `RemoveValue` cover ordinary operations.
 - `TObjectHash` looks inside [named objects](#apusclasses) for their keys. `Init`, `Put`, `Get`, `Remove`, `ListKeys`, `ListObjects`, `Clear` manage the index. Keep the objects alive while registered.
 - Older code can use `TStrHash` (`CreateSize`, `FirstKey`, `NextKey`, `GetKeys`, `GetValues`), `TSimpleHashS` or `TVarHash`. These are deprecated. `TStrHash` retains addresses of external string variables.
 

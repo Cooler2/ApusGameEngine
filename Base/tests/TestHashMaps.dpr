@@ -455,6 +455,21 @@ begin
 
   h.Remove('b');
   Check(not h.HasKey('b'), 'b removed');
+  h.Put('b',20);
+  h.Remove('a');
+  Check(h.Get('b')=20,'moved head found in its new slot');
+  h.Put('c',30);
+  Check((h.Get('b')=20) and (h.Get('c')=30),'reuse does not overwrite the moved key');
+
+  // a, A and ! all start in the same bucket.
+  h.Init;
+  h.Put('a',1);
+  h.Put('A',2);
+  h.Put('!',3);
+  h.Remove('a');
+  Check((h.Get('A')=2) and (h.Get('!')=3),'moved head keeps its successor');
+  h.Remove('!');
+  Check((h.Get('A')=2) and not h.HasKey('!'),'moved successor becomes head');
   EndTest;
 end;
 
@@ -480,6 +495,14 @@ begin
   Check(h.GetNext=3, 'getnext third');
   Check(VarIsEmpty(h.GetNext), 'getnext empty');
 
+  Check(h.Get('k')=1,'restart cursor');
+  Check(VarIsEmpty(h.Get('missing')) and VarIsEmpty(h.GetNext),'miss invalidates cursor');
+
+  h.Put('other',20);
+  h.Put('other',21);
+  h.Remove('k');
+  Check((h.Get('other')=20) and (h.GetNext=21),'moved key keeps its values');
+  h.Put('k',10);
   h.Put('k',100,true);
   all:=h.GetAll('k');
   Check(length(all)=1, 'replace leaves one value');
@@ -504,6 +527,9 @@ begin
   h.Remove(1);
   Check(not h.HasValue(1), 'removed key=1');
   Check(h.Get(1)=-1, 'removed get=-1');
+  Check((h.count=2) and (h.LiveCount=1),'slot bound includes removed key');
+  Check((h.Increment(-1,-1)=-1) and (h.count=2) and (h.LiveCount=2),'reuse hole with valid -1');
+  h.Remove(-1);
   // RemoveValue: remove all keys whose value matches
   h.Put(10,99);
   h.Put(11,99);
@@ -513,7 +539,38 @@ begin
   Check(not h.HasValue(11),'removevalue: key=11 gone');
   Check(h.HasValue(12),'removevalue: key=12 intact');
   h.Clear;
-  Check(not h.HasValue(2),'clear removed key=2');
+  Check(not h.HasValue(2) and (h.LiveCount=0),'clear removed key=2');
+  EndTest;
+end;
+
+var
+  counters:TSimpleHash;
+  startCounting:TLightweightEvent;
+
+procedure UpdateCounters;
+var
+  i:integer;
+begin
+  startCounting.WaitFor(3000);
+  for i:=1 to 2000 do counters.Increment(i);
+end;
+
+procedure TestConcurrentIncrement;
+var
+  workers:array[1..4] of IThread;
+  i,wrong:integer;
+begin
+  StartTest('TSimpleHash.ConcurrentIncrement');
+  counters.Init(8);
+  startCounting.Init;
+  for i:=1 to high(workers) do
+    workers[i]:=Thread.Start('Counter%',TThreadProc(@UpdateCounters));
+  startCounting.SetEvent;
+  for i:=1 to high(workers) do workers[i].Wait;
+  wrong:=0;
+  for i:=1 to 2000 do
+    if counters.Get(i)<>length(workers) then inc(wrong);
+  Check((counters.LiveCount=2000) and (wrong=0),'every first increment counted');
   EndTest;
 end;
 
@@ -932,6 +989,7 @@ begin
     TestTHashMulti;
     TestTHashLargeTable;
     TestSimpleHash;
+    TestConcurrentIncrement;
     TestLegacySimpleHashS;
     TestObjectHash;
     TestObjectHashClusters;

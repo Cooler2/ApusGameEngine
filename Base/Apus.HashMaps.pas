@@ -120,7 +120,7 @@ type
     procedure Put(const key:String8;value:variant;replace:boolean=false);
     function Get(const key:String8;item:integer=0):variant;
     function GetAll(const key:String8):VariantArray;
-    function GetNext:variant;
+    function GetNext:variant; // one cursor per hash, reset by every Get (including misses)
     function AllKeys:Strings8;
     procedure SortKeys;
     function HasKey(const key:String8):boolean;
@@ -144,7 +144,8 @@ type
   // Specialized compact numeric hash (int64 -> int64), supported API.
   TSimpleHash=object
     keys,values:array of int64;
-    count:integer;
+    count:integer; // exclusive slot bound, including holes left by removals
+    function LiveCount:integer; // counts occupied slots in O(1 + number of holes)
     procedure Init(estimatedCount:integer);
     procedure Clear;
     procedure Put(key,value:int64);
@@ -160,6 +161,7 @@ type
     hMask:integer;
     fFree:integer;
     function HashValue(const k:int64):integer; inline;
+    procedure InsertNew(h:integer;key,value:int64); // caller holds lock
   end;
 
   // Legacy simple key-value hash families
@@ -930,8 +932,10 @@ begin
         if item>0 then result:=Unassigned;
       end else
         result:=values[index];
-    end else
+    end else begin
+      lastIndex:=-1;
       result:=Unassigned;
+    end;
   finally
     SpinUnlock(lock);
   end;
@@ -979,29 +983,35 @@ begin
   values[vCount]:=v;
 end;
 procedure THash.RemoveKey(index:integer);
-var
-  h,p:integer;
-begin
-  h:=HashValue(keys[index]);
-  p:=links[h];
-  if p=index then
-    links[h]:=next[p]
-  else begin
-    while next[p]<>index do p:=next[p];
-    next[p]:=next[index];
-  end;
-  keys[index]:=keys[count-1];
-  if multi then vlinks[index]:=vlinks[count-1];
-  for p:=0 to count-2 do
-    if next[p]=count-1 then begin
-      next[p]:=index;
-      break;
+  // Repair the incoming link, whether it belongs to a bucket or another key.
+  procedure Relink(oldIndex,newIndex:integer);
+  var
+    h,p:integer;
+  begin
+    h:=HashValue(keys[oldIndex]);
+    p:=links[h];
+    if p=oldIndex then
+      links[h]:=newIndex
+    else begin
+      while next[p]<>oldIndex do p:=next[p];
+      next[p]:=newIndex;
     end;
+  end;
+begin
+  Relink(index,next[index]);
   dec(count);
-  if multi then begin
-  end else begin
-    values[index]:=values[vCount-1];
-    dec(vCount);
+  if index<>count then begin
+    // Unlink first: the moved key can be in the same chain as the removed one.
+    Relink(count,index);
+    keys[index]:=keys[count];
+    next[index]:=next[count];
+    if multi then vLinks[index]:=vLinks[count]
+      else values[index]:=values[count];
+  end;
+  keys[count]:='';
+  if not multi then begin
+    values[count]:=Unassigned;
+    vCount:=count;
   end;
 end;
 procedure THash.Put(const key:String8;value:variant;replace:boolean=false);
@@ -1157,36 +1167,57 @@ begin
     SpinUnlock(lock);
   end;
 end;
+function TSimpleHash.LiveCount:integer;
+var
+  i:integer;
+begin
+  SpinLock(lock);
+  try
+    result:=count;
+    i:=fFree;
+    while i>=0 do begin
+      dec(result);
+      i:=next[i];
+    end;
+  finally
+    SpinUnlock(lock);
+  end;
+end;
+
+procedure TSimpleHash.InsertNew(h:integer;key,value:int64);
+var
+  i,n:integer;
+begin
+  if fFree>=0 then begin
+    i:=fFree;
+    fFree:=next[fFree];
+  end else begin
+    i:=count;
+    if count=length(keys) then begin
+      n:=length(keys)*2+64;
+      SetLength(keys,n);
+      SetLength(values,n);
+      SetLength(next,n);
+    end;
+    inc(count);
+  end;
+  keys[i]:=key;
+  values[i]:=value;
+  next[i]:=links[h];
+  links[h]:=i;
+end;
+
 procedure TSimpleHash.Put(key,value:int64);
 var
-  h,i,n:integer;
+  h,i:integer;
 begin
   SpinLock(lock);
   try
     h:=HashValue(key);
     i:=links[h];
     while (i>=0) and (keys[i]<>key) do i:=next[i];
-    if i>=0 then
-      values[i]:=value
-    else begin
-      if fFree>=0 then begin
-        i:=fFree;
-        fFree:=next[fFree];
-      end else begin
-        i:=count;
-        inc(count);
-        if count>length(keys) then begin
-          n:=length(keys)*2+64;
-          SetLength(keys,n);
-          SetLength(values,n);
-          SetLength(next,n);
-        end;
-      end;
-      keys[i]:=key;
-      values[i]:=value;
-      next[i]:=links[h];
-      links[h]:=i;
-    end;
+    if i>=0 then values[i]:=value
+      else InsertNew(h,key,value);
   finally
     SpinUnlock(lock);
   end;
@@ -1222,9 +1253,7 @@ end;
 function TSimpleHash.Increment(key:int64;v:int64=1):int64;
 var
   h,i:integer;
-  found:boolean;
 begin
-  found:=false;
   SpinLock(lock);
   try
     h:=HashValue(key);
@@ -1233,14 +1262,12 @@ begin
     if i>=0 then begin
       values[i]:=values[i]+v;
       result:=values[i];
-      found:=true;
+    end else begin
+      InsertNew(h,key,v);
+      result:=v;
     end;
   finally
     SpinUnlock(lock);
-  end;
-  if not found then begin
-    Put(key,v);
-    result:=v;
   end;
 end;
 procedure TSimpleHash.Remove(key:int64);
