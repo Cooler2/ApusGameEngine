@@ -46,8 +46,9 @@ type
     rampTex:TTexture; // gradient colors for TFill.WithRamp
     atlasPart:TTexture; // cloned part of atlasTex (2x2 cells)
     stretchPatch,tiledPatch,filePatch:TNinePatch;
-    particles:array[0..47] of TParticle;
-    bandParts:array[0..15] of TParticle;
+    fxTex:TTexture; // two particle sprites and a ribbon profile
+    particles:array[0..719] of TParticle;
+    bandParts:array[0..96] of TParticle;
     titleFont,menuFont,hintFont,bodyFont:TFontHandle;
     currentScreen:integer;
     animTime:double;
@@ -65,7 +66,7 @@ type
     procedure BuildNinePatches;
     function BuildPatch(size:integer;tileMode:boolean;
       topCol,botCol,rimCol,accentCol:cardinal;const name:string):TNinePatch;
-    procedure InitParticles;
+    procedure BuildEffectsTexture;
     function S(v:integer):integer;
     procedure UpdateMetrics;
     procedure RebuildFonts;
@@ -335,33 +336,31 @@ begin
   tiledPatch:=BuildPatch(40,true,$FF4F9E72,$FF234B36,$FFB6ECCB,$FFEFF8C0,'Draw2DPatchTiled');
 end;
 
-procedure TMainScene.InitParticles;
+// Two 64px cells for Particles. Band stretches the last strip across its width.
+procedure TMainScene.BuildEffectsTexture;
+const
+  NEUTRAL=$FF808080; // default texture modulation doubles the RGB product
 var
-  i:integer;
-  t:single;
+  x,y:integer;
+  row:PCardinalRow;
+  u,v,r,alpha:single;
 begin
-  for i:=0 to high(particles) do begin
-    t:=i*0.37;
-    particles[i].x:=cos(t)*220;
-    particles[i].y:=sin(t*1.4)*110;
-    particles[i].z:=20+abs(sin(t*0.8))*120;
-    particles[i].color:=Color.Mix($FFA0C8FF,$FFFFB080,frac(i*0.13));
-    particles[i].scale:=0.7+frac(i*0.19)*0.9;
-    particles[i].angle:=t*0.6;
-    particles[i].index:=((i and 3)*partPosU)+(((i shr 2) and 3)*partPosV);
+  fxTex:=AllocImage(192,64,ipfARGB,aiTexture+aiClampUV,'Draw2DEffects');
+  fxTex.Lock;
+  for y:=0 to 63 do begin
+    row:=PCardinalRow(fxTex.ScanLine(y));
+    v:=(y-31.5)/31.5;
+    for x:=0 to 63 do begin
+      u:=(x-31.5)/31.5;
+      r:=sqrt(u*u+v*v);
+      // Soft halo, four-point spark, then a ribbon with a bright central filament.
+      alpha:=Clamp(1-r,0,1);
+      row^[x]:=Color.SetAlpha(NEUTRAL,sqr(alpha));
+      row^[64+x]:=Color.SetAlpha(NEUTRAL,alpha/(1+abs(u*v)*100));
+      row^[128+x]:=Color.SetAlpha(NEUTRAL,0.5*sqr(1-abs(u))+0.5*exp(-sqr(u*10)));
+    end;
   end;
-
-  for i:=0 to high(bandParts) do begin
-    t:=i/(high(bandParts)+1);
-    bandParts[i].x:=20+i*40;
-    bandParts[i].y:=60+PRound(sin(t*Pi*2)*20);
-    bandParts[i].z:=0;
-    bandParts[i].color:=Color.Mix($FF60D0FF,$FFFFD080,t);
-    bandParts[i].scale:=0.8+0.4*sin(t*Pi);
-    bandParts[i].angle:=0;
-    bandParts[i].index:=SRound(255*t);
-  end;
-  bandParts[high(bandParts)].index:=bandParts[high(bandParts)].index or partEndpoint;
+  fxTex.Unlock;
 end;
 
 procedure TMainScene.Load;
@@ -383,7 +382,7 @@ begin
   BuildRampTexture;
   atlasPart:=atlasTex.ClonePart(Rect(32,32,96,96));
   BuildNinePatches;
-  InitParticles;
+  BuildEffectsTexture;
   loaded:=true;
 end;
 
@@ -540,7 +539,7 @@ var
   area,r,innerR:TRect;
   p:array[0..6] of TVec2;
   i:integer;
-  t,cx,cy:single;
+  t,cx,cy,w,h:single;
 begin
   area:=Rect(contentRect.Left+S(BLOCK_GAP),contentRect.Top+screenTopOffset,
     contentRect.Right-S(BLOCK_GAP),contentRect.Bottom-S(BLOCK_GAP));
@@ -574,20 +573,20 @@ begin
   // block 2: draw.Polyline + draw.Polygon
   r:=GridCell(area,2,0,3,1,S(BLOCK_GAP));
   DrawBlock(r,'draw.Polyline / draw.Polygon',innerR);
-  p[0].Init(innerR.Left+S(20), innerR.Bottom-S(40));
-  p[1].Init(innerR.Left+S(80), innerR.Top+S(30));
-  p[2].Init(innerR.Left+S(160),innerR.Bottom-S(80));
-  p[3].Init(innerR.Left+S(230),innerR.Top+S(55));
-  p[4].Init(innerR.Left+S(310),innerR.Bottom-S(60));
-  p[5].Init(innerR.Left+S(380),innerR.Top+S(40));
-  p[6].Init(innerR.Right-S(20),innerR.Bottom-S(70));
-  draw.Polyline(@p[0],7,$FFFFD070,false);
-  // closed polygon with fill using first 5 pts
-  p[0].Init(innerR.Left+S(60), innerR.Top+S(100));
-  p[1].Init(innerR.Left+S(140),innerR.Top+S(50));
-  p[2].Init(innerR.Left+S(210),innerR.Top+S(110));
-  p[3].Init(innerR.Left+S(180),innerR.Top+S(180));
-  p[4].Init(innerR.Left+S(80), innerR.Top+S(190));
+  // Keep the entire path inside the clip rectangle as the column changes width.
+  w:=innerR.Right-innerR.Left;
+  h:=innerR.Bottom-innerR.Top;
+  for i:=0 to high(p) do begin
+    if odd(i) then t:=0.14 else t:=0.88;
+    p[i].Init(innerR.Left+w*(0.06+0.88*i/high(p)),innerR.Top+h*(t+0.07*sin(i*2.1)));
+  end;
+  draw.Polyline(@p[0],length(p),$FFFFD070,false);
+  // A filled polygon with a closed outline.
+  p[0].Init(innerR.Left+w*0.18,innerR.Top+h*0.26);
+  p[1].Init(innerR.Left+w*0.44,innerR.Top+h*0.14);
+  p[2].Init(innerR.Left+w*0.69,innerR.Top+h*0.28);
+  p[3].Init(innerR.Left+w*0.57,innerR.Top+h*0.43);
+  p[4].Init(innerR.Left+w*0.24,innerR.Top+h*0.44);
   draw.Polygon(@p[0],5,$4060C0FF);
   draw.Polyline(@p[0],5,$FFBEE8FF,true);
 end;
@@ -1067,39 +1066,79 @@ end;
 // screen 7: Particles / Band — 2 blocks side by side
 procedure TMainScene.DrawScreenParticles(const contentRect:TRect);
 var
-  area,r,innerR:TRect;
-  i:integer;
-  t:single;
-  cx,cy:integer;
+  area,innerR:TRect;
+  i,arm,cx,cy:integer;
+  radius,t,u,a,r,size,spread,pulse:single;
+  tint:cardinal;
+
+  procedure BeginEffect(col:integer;const title:string);
+  begin
+    DrawBlock(GridCell(area,col,0,2,1,S(BLOCK_GAP)),title,innerR);
+    cx:=(innerR.Left+innerR.Right) div 2;
+    cy:=(innerR.Top+innerR.Bottom) div 2;
+    radius:=Min(innerR.Right-innerR.Left,innerR.Bottom-innerR.Top)*0.46;
+    draw.FillRect(innerR.Left,innerR.Top,innerR.Right,innerR.Bottom,$FF091125);
+  end;
+
 begin
+  if fxTex=nil then exit;
   area:=Rect(contentRect.Left+S(BLOCK_GAP),contentRect.Top+screenTopOffset,
     contentRect.Right-S(BLOCK_GAP),contentRect.Bottom-S(BLOCK_GAP));
-  if atlasTex=nil then exit;
-  t:=animTime*1.6;
+  t:=animTime;
 
-  // block 0: draw.Particles
-  r:=GridCell(area,0,0,2,1,S(BLOCK_GAP));
-  DrawBlock(r,'draw.Particles  [animated]',innerR);
-  cx:=(innerR.Left+innerR.Right) div 2;
-  cy:=(innerR.Top+innerR.Bottom) div 2;
+  // Three spirals of sparks. Each particle travels from the centre to the rim.
+  // The additive sprites all have z=0, so Particles can skip depth sorting.
+  BeginEffect(0,'draw.Particles  /  sparks and halos');
+  gfx.target.BlendMode(blAdd);
   for i:=0 to high(particles) do begin
-    particles[i].angle:=t+i*0.2;
-    particles[i].x:=cos(t+i*0.31)*((innerR.Right-innerR.Left)*0.40);
-    particles[i].y:=sin(t*1.1+i*0.43)*((innerR.Bottom-innerR.Top)*0.38);
+    arm:=i mod 3;
+    u:=frac(i*0.618034+t*0.15);
+    spread:=sin(i*73.9);
+    a:=arm*(2*Pi/3)+t*0.8-5*u+spread*0.31;
+    r:=radius*(0.07+0.87*u+0.04*sin(i*37.1+t));
+    size:=radius*(0.028+0.064*sqr(spread));
+    case arm of
+      0:tint:=Color.Mix($FFFFDA8A,$FFFF5726,u);
+      1:tint:=Color.Mix($FF92FFFF,$FF228DFF,u);
+      else tint:=Color.Mix($FFFF85D4,$FF9140FF,u);
+    end;
+    particles[i].x:=r*cos(a);
+    particles[i].y:=r*sin(a);
+    particles[i].angle:=a+t;
+    particles[i].index:=0;
+    if i mod 5=0 then begin
+      particles[i].index:=partPosU;
+      size:=size*2.7;
+    end;
+    particles[i].scale:=size/64;
+    particles[i].color:=Color.Scale(tint,sin(u*Pi)*(0.83+0.17*sin(i+t*4)));
   end;
-  draw.FillRect(innerR.Left,innerR.Top,innerR.Right,innerR.Bottom,$30203854);
-  draw.EnableSoftParticles(0);
-  draw.Particles(cx,cy,@particles[0],length(particles),atlasTex,16,240);
+  draw.Particles(cx,cy,@particles[0],length(particles),fxTex,64,240);
+  gfx.target.BlendMode(blAlpha);
 
-  // block 1: draw.Band
-  r:=GridCell(area,1,0,2,1,S(BLOCK_GAP));
-  DrawBlock(r,'draw.Band  [animated]',innerR);
-  for i:=0 to high(bandParts) do begin
-    bandParts[i].x:=innerR.Left+S(10)+i*((innerR.Right-innerR.Left-S(20)) div high(bandParts));
-    bandParts[i].y:=(innerR.Top+innerR.Bottom) div 2+PRound(sin(t*1.8+i*0.5)*((innerR.Bottom-innerR.Top)*0.28));
+  // Draw three tapered trails along the same moving curve. Each sample gives
+  // Band a centre point, half-width and tint. The strip uses a single texture row.
+  BeginEffect(1,'draw.Band  /  tapered light trails');
+  gfx.target.BlendMode(blAdd);
+  for arm:=0 to 2 do begin
+    for i:=0 to high(bandParts) do begin
+      u:=i/high(bandParts);
+      a:=t*0.72+arm*(2*Pi/3)-u*4.8;
+      r:=radius*(0.63+0.22*sin(3*a-t*1.5+arm*0.65));
+      bandParts[i].x:=r*cos(a);
+      bandParts[i].y:=r*sin(a);
+      pulse:=0.5+0.5*cos(u*12+t*4);
+      bandParts[i].scale:=radius*(0.075+0.085*pulse)*sin(Pi*u);
+      case arm of
+        0:tint:=Color.Mix($FF78FFFF,$FF147CFF,u);
+        1:tint:=Color.Mix($FFFFD875,$FFFF3868,u);
+        else tint:=Color.Mix($FFFF86EF,$FF6644FF,u);
+      end;
+      bandParts[i].color:=Color.Scale(tint,1-u*u*u);
+    end;
+    draw.Band(cx,cy,@bandParts[0],length(bandParts),fxTex,Rect(128,0,192,64));
   end;
-  draw.FillRect(innerR.Left,innerR.Top,innerR.Right,innerR.Bottom,$30203854);
-  draw.Band(0,0,@bandParts[0],length(bandParts),atlasTex,Rect(0,0,31,31));
+  gfx.target.BlendMode(blAlpha);
 end;
 
 // screen 8: NinePatch — stretch / tiled / animated resize (3 blocks in a row)
