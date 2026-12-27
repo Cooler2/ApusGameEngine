@@ -2,7 +2,9 @@
 {$IFDEF FPC}{$MODE DELPHI}{$ENDIF}
 program TestHashMaps;
 uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils,
+  Apus.Threads,
   Variants,
   Apus.Core,
   Apus.Classes,
@@ -200,6 +202,82 @@ begin
       break;
     end;
   Check(allOk,'GenHash.Resize all 1000 values correct; '+failMsg);
+  EndTest;
+end;
+
+type
+  TMapEntry=class(TInterfacedObject)
+    destructor Destroy; override;
+  end;
+
+var
+  sharedNames:TStrIntMap;
+  sharedNumbers:TNumIntMap;
+  readerReady,writerDone:TLightweightEvent;
+  misses:integer;
+  refNames:THashMap<IInterface>;
+  refNumbers:THashMapNum<IInterface>;
+  released:integer;
+
+destructor TMapEntry.Destroy;
+begin
+  // A last reference dropped under the map lock would deadlock here.
+  if not refNames.HasKey('item') and not refNumbers.HasKey(1) then inc(released);
+  inherited;
+end;
+
+procedure ReadDuringGrowth;
+var
+  v:integer;
+begin
+  readerReady.SetEvent;
+  repeat
+    if not sharedNames.Get('key',v) or (v<>42) then inc(misses);
+    if not sharedNumbers.HasKey(0) or (sharedNumbers.GetDef(0,-1)<>42) then inc(misses);
+  until writerDone.WaitFor(0);
+end;
+
+procedure TestSharedMaps;
+var
+  reader:IThread;
+  i:integer;
+  item:IInterface;
+begin
+  StartTest('Hash maps retain existing keys during concurrent growth');
+  sharedNames.Init(1);
+  sharedNumbers.Init(1);
+  sharedNames.Put('key',42);
+  sharedNumbers.Put(0,42);
+  readerReady.Init;
+  writerDone.Init;
+  reader:=Thread.Start('MapReader',TThreadProc(@ReadDuringGrowth));
+  try
+    Check(readerReady.WaitFor(3000),'reader started');
+    for i:=1 to 10000 do begin
+      sharedNames.Put(String8(IntToStr(i)),i);
+      sharedNumbers.Put(i,i);
+    end;
+  finally
+    writerDone.SetEvent;
+    reader.Wait;
+  end;
+  Check(misses=0,'stable keys never absent');
+  Check((sharedNames.count=10001) and (sharedNumbers.count=10001),'growth preserves counts');
+  EndTest;
+
+  StartTest('Hash maps release managed values outside the Clear lock');
+  refNames.Init;
+  refNumbers.Init;
+  item:=TMapEntry.Create;
+  refNames.Put('item',item);
+  item:=nil;
+  refNames.Clear;
+  Check(released=1,'string map released its reference');
+  item:=TMapEntry.Create;
+  refNumbers.Put(1,item);
+  item:=nil;
+  refNumbers.Clear;
+  Check(released=2,'numeric map released its reference');
   EndTest;
 end;
 
@@ -836,6 +914,7 @@ begin
     TestFloatValues;
     TestRecordValues;
     TestResize;
+    TestSharedMaps;
     TestRemoveChain;
     TestClear;
     TestGenericEdgeCases;

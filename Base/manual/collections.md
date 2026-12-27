@@ -61,8 +61,10 @@ on a case-sensitive filesystem and does not provide Unicode case folding.
 
 `Put` replaces the value for an existing key. `Get(key,value)` returns a
 Boolean, so a stored zero can be distinguished from absence. `GetDef`
-supplies a fallback. `Remove` drops one mapping. Initialize a local map
-with `Init` before sharing it. Individual lookups and updates take a lock.
+supplies a fallback. `Remove` drops one mapping. Call `Init` before sharing a map between
+threads. Lazy initialization on the first `Put` assumes a single owner.
+Individual lookups and updates take a lock. Read the public `count` field
+only when no writer can modify the map.
 Protect a read followed by a write as a single operation if other threads
 can intervene. The same applies to the array and index above.
 

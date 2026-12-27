@@ -23,8 +23,8 @@ type
   // Generic hash map: String8 key -> T value
   // Open-addressing with linear probing, backward-shift deletion.
   // Case-insensitive keys. Empty keys ('') are not supported.
-  // Thread-safe: all public methods use SpinLock.
-  // Auto-initializes on first Put if Init was not called.
+  // Call Init before sharing between threads. Only a single owner may use lazy Put.
+  // Methods lock individually. Access count only when writers are excluded.
   THashMap<T> = record
   private
     fLock:integer;
@@ -47,7 +47,7 @@ type
   end;
 
   // Numeric-keyed open-addressing hash map (int64 key -> typed value T).
-  // Backward-shift deletion (no tombstones), thread-safe via SpinLock.
+  // Backward-shift deletion. Same initialization and locking rules as THashMap.
   // Prefer over TSimpleHash when the value is a typed record rather than a bare int64.
   THashMapNum<T> = record
   private
@@ -298,15 +298,17 @@ end;
 
 procedure THashMap<T>.Clear;
 var
-  cap:integer;
+  freshKeys:array of String8;
+  freshValues:array of T;
 begin
   if fKeys=nil then exit;
   SpinLock(fLock);
   try
-    cap:=length(fKeys);
-    fKeys:=nil; fValues:=nil;
-    SetLength(fKeys,cap);
-    SetLength(fValues,cap);
+    SetLength(freshKeys,length(fKeys));
+    if IsManagedType(T) then SetLength(freshValues,length(fValues));
+    Apus.Core.Swap(pointer(fKeys),pointer(freshKeys));
+    // Locals release the old managed entries after unlocking.
+    if IsManagedType(T) then Apus.Core.Swap(pointer(fValues),pointer(freshValues));
     count:=0;
   finally
     SpinUnlock(fLock);
@@ -433,28 +435,26 @@ end;
 
 procedure THashMap<T>.DoResize;
 var
-  oldKeys:array of String8;
-  oldValues:array of T;
+  freshKeys:array of String8;
+  freshValues:array of T;
   i,newCap:integer;
-  h:cardinal;
+  h,newMask:cardinal;
 begin
-  oldKeys:=fKeys;
-  oldValues:=fValues;
-  newCap:=(integer(fMask)+1)*2;
-  fMask:=cardinal(newCap-1);
-  count:=0;
-  fKeys:=nil; fValues:=nil;
-  SetLength(fKeys,newCap);
-  SetLength(fValues,newCap);
-  for i:=0 to high(oldKeys) do
-    if oldKeys[i]<>'' then begin
-      h:=HashKey(oldKeys[i]) and fMask;
-      while fKeys[h]<>'' do
-        h:=(h+1) and fMask;
-      fKeys[h]:=oldKeys[i];
-      fValues[h]:=oldValues[i];
-      inc(count);
+  newCap:=length(fKeys)*2;
+  newMask:=cardinal(newCap-1);
+  SetLength(freshKeys,newCap);
+  SetLength(freshValues,newCap);
+  for i:=0 to high(fKeys) do
+    if fKeys[i]<>'' then begin
+      h:=HashKey(fKeys[i]) and newMask;
+      while freshKeys[h]<>'' do h:=(h+1) and newMask;
+      freshKeys[h]:=fKeys[i];
+      freshValues[h]:=fValues[i];
     end;
+  // Readers test fKeys before locking. RTL array assignment can briefly store nil.
+  fMask:=newMask;
+  Apus.Core.Swap(pointer(fKeys),pointer(freshKeys));
+  Apus.Core.Swap(pointer(fValues),pointer(freshValues));
 end;
 
 { THashMapNum<T> }
@@ -503,16 +503,15 @@ end;
 
 procedure THashMapNum<T>.Clear;
 var
-  cap:integer;
+  freshValues:array of T;
 begin
   if fUsed=nil then exit;
   SpinLock(fLock);
   try
-    cap:=length(fUsed);
-    fUsed:=nil; fKeys:=nil; fValues:=nil;
-    SetLength(fUsed,cap);
-    SetLength(fKeys,cap);
-    SetLength(fValues,cap);
+    if IsManagedType(T) then SetLength(freshValues,length(fValues));
+    FillChar(fUsed[0],length(fUsed)*SizeOf(boolean),0);
+    // Locals release the old managed entries after unlocking.
+    if IsManagedType(T) then Apus.Core.Swap(pointer(fValues),pointer(freshValues));
     count:=0;
   finally
     SpinUnlock(fLock);
@@ -640,32 +639,30 @@ end;
 
 procedure THashMapNum<T>.DoResize;
 var
-  oldUsed:array of boolean;
-  oldKeys:array of int64;
-  oldValues:array of T;
+  freshUsed:array of boolean;
+  freshKeys:array of int64;
+  freshValues:array of T;
   i,newCap:integer;
-  h:cardinal;
+  h,newMask:cardinal;
 begin
-  oldUsed:=fUsed;
-  oldKeys:=fKeys;
-  oldValues:=fValues;
-  newCap:=(integer(fMask)+1)*2;
-  fMask:=cardinal(newCap-1);
-  count:=0;
-  fUsed:=nil; fKeys:=nil; fValues:=nil;
-  SetLength(fUsed,newCap);
-  SetLength(fKeys,newCap);
-  SetLength(fValues,newCap);
-  for i:=0 to high(oldUsed) do
-    if oldUsed[i] then begin
-      h:=HashKey(oldKeys[i]) and fMask;
-      while fUsed[h] do
-        h:=(h+1) and fMask;
-      fUsed[h]:=true;
-      fKeys[h]:=oldKeys[i];
-      fValues[h]:=oldValues[i];
-      inc(count);
+  newCap:=length(fKeys)*2;
+  newMask:=cardinal(newCap-1);
+  SetLength(freshUsed,newCap);
+  SetLength(freshKeys,newCap);
+  SetLength(freshValues,newCap);
+  for i:=0 to high(fKeys) do
+    if fUsed[i] then begin
+      h:=HashKey(fKeys[i]) and newMask;
+      while freshUsed[h] do h:=(h+1) and newMask;
+      freshUsed[h]:=true;
+      freshKeys[h]:=fKeys[i];
+      freshValues[h]:=fValues[i];
     end;
+  // Readers test fUsed before locking. RTL array assignment can briefly store nil.
+  fMask:=newMask;
+  Apus.Core.Swap(pointer(fUsed),pointer(freshUsed));
+  Apus.Core.Swap(pointer(fKeys),pointer(freshKeys));
+  Apus.Core.Swap(pointer(fValues),pointer(freshValues));
 end;
 
 const
