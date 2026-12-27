@@ -196,7 +196,6 @@ type
   private
     lock:integer;
     mask:cardinal;
-    hashMiss:integer;
     values:array of TNamedObject;
     procedure Resize;
     function InternalListKeys:Strings8;
@@ -671,11 +670,6 @@ end;
 
 const
   _INITIALIZED_:string='INITIALIZED';
-  DELETED_PTR:pointer=pointer(1);
-function IsValid(p:pointer):boolean; inline;
-begin
-  result:=UIntPtr(p)>=16;
-end;
 { TStrHash }
 constructor TStrHash.Create;
 begin
@@ -1445,24 +1439,26 @@ procedure TObjectHash.Init(estimatedCount:integer=256);
 begin
   count:=0;
   lock:=0;
+  if estimatedCount<1 then estimatedCount:=1;
   mask:=NextPow2(estimatedCount*2);
+  values:=nil;
   SetLength(values,mask);
   dec(mask);
-  hashMiss:=0;
 end;
 procedure TObjectHash.Clear;
 begin
+  if values=nil then exit;
   SpinLock(lock);
   try
     count:=0;
     Mem.Clear(values[0],length(values)*sizeof(pointer));
-    hashMiss:=0;
   finally
     SpinUnlock(lock);
   end;
 end;
 function TObjectHash.ListKeys:Strings8;
 begin
+  if values=nil then exit(nil);
   SpinLock(lock);
   try
     result:=InternalListKeys;
@@ -1477,7 +1473,7 @@ begin
   SetLength(result,count);
   n:=0;
   for i:=0 to high(values) do
-    if IsValid(values[i]) then begin
+    if values[i]<>nil then begin
       result[n]:=values[i].name;
       inc(n);
     end;
@@ -1489,13 +1485,14 @@ begin
   SetLength(result,count);
   n:=0;
   for i:=0 to high(values) do
-    if IsValid(values[i]) then begin
+    if values[i]<>nil then begin
       result[n]:=values[i];
       inc(n);
     end;
 end;
 function TObjectHash.ListObjects:TNamedObjects;
 begin
+  if values=nil then exit(nil);
   SpinLock(lock);
   try
     result:=InternalListObjects;
@@ -1520,7 +1517,7 @@ var
   h:cardinal;
 begin
   h:=FastHash(value.name) and mask;
-  while UIntPtr(values[h])>1 do begin
+  while values[h]<>nil do begin
     if values[h]=value then exit;
     h:=(h+1) and mask;
   end;
@@ -1531,18 +1528,17 @@ function TObjectHash.Get(key:String8):TNamedObject;
 var
   h:cardinal;
 begin
+  if values=nil then exit(nil);
   h:=FastHash(key);
   SpinLock(lock);
   try
-    if values=nil then Init;
     h:=h and mask;
     result:=nil;
     while values[h]<>nil do begin
-      if IsValid(values[h]) and key.Same(values[h].name) then begin
+      if key.Same(values[h].name) then begin
         result:=values[h];
         break;
       end;
-      inc(hashMiss);
       h:=(h+1) and mask;
     end;
   finally
@@ -1551,37 +1547,53 @@ begin
 end;
 procedure TObjectHash.Remove(value:TNamedObject);
 var
-  h:cardinal;
+  gap,i,start:cardinal;
 begin
   if (values=nil) or (value=nil) or (value.name='') then exit;
-  h:=FastHash(value.name);
+  gap:=FastHash(value.name);
   SpinLock(lock);
   try
-    h:=h and mask;
-    while values[h]<>value do begin
-      if values[h]=nil then break;
-      h:=(h+1) and mask;
+    gap:=gap and mask;
+    while values[gap]<>value do begin
+      if values[gap]=nil then exit;
+      gap:=(gap+1) and mask;
     end;
-    if values[h]=value then begin
-      values[h]:=DELETED_PTR;
-      dec(count);
+    dec(count);
+    // Move only entries whose probe path crosses the gap, including wraparound.
+    i:=gap;
+    while true do begin
+      i:=(i+1) and mask;
+      if values[i]=nil then break;
+      start:=FastHash(values[i].name) and mask;
+      if gap<=i then begin
+        if (gap<start) and (start<=i) then continue;
+      end else
+        if (gap<start) or (start<=i) then continue;
+      values[gap]:=values[i];
+      gap:=i;
     end;
+    values[gap]:=nil;
   finally
     SpinUnlock(lock);
   end;
 end;
+
 procedure TObjectHash.Resize;
 var
-  list:TNamedObjects;
+  fresh:TNamedObjects;
   i:integer;
+  h,newMask:cardinal;
 begin
-  list:=InternalListObjects;
-  count:=0;
-  SetLength(values,0);
-  mask:=(mask+1)*2-1;
-  SetLength(values,mask+1);
-  for i:=0 to high(list) do
-    InternalPut(list[i]);
+  newMask:=(mask+1)*2-1;
+  SetLength(fresh,newMask+1);
+  for i:=0 to high(values) do
+    if values[i]<>nil then begin
+      h:=FastHash(values[i].name) and newMask;
+      while fresh[h]<>nil do h:=(h+1) and newMask;
+      fresh[h]:=values[i];
+    end;
+  mask:=newMask;
+  Apus.Core.Swap(pointer(values),pointer(fresh));
 end;
 { TVarHash }
 procedure TVarHash.Init(estimatedCount:integer=256);

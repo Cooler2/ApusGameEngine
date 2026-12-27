@@ -91,14 +91,13 @@ begin
   if hash<>nil then begin
     un:=UniqueName(fName);
     newUn:=UniqueName(name);
-    // Remove old name from hash if it was unique
-    if un then hash.Remove(self);
-    // Check for duplicate before inserting
+    // Reject a duplicate while the old name is still registered.
     if newUn then begin
       existing:=hash.Get(name);
       if (existing<>nil) and (existing<>self) then
         raise EWarning.Create(Format('Duplicate object name %s(%s)',[ClassName,name]));
     end;
+    if un then hash.Remove(self);
     fName:=name;
     // Add new name to hash if it's unique
     if newUn then hash.Put(self);

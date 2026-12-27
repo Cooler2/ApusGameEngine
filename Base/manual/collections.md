@@ -93,3 +93,8 @@ participate in name lookup. A subclass must supply a registry through
 `ClassHash` for `FindByName` to work. Merely assigning `name` to a plain
 `TNamedObject` does not create a global registry. A private map is usually
 simpler when names only have meaning within one document.
+
+For registered objects, assigning a name already in use raises `EWarning`
+and preserves the old registration. Empty names and names starting with
+`_` are private. Serialize changes to names and object lifetimes with
+other users of the registry. A lookup returns a borrowed object.

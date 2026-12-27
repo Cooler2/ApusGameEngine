@@ -33,6 +33,18 @@ type
   TTestNamedObject=class(TNamedObject)
   end;
 
+  TRegisteredObject=class(TNamedObject)
+    class function ClassHash:pointer; override;
+  end;
+
+var
+  registry:TObjectHash;
+
+class function TRegisteredObject.ClassHash:pointer;
+begin
+  result:=@registry;
+end;
+
 { --- Tests --- }
 
 procedure TestBasicOps;
@@ -493,6 +505,78 @@ begin
   EndTest;
 end;
 
+procedure TestObjectHashClusters;
+var
+  h:TObjectHash;
+  a,b,c:TTestNamedObject;
+  x,y:TRegisteredObject;
+  i:integer;
+  rejected:boolean;
+begin
+  StartTest('TObjectHash.Wraparound');
+  a:=TTestNamedObject.Create;
+  b:=TTestNamedObject.Create;
+  c:=TTestNamedObject.Create;
+  try
+    h.Init(0);
+    a.name:='a';
+    h.Put(a);
+    Check(h.Get('a')=a,'zero estimate still permits growth');
+    h.Init(2);
+    for i:=1 to 12 do begin
+      a.name:=String8(Chr(96+i));
+      h.Put(a);
+      h.Remove(a);
+      Check(h.Get('absent')=nil,'churn leaves room for a miss');
+    end;
+
+    // g and o start at 7. The h at slot 0 must stay put when g is removed.
+    h.Init(4);
+    a.name:='g'; b.name:='h'; c.name:='o';
+    h.Put(a); h.Put(b); h.Put(c);
+    h.Remove(a);
+    h.Put(c);
+    Check((h.count=2) and (h.Get('h')=b) and (h.Get('o')=c),'wrapped cluster and duplicate');
+    h.Init(4);
+    Check((h.count=0) and (h.Get('h')=nil) and (h.Get('o')=nil),'same-size reinitialization');
+    h.Init(1);
+    h.Put(a); h.Put(b); h.Put(c);
+    Check((h.Get('g')=a) and (h.Get('h')=b) and (h.Get('o')=c),'rehash after growth');
+    h.Clear;
+  finally
+    c.Free;
+    b.Free;
+    a.Free;
+  end;
+  EndTest;
+
+  StartTest('TNamedObject.RejectedRename');
+  registry.Init(2);
+  x:=TRegisteredObject.Create;
+  y:=TRegisteredObject.Create;
+  try
+    x.name:='first';
+    y.name:='second';
+    rejected:=false;
+    try
+      x.name:='SECOND';
+    except
+      on EWarning do rejected:=true;
+    end;
+    Check(rejected and (x.name='first') and (registry.count=2),'rejected duplicate');
+    Check((x.FindByName('first')=x) and (y.FindByName('second')=y),'both names still indexed');
+    x.name:='FIRST';
+    Check(x.FindByName('first')=x,'case-only rename');
+    x.name:='_private';
+    Check((registry.count=1) and (x.FindByName('first')=nil),'private name leaves registry');
+  finally
+    y.Free;
+    x.Free;
+  end;
+  Check(registry.count=0,'destruction removes the last name');
+  EndTest;
+end;
+
 procedure TestTHashLargeTable;
 var
   h:THash;
@@ -771,6 +855,7 @@ begin
     TestSimpleHash;
     TestLegacySimpleHashS;
     TestObjectHash;
+    TestObjectHashClusters;
     TestLegacyVarHash;
 
     writeln;
