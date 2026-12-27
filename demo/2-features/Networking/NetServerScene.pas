@@ -162,8 +162,9 @@ begin
   w:=window.canvasWidth; h:=window.canvasHeight;
   gfx.target.Clear(COL_BG);
   DrawHeader('Network server','Press C or click Launch client.');
+  // A transition can render the player list before the first Process starts the server.
   DrawStatus('127.0.0.1:'+IntToStr(SERVER_PORT)+'   '+connState+
-    '   online: '+IntToStr(server.OnlineCount), connState='listening');
+    '   online: '+IntToStr(length(users)), connState='listening');
 
   top:=S(94);
   btnTop:=h-S(12)-S(40);
