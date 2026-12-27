@@ -157,9 +157,9 @@ begin
   sc:=game.screenScale;
   if sc<1 then sc:=1.0;
   // GetFont applies the global device scale set by TGameApplication.SetupHighDPI.
-  titleFont:=txt.GetFont('Default',18);
-  smallFont:=txt.GetFont('Default',11);
-  uiFont:=txt.GetFont('Default',13);
+  titleFont:=txt.GetFont('Default',15);
+  smallFont:=txt.GetFont('Default',9);
+  uiFont:=txt.GetFont('Default',11);
   loaded:=true;
 end;
 
@@ -199,8 +199,8 @@ var w:integer;
 begin
   w:=window.canvasWidth;
   draw.FillRect(0,0,w,S(58),COL_HEADER);
-  txt.Write(titleFont,S(16),S(12),COL_WHITE,txt.FitText(titleFont,title,w-S(32)),taLeft,toAddBaseline);
-  txt.Write(smallFont,S(16),S(40),COL_DIM,txt.FitText(smallFont,subtitle,w-S(32)),taLeft,toAddBaseline);
+  txt.Write(titleFont,S(16),S(8),COL_WHITE,txt.FitText(titleFont,title,w-S(32)),taLeft,toAddBaseline);
+  txt.Write(smallFont,S(16),S(35),COL_DIM,txt.FitText(smallFont,subtitle,w-S(32)),taLeft,toAddBaseline);
 end;
 
 procedure TNetSceneBase.DrawStatus(const text:String8;ok:boolean);
@@ -209,7 +209,7 @@ begin
   w:=window.canvasWidth;
   draw.FillRect(0,S(58),w,S(84),COL_STATUS);
   if ok then col:=COL_OK else col:=COL_WARN;
-  txt.Write(smallFont,S(16),S(66),col,txt.FitText(smallFont,text,w-S(32)),taLeft,toAddBaseline);
+  txt.Write(smallFont,S(16),S(58)+(S(26)-txt.Height(smallFont)) div 2,col,txt.FitText(smallFont,text,w-S(32)),taLeft,toAddBaseline);
 end;
 
 // Draw a titled panel; returns the inner content rectangle (below the header bar, padded).
@@ -220,7 +220,7 @@ begin
   draw.FillRRect(r.Left,r.Top,r.Right,r.Bottom,COL_PANEL,S(8));
   draw.FillRect(r.Left+1,r.Top+1,r.Right-1,r.Top+hdr,COL_PANELHDR);
   draw.RRect(r.Left,r.Top,r.Right,r.Bottom,1,S(8),COL_BORDER);
-  txt.Write(smallFont,r.Left+S(12),r.Top+S(8),COL_WHITE,title,taLeft,toAddBaseline);
+  txt.Write(smallFont,r.Left+S(12),r.Top+(hdr-txt.Height(smallFont)) div 2,COL_WHITE,title,taLeft,toAddBaseline);
   result:=Types.Rect(r.Left+S(12),r.Top+hdr+S(8),r.Right-S(12),r.Bottom-S(10));
 end;
 

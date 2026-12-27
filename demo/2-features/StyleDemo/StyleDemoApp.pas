@@ -525,8 +525,13 @@ procedure AddDisabledExamples(parent:TUIElement);
    emboss:=ResolveEmboss(panel.GetStyleColor('color'));
    shadowOffset:=Conv.ToStr(emboss.highlightX/panel.globalScale)+' '+Conv.ToStr(emboss.highlightY/panel.globalScale);
    TUILabel.Create(230,24,panel,id+'Title').Setup('Enabled / disabled').SetPos(10,8);
-   TUICheckBox.Create(230,26,panel,id+'EnabledOn').Setup('Enabled checked',true).SetPos(10,40);
-   TUICheckBox.Create(230,26,panel,id+'EnabledOff').Setup('Enabled unchecked').SetPos(10,70);
+   // Match the check mark to the local foreground, even on a light panel in a dark theme.
+   check:=TUICheckBox.Create(230,26,panel,id+'EnabledOn').Setup('Enabled checked',true);
+   check.SetPos(10,40);
+   check.style.SetAttr('tick-color',panel.GetStyleValue('color'));
+   check:=TUICheckBox.Create(230,26,panel,id+'EnabledOff').Setup('Enabled unchecked');
+   check.SetPos(10,70);
+   check.style.SetAttr('tick-color',panel.GetStyleValue('color'));
    for j:=0 to 2 do begin
     case j of
      0:disabledStyle:=''; // derive both dimming and highlight from the inherited text color
