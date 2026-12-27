@@ -187,7 +187,9 @@ procedure TMainScene.Render;
 
   transform.SetObj(0,0,1.5+1.3*sin(time), 2); // Set object position and scale
   shader.TexMode(0,tblModulate,tblModulate);
+  shader.Material($FFFFFFFF,0); // keep the axis labels readable on every face
   texCube.Draw(texture);
+  shader.Material($FF408090,0);
   transform.SetObj(0,-5,1.5+1.3*sin(time), 2); // Set object position and scale
   shader.TexMode(0,tblDisable,tblDisable);
   objGear.Draw;
