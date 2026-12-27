@@ -8,6 +8,7 @@ uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   SysUtils, Types,
   Apus.Core,
+  Apus.Colors,
   Apus.Strings,
   Apus.Publics,
   Apus.Engine.API,
@@ -367,6 +368,38 @@ procedure TestWindowFocus;
   EndTest;
  end;
 
+// The console is always dark, even when the editor next to it follows a light theme.
+procedure CheckConsolePalette(debug:TDebugScene);
+ var
+  input,enter,timeBtn:TUIElement;
+  severity:TUIComboBox;
+  bg,fg,selection:cardinal;
+ begin
+  input:=debug.UI.FindChildByName('Console\Input');
+  enter:=debug.UI.FindChildByName('Console\Enter');
+  timeBtn:=debug.UI.FindChildByName('ConsoleTimeBtn');
+  severity:=debug.UI.FindChildByName('ConsoleSeverity') as TUIComboBox;
+  bg:=input.GetStyleColor('fill');
+  fg:=input.GetStyleColor('color');
+  selection:=input.GetStyleColor('selection-fill');
+  Check((bg shr 24=255) and (Color.Lightness(bg)<64) and (Color.Lightness(fg)>180),
+    'console uses light text on an opaque dark input');
+  Check((Color.Lightness(selection)>Color.Lightness(bg)+40) and
+    (Color.Lightness(input.GetStyleColor('selection-color'))>Color.Lightness(selection)+90) and
+    (Color.Lightness(input.GetStyleColor('caret-color'))>180),'selection and caret are visible');
+  ApplyTheme('dark');
+  try
+   Check((input.GetStyleColor('fill')=bg) and (input.GetStyleColor('color')=fg) and
+     (input.GetStyleColor('selection-fill')=selection),'changing theme preserves the console input');
+   Check((enter.GetStyleColor('fill')=severity.GetStyleColor('fill')) and
+     (timeBtn.GetStateStyleColor('checked','fill')=selection),'console buttons share the same palette');
+   Check((severity.frame.GetStyleColor('fill')=bg) and
+     (severity.popup.GetStyleColor('selection-fill')=selection),'severity popup uses the console palette');
+  finally
+   ApplyTheme('light');
+  end;
+ end;
+
 procedure TestDebugSceneFocus;
  var
   debug:TDebugScene;
@@ -403,6 +436,7 @@ procedure TestDebugSceneFocus;
    Check((FocusedElement=nil) and not debug.AcceptsKeyboardInput,'clicking the game releases focus immediately');
    debug.ShowTool(TDebugTool.Console);
    Check(debug.AcceptsKeyboardInput,'the console still focuses its command input');
+   CheckConsolePalette(debug);
    debug.ShowTool(TDebugTool.Tuner);
    Check((FocusedElement=nil) and not debug.AcceptsKeyboardInput,'switching to the tuner clears the old console focus');
    ClickElement(search);

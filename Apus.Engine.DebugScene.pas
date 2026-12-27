@@ -58,6 +58,22 @@ implementation
   CON_SCROLL_W=12;
   TUNER_INITIAL_H=360;
   CON_OVERLAY_H=22;     // filter button height (px) at top of the text area
+  // The log uses a fixed dark palette. Keep its controls independent of the
+  // application's theme too, including the popup that moves to the UI root.
+  CON_FRAME='border-width:1; border-color:$FF60748A; radius:3; ';
+  CON_FOCUS=':focused { border-color:$FF9FCBFF; } ';
+  CON_SELECTION='selection-fill:$FF325F94; selection-color:$FFFFFFFF; ';
+  CON_INPUT=CON_FRAME+CON_FOCUS+CON_SELECTION+
+    'fill:$FF151E28; color:$FFE0FFD0; placeholder-color:$FFA4B4C4; '+
+    'caret-color:$FF9FCBFF; caret-width:1.5; :hover { border-color:$FF9FCBFF; }';
+  CON_BUTTON=CON_FRAME+CON_FOCUS+
+    'font-size:7.5; fill:$FF303A46; color:$FFE8F7FF; fill-shade:none; '+
+    ':hover { fill:$FF445668; color:$FFFFFFFF; } '+
+    ':checked { fill:$FF325F94; color:$FFFFFFFF; } '+
+    ':pressed { fill:$FF5A6F84; color:$FFFFFFFF; }';
+  CON_SCROLL='@edge-scrollbar; color:$FFA4B4C4; track-color:0; active-color:$FF9FCBFF; '+
+    ':hover { color:$FFE8F7FF; track-color:$C0303A46; }';
+
   // Line colors: color = f(kind, level). Two families by source:
   //  - log/diagnostics: neutral->warm severity ramp (minor grey ... hot red);
   //  - command I/O: cool/vivid (clearly not a log line).
@@ -101,20 +117,6 @@ implementation
  function ConLineHeight(scale:single):integer;
   begin
    result:=round(CON_LINE_HEIGHT*scale);
-  end;
-
- procedure StyleConsoleButton(btn:TUIButton;const hint:String8);
-  begin
-   btn.hint:=hint;
-   btn.style.SetAttr('font-size','7.5');
-   btn.style.SetAttr('fill','$D0303A46');
-   btn.style.SetAttr('color','$FFE8F7FF');
-   btn.style.SetAttr('hover.fill','$F0445668');
-   btn.style.SetAttr('hover.color','$FFFFFFFF');
-   btn.style.SetAttr('pressed.fill','$F05A6F84');
-   btn.style.SetAttr('pressed.color','$FFFFFFFF');
-   btn.style.SetAttr('border-light','$90FFFFFF');
-   btn.style.SetAttr('border-dark','$B0000000');
   end;
 
  procedure SetVisibleSeverity(sev:TSeverity);
@@ -523,6 +525,7 @@ constructor TDebugScene.Create;
 var
  wndRef:TWindow;
  btn:TUIToggleButton;
+ enterBtn:TUIButton;
  filterPanel:TUIElement;
  h:integer;
  dpi:integer;
@@ -543,7 +546,8 @@ begin
  wnd.SetPos(10,10,pivotTopLeft);
  wnd.moveable:=true;
  wnd.minW:=120; wnd.minH:=160;
- wnd.style.SetAttr('fill','$D0202020');
+ wnd.styleInfo:='fill:$E018202A; color:$FFE8F7FF; border-width:1; border-color:$FF60748A; '+
+   'header-fill:$FF303A46; header-line-color:$FF60748A';
  zorder:=$FF0000;
 
  // View controls float over the text area in the top-right corner.
@@ -553,7 +557,8 @@ begin
  filterPanel.order:=1000;
  btn:=TUIToggleButton.Create(38,CON_OVERLAY_H,filterPanel,'ConsoleTimeBtn');
  btn.Setup('Time');
- StyleConsoleButton(btn,'Show timestamps for console lines (Ctrl+Alt+1)');
+ btn.styleInfo:=CON_BUTTON;
+ btn.hint:='Show timestamps for console lines (Ctrl+Alt+1)';
  btn.SetPos(0,0,pivotTopLeft);
  btn.linkedToggled:=@showTimestamps; // Ctrl+Alt+1: toggle per-line timestamps
 
@@ -565,9 +570,13 @@ begin
  severityBox.AddItem('Error',ord(TSeverity.Error),'Show errors and fatal only');
  severityBox.AddItem('Fatal',ord(TSeverity.Fatal),'Show fatal only');
  severityBox.SetCurItemByTag(ord(visibleSeverity));
- StyleConsoleButton(severityBox,'Minimum severity shown (Ctrl+Alt+2/Ctrl+Alt+3)');
+ severityBox.styleInfo:=CON_BUTTON;
+ severityBox.hint:='Minimum severity shown (Ctrl+Alt+2/Ctrl+Alt+3)';
  severityBox.SetPos(42,0,pivotTopLeft);
  severityBox.maxlines:=6;
+ severityBox.frame.styleInfo:=CON_FRAME+'fill:$FF151E28; box-shadow:$A0000000 2 3 4';
+ severityBox.popup.styleInfo:=CON_SELECTION+'color:$FFE8F7FF; row-hover-fill:$FF445668; row-hover-color:$FFFFFFFF';
+ severityBox.popup.scrollerV.GetElement.styleInfo:=CON_SCROLL;
 
  img:=TConsoleOutput.Create(480-CON_SCROLL_W,h-18,wnd,'ConsoleMain');
  img.SetPos(0,0,pivotTopLeft);
@@ -577,17 +586,18 @@ begin
  img.drawer:=DrawContent;
 
  editbox:=TUIEditBox.Create(460,18,wnd,'Console\Input');
- editbox.style.SetAttr('color','$FFE0FFD0');
+ editbox.styleInfo:=CON_INPUT;
  editBox.SetPos(0,h,pivotBottomLeft);
  editBox.SetAnchors(0,1,1,1);
 
- TUIButton.Create(20,18,wnd,'Console\Enter').Setup('>').SetPos(480,h,pivotBottomRight).SetAnchors(1,1,1,1);
+ enterBtn:=TUIButton.Create(20,18,wnd,'Console\Enter').Setup('>');
+ enterBtn.styleInfo:=CON_BUTTON;
+ enterBtn.SetPos(480,h,pivotBottomRight).SetAnchors(1,1,1,1);
  Link('UI\Console\Enter\OnClick','UI\Console\Input\Enter');
 
  scroll:=TUIScrollBar.CreateV(CON_SCROLL_W,h-18,wnd,'Console\Scroll');
  scroll.SetPos(480,0,pivotTopRight);
- scroll.styleInfo:='@edge-scrollbar; color:$FFA4B4C4; active-color:$FF9FCBFF; '+
-   ':hover { color:$FFE8F7FF; track-color:$C0303A46; }';
+ scroll.styleInfo:=CON_SCROLL;
  scroll.autoHide:=true;
  scroll.SetAnchors(1,0,1,1);
  scroll.Link(img);
