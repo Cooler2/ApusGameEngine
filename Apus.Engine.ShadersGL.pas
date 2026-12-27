@@ -248,6 +248,7 @@ type
   function CreatePBRShader(layout:TGpuLayout;variant:cardinal):TGLShader;
   // Upload matrices/textures/lights to the active shader (shared Apply tail)
   procedure ApplyShaderState(shaderChanged:boolean);
+  procedure CheckTextureEpoch; inline;
   // Request a texture for a unit (user stage or engine unit); bound by ApplyShaderState
   procedure UseUnit(tex:TTexture;texUnit:integer);
   // Sampler uniform of the active shader that reads the unit, -1 if none
@@ -1661,10 +1662,23 @@ procedure TGLShadersAPI.LightOff;
   ambientLightModified:=true;
  end;
 
+// A release in another window invalidates cached bindings. Pending requests
+// are still owned by the caller and must survive until the next draw.
+procedure TGLShadersAPI.CheckTextureEpoch;
+ var
+  i:integer;
+ begin
+  if texEpoch=textureEpoch then exit;
+  texEpoch:=textureEpoch;
+  for i:=0 to high(curTextures) do
+   if not Bits.Get(curTexChanged,i) then curTextures[i]:=nil;
+ end;
+
 procedure TGLShadersAPI.BeginDebugDraw;
  begin
   EnsureThreadState;
   if debugState.active then raise EError.Create('DebugDraw sessions cannot be nested');
+  CheckTextureEpoch; // EndDebugDraw will request every saved binding again
   debugState.active:=true;
   debugState.mode:=curTexMode;
   Move(curTextures,debugState.textures,SizeOf(curTextures));
@@ -2113,16 +2127,8 @@ procedure TGLShadersAPI.UseTexture(tex:TTexture;stage:integer);
  end;
 
 procedure TGLShadersAPI.UseUnit(tex:TTexture;texUnit:integer);
- var
-  i:integer;
  begin
-  if texEpoch<>textureEpoch then begin
-   // a texture went away, maybe in another thread (ForgetTexture covers only this one):
-   // the bound ones may be freed, the requested ones are held by the caller
-   texEpoch:=textureEpoch;
-   for i:=0 to high(curTextures) do
-    if not Bits.Get(curTexChanged,i) then curTextures[i]:=nil;
-  end;
+  CheckTextureEpoch;
   if curTextures[texUnit]=tex then begin
    // This texture already used, but maybe it needs update?
    if (tex<>nil) and tex.HasFlag(tfDirty) then
@@ -2305,7 +2311,8 @@ procedure TGLShadersAPI.ActivateShader(shader:TShader);
   activeShader:=glShader;
   if window<>nil then inc(window.stats.shaderChanges);
   glUseProgram(activeShader.handle);
-  // Mark textures as changed to force update after shader switch
+  // Drop stale pointers before marking cached bindings as new requests.
+  CheckTextureEpoch;
   for stage:=0 to high(curTextures) do
    if curTextures[stage]<>nil then
     Bits.SetBit(curTexChanged,stage);

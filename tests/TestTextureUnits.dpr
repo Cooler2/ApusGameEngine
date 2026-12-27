@@ -208,6 +208,57 @@ begin
  EndTest;
 end;
 
+// Stand in for a cached texture that may already be gone in another window.
+// Keep it alive so the test can count stale accesses without reading freed memory.
+type
+ TBindingProbe=class(TGLTexture)
+  checks:integer;
+  function IsBound(stage:integer):boolean;override;
+  procedure UploadInternalData;override;
+ end;
+
+function TBindingProbe.IsBound(stage:integer):boolean;
+begin
+ inc(checks);
+ result:=true; // the test shader never samples this unit
+end;
+
+procedure TBindingProbe.UploadInternalData;
+begin
+ online:=true;
+end;
+
+procedure TestShaderSwitchAfterRelease;
+var cached:TBindingProbe;pending,dummy,other:TTexture;
+begin
+ StartTest('Shader switch after texture cache invalidation');
+ cached:=TBindingProbe.Create;
+ pending:=SolidTexture(GREEN,'unitsPending');
+ dummy:=SolidTexture(BLUE,'unitsDummy');
+ other:=SolidTexture(RED,'unitsOther');
+ try
+  gfx.BeginPaint(rt);
+  try
+   shader.UseTexture(cached,2);
+   DrawnNow(dummy);
+   Check(cached.checks=1,'initial binding applied');
+   shader.UseTexture(pending,3);
+   // Advance the shared epoch without clearing the probe in this window.
+   FreeImage(other);
+   Check(DrawnByShader(SHOW_STAGE3,dummy)=GREEN,'pending request survives invalidation');
+   Check(cached.checks=1,'switch never reuses a binding from the previous epoch');
+  finally
+   shader.UseTexture(nil,2);
+   shader.UseTexture(nil,3);
+   gfx.EndPaint;
+  end;
+ finally
+  cached.Free;
+  FreeImage(other);FreeImage(dummy);FreeImage(pending);
+ end;
+ EndTest;
+end;
+
 procedure TestCustomMaterial;
 var
  tex:TTexture;
@@ -453,6 +504,7 @@ begin
    unitShader:=shader.Build(VERTEX_SRC,FRAGMENT_SRC);
    TestWorkOnTextures(features);
    TestEngineUnits(features);
+   TestShaderSwitchAfterRelease;
    TestInterpolation(features);
    glFeatures:=baseline;
    TestWorkOnTextures('baseline');
