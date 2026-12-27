@@ -7,25 +7,34 @@ scenes are created in `TMainApp.CreateScenes`.
 
 ## Start a new project
 
-1. Copy this folder next to it, e.g. to `demo/1-start/MyGame/`.
-2. Optionally rename `ProjectTemplate.dpr` to `MyGame.dpr` (and `program ProjectTemplate;`
-   inside it) and `ProjectTemplateApp.pas` (and its `uses` entry).
-3. Build and run - from the repository root:
+1. Copy this folder to `demo/1-start/MyGame/`.
+2. In the copy, replace `ProjectTemplate` with `MyGame` in the names and
+   contents of the four project files (`.dpr`, `.pas`, `.dproj` and `.lpi`).
+   The unit becomes `MyGameApp.pas`. This also updates the program name,
+   the unit declaration and both IDEs' references to the source files.
+3. Build from the repository root with FPC.
 
-   ```
-   build.cmd MyGame              (Windows)
+   On Windows with a 64-bit compiler, run
+
+   ```bat
+   build.cmd MyGame
    bin64\MyGame.exe
-
-   ./build.sh MyGame             (Linux, macOS)
-   demo/1-start/MyGame/MyGame
    ```
 
-   On Windows the exe goes to `bin64\`, where the required DLLs (SDL2, FreeType)
-   already are. On Linux install `libsdl2-dev` and `libfreetype-dev` first.
-   The scripts build `<folder>/<folder>.dpr`, or the only `.dpr` in the folder.
+   With a 32-bit compiler, run `bin\MyGame.exe`. Each directory already
+   contains the DLLs for that architecture.
 
-   **Lazarus** - open `ProjectTemplate.lpi` (update the file names in it after
-   renaming). **Delphi 12+** - open the `.dpr`; Delphi creates the `.dproj`.
+   On Linux or macOS, run
+
+   ```sh
+   ./build.sh MyGame
+   ./demo/1-start/MyGame/MyGame
+   ```
+
+   See the [platform prerequisites](../../../README.md#download-and-try-it) for SDL2 and FreeType.
+
+For Delphi 12 or later, open `MyGame.dproj`. For Lazarus, open `MyGame.lpi`.
+Both include the search paths and compiler settings for this folder layout.
 
 `build.cmd`/`build.sh` are internal tools of the engine repository (demos, tests,
 tools). A project kept outside the repository writes its own build script around
@@ -36,7 +45,7 @@ relative to it):
 fpc @build.cfg -Fu<project> -FU<project>/_fpc -FE<output> <project>/<name>.dpr
 ```
 
-On Windows put the DLLs from `bin64\` (SDL2, FreeType) next to the exe.
+On Windows copy the required DLLs from `bin64\` (Win64) or `bin\` (Win32) next to the exe.
 For Lazarus/Delphi, point the search paths at the engine root, `extra`,
 `extra/sdl2`, `Base` and `Base/extra` (the list in `build.cfg`).
 
