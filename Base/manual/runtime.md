@@ -61,7 +61,9 @@ jobs that failed. Track results explicitly when success matters.
 - `data` is a pointer. On rejection it stays with the caller. Arrange
   for a handler to release accepted data and set `OnDrop` for work that
   never reaches a handler. Replacing an item with the same pointer
-  preserves that pointer.
+  preserves that pointer. The pool calls `OnDrop` outside its lock. If the
+  callback raises, the pool logs the error. It keeps the replacement or
+  cancellation in effect and does not retry cleanup.
 - To drain, finish submissions and call `WaitIdle`. To discard pending
   work, call `Close`. It waits for running jobs and wakes blocked
   producers. Join producers before freeing the pool. Calling `WaitIdle`,
@@ -77,7 +79,8 @@ way to wake a worker blocked on input. Call `Wait` before destroying
 shared state. After a timed wait check `IsRunning`.
 
 Use `ctx.SetError` for a failure and read `Status` and `StatusText` from
-the creator. Read `ResultData` after `TThreadStatus.Finished`. Calling
+the creator. A worker can report an error and still be running cleanup.
+Use `Wait` or `IsRunning` to check for completion. Read `ResultData` after `TThreadStatus.Finished`. Calling
 `TakeObject` transfers ownership of a published object to the caller.
 
 For one counter, use `Atomic` on naturally aligned storage. For several

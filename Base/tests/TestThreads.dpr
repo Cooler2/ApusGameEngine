@@ -16,6 +16,7 @@ uses
 var
   sharedLock:TLock;
   sharedCounter:integer;
+  errorReported,allowFinish:TLightweightEvent;
   selfThread:IThread; // handle published to the thread it describes (see IsCurrentWorker)
   dumpReturned:boolean; // set by DumpWorker once Thread.DumpRegistered came back
 
@@ -126,6 +127,13 @@ end;
 procedure ErrorWorker;
 begin
   CurrentThread.SetError('deliberate test error');
+end;
+
+procedure HeldErrorWorker;
+begin
+  ErrorWorker;
+  errorReported.SetEvent;
+  allowFinish.WaitFor(5000);
 end;
 
 // Worker with unhandled exception — tests that finally block in ThreadStartWrapper
@@ -1311,10 +1319,20 @@ var
 begin
   StartTest('Thread exception handling');
 
-  th:=Thread.Start('ErrorTest',TThreadProc(@ErrorWorker));
-  th.Wait(2000);
+  errorReported.Init;
+  allowFinish.Init;
+  th:=Thread.Start('ErrorTest',TThreadProc(@HeldErrorWorker));
+  try
+    Check(errorReported.WaitFor(2000),'worker reported an error');
+    Check(th.Status=TThreadStatus.Error,'error is visible before completion');
+    th.Wait(0);
+    Check(th.IsRunning,'a worker can still be running after SetError');
+  finally
+    allowFinish.SetEvent;
+    th.Wait(2000);
+  end;
   st:=th.Status;
-  Check(st<>TThreadStatus.Running,'SetError: should not be running after Wait');
+  Check(not th.IsRunning,'SetError: should not be running after Wait');
   Check(st=TThreadStatus.Error,'SetError: status should be Error');
 
   // Unhandled exception: wrapper catches it and calls SetError automatically

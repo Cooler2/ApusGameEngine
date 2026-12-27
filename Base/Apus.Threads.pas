@@ -228,7 +228,7 @@ type
     procedure Pause; // toggle paused flag
     function GetName:String8;
     function GetID:TThreadIdent;
-    function IsRunning:boolean;
+    function IsRunning:boolean; // true until completion, even after SetError
     function IsCurrent:boolean; // true if the calling thread is this one
     // Status polling
     function GetStatus:TThreadStatus;
@@ -2107,7 +2107,8 @@ end;
 
 function TThreadImpl.IsRunning:boolean;
 begin
-  result:=status=TThreadStatus.Running;
+  // SetError can publish a failure while the worker is still running.
+  result:=not doneEvent.WaitFor(0);
 end;
 
 function TThreadImpl.IsCurrent:boolean;

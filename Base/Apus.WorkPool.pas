@@ -153,7 +153,7 @@ type
     property Running:integer read GetRunning; // handlers running right now
     // Called (outside the lock) for each item that leaves the pool unprocessed: cancelled,
     // replaced by Add with the same key, or dropped on Close/Destroy. Lets the client free data.
-    // Set it before adding work
+    // Set it before adding work. Callback exceptions are logged and the drop is final.
     property OnDrop:TWorkMethod read fOnDrop write fOnDrop;
     // An idle worker exits after this time (ms); default 5000. Workers start on demand
     property IdleTimeout:cardinal read fIdleTimeout write fIdleTimeout;
@@ -514,7 +514,7 @@ begin
     result:=true;
   finally
     lock.Leave;
-    if dropOld and Assigned(fOnDrop) then fOnDrop(old);
+    if dropOld then DropItems([old],1);
   end;
 end;
 
@@ -536,7 +536,7 @@ begin
   finally
     lock.Leave;
   end;
-  if Assigned(fOnDrop) then fOnDrop(item);
+  DropItems([item],1);
 end;
 
 procedure TWorkPool.CancelAll;

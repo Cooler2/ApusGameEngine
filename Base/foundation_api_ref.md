@@ -398,7 +398,7 @@ The glyph pointer is valid until the next `RenderGlyph` **on the same thread**. 
 |---|---|---|
 | `Thread` | `Start`, `Register`, `Unregister`, `GetName`, `WaitUntilNotNil`, `TerminateAll` | `Start` accepts `TThreadFunc`, `TThreadProc`, `TThreadMethod` or a Delphi `TProc`. Keep the receiver and parameter storage alive until completion. |
 | `TThreadContext`, `CurrentThread` | `Name`, `ID`, `Parameter`, `Tag`, `Terminating`, `Paused`, `SetProgress`, `SetStatusText`, `SetResult`, `SetObject`, `SetError` | The worker checks stop requests and publishes status. Write result data once. |
-| `IThread` | `Wait`, `Terminate`, `Pause`, `Kill`, `IsRunning`, `IsCurrent`, `Name`, `ID`, `Status`, `StatusText`, `Progress`, `ResultData`, `TakeObject` | The creator keeps this interface. Properties wrap `GetName`, `GetID`, `GetStatus`, `GetStatusText`, `GetProgress` and `GetResultData`. `Terminate` requests a stop. A timed `Wait` may return while running. `TakeObject` transfers ownership. Forced termination can strand locks. |
+| `IThread` | `Wait`, `Terminate`, `Pause`, `Kill`, `IsRunning`, `IsCurrent`, `Name`, `ID`, `Status`, `StatusText`, `Progress`, `ResultData`, `TakeObject` | The creator keeps this interface. Properties wrap `GetName`, `GetID`, `GetStatus`, `GetStatusText`, `GetProgress` and `GetResultData`. `Terminate` requests a stop. Check `IsRunning` after a timed `Wait`. `SetError` can publish a failure before completion. `TakeObject` transfers ownership. Forced termination can strand locks. |
 | `TLock` | `Init`, `Enter`, `Leave`, `IsLocked`, `GetOwner`, `Cleanup` | Pair `Enter` and `Leave` with `finally`. Delphi also offers `TScopedLock.Create`. For single counters see [Atomic](#apuscore). |
 | `TRWLock`, `TRWLockD` | `Init`, `EnterRead`, `LeaveRead`, `EnterWrite`, `LeaveWrite`, `Cleanup` | Choose the D variant to track owners and callers. |
 | `TLightweightEvent` | `Init`, `SetEvent`, `WaitFor`, `ResetEvent` | Wakes all waiters and stays set. Useful for completion. |
@@ -414,7 +414,7 @@ The glyph pointer is valid until the next `RenderGlyph` **on the same thread**. 
 `TWorkPool.Create` accepts a `TWorkProc` or `TWorkMethod` processing a `TWorkItem`. `Add`, `Cancel`, `CancelAll`, `Reprioritize`, `State` (`TWorkState`), `Pending`, `Running` and `IdleTimeout` control scheduling.
 
 - Key zero schedules independent jobs. A nonzero key replaces pending work. A running job can have one successor. Higher priorities run first. A `TPriorityFunc` or `TPriorityMethod` runs under the pool lock.
-- The caller retains rejected data. A worker owns data it starts processing. Register `OnDrop` before the first submission for accepted items discarded before execution.
+- The caller retains rejected data. A worker owns data it starts processing. Register `OnDrop` before the first submission for accepted items discarded before execution. Callback exceptions are logged. The pool never retries a drop.
 - Stop submissions and call `WaitIdle` to drain. `Close` discards pending items and waits for running jobs. Join producers before freeing the pool. Never wait for the pool from one of its workers.
 
 ### Apus.EventMan

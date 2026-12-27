@@ -21,6 +21,7 @@ type
     gateEntered:TLightweightEvent; // the gate item has started
     order:array of TWorkItem;      // handled items, in order
     dropped:array of TWorkItem;
+    failedDrops:integer;
     handled:integer;               // atomic
     running:integer;               // handlers running now (atomic)
     maxRunning:integer;            // peak of running
@@ -114,7 +115,10 @@ end;
 
 procedure TRecorder.RaisingDrop(const item:TWorkItem);
 begin
-  if item.key=BAD_KEY then raise Exception.Create('deliberate OnDrop failure');
+  if item.key=BAD_KEY then begin
+    inc(failedDrops);
+    raise Exception.Create('deliberate OnDrop failure');
+  end;
   Drop(item);
 end;
 
@@ -498,6 +502,32 @@ begin
   Check(rec.OrderKeys='5,4,3,2,1,13,6,7','the queue must follow the changed priorities, got '+rec.OrderKeys);
   pool.Free;
   FreeRec;
+
+  // Replacement and cancellation are committed before their callbacks run.
+  pool:=GatedPool;
+  try
+    pool.OnDrop:=rec.RaisingDrop;
+    pool.Add(BAD_KEY,0,@i);
+    try
+      Check(pool.Add(BAD_KEY,1,@raised),'replacement accepted despite OnDrop failure');
+    except
+      on e:Exception do Check(false,'OnDrop escaped Add: '+e.Message);
+    end;
+    Check((rec.failedDrops=1) and (pool.State(BAD_KEY)=TWorkState.Pending),'replacement still queued');
+    try
+      Check(pool.Cancel(BAD_KEY),'cancellation succeeded despite OnDrop failure');
+    except
+      on e:Exception do Check(false,'OnDrop escaped Cancel: '+e.Message);
+    end;
+    Check((rec.failedDrops=2) and (pool.State(BAD_KEY)=TWorkState.None),'cancellation still effective');
+    pool.Add(1);
+    rec.gate.SetEvent;
+    Check(pool.WaitIdle(5000) and (rec.OrderKeys='1'),'pool continues after OnDrop failures');
+  finally
+    rec.gate.SetEvent;
+    pool.Free;
+    FreeRec;
+  end;
 
   // OnDrop raises for one item on Free: the others are still dropped, workers still awaited
   pool:=GatedPool;
