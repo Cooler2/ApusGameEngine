@@ -1,4 +1,5 @@
 program ShadowMap;
+{$APPTYPE GUI}
  uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   ShadowMapApp in 'ShadowMapApp.pas';

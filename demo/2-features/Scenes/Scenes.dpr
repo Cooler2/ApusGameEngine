@@ -1,4 +1,5 @@
 program Scenes;
+{$APPTYPE GUI}
 
 uses {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   Apus.Core,SysUtils,Types,Apus.EventMan,Apus.Geom2D,Apus.Engine.API,

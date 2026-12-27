@@ -1,4 +1,5 @@
 ﻿program WindowLab;
+{$APPTYPE GUI}
  uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   WindowLabApp in 'WindowLabApp.pas';

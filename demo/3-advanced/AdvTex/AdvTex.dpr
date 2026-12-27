@@ -1,4 +1,5 @@
 program AdvTex;
+{$APPTYPE GUI}
  uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   AdvTexApp in 'AdvTexApp.pas';

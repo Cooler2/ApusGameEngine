@@ -1,4 +1,5 @@
 program Simple3D;
+{$APPTYPE GUI}
  uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   Simple3DApp in 'Simple3DApp.pas';

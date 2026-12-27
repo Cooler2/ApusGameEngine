@@ -1,4 +1,5 @@
 program HelloEngine;
+{$APPTYPE GUI}
  uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   HelloEngineApp in 'HelloEngineApp.pas';

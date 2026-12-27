@@ -1,4 +1,5 @@
 program NormalMap;
+{$APPTYPE GUI}
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   NormalMapApp in 'NormalMapApp.pas';

@@ -19,6 +19,7 @@ program SoundDemo;
 
 uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
+  {$IFDEF MSWINDOWS}Windows,{$ENDIF}
   SysUtils,
   Apus.Core,
   Apus.Conv,
@@ -209,6 +210,9 @@ procedure RunConsole(interactive:boolean);
 
 begin
  if SameText(ParamStr(1),'-console') then RunConsole(true)
- else if (ParamCount=0) or (Copy(ParamStr(1),1,1)='-') then RunSoundDemo
- else RunConsole(false);
+ else if (ParamCount=0) or (Copy(ParamStr(1),1,1)='-') then begin
+  // Keep the console subsystem for scripts and -console only.
+  {$IFDEF MSWINDOWS}FreeConsole;{$ENDIF}
+  RunSoundDemo;
+ end else RunConsole(false);
 end.
