@@ -193,7 +193,9 @@ interface
  // VarFunc is used to get variable values; if nil, the published variables mechanism is used
  function EvalFloat(expression:String8;VarFunc:TVarFunc=nil;context:pointer=nil;contextClass:TVarClassStruct=nil):double;
 
- // Get string value of a variable, constant or expression
+ // TryEvalStr returns the value on success or a diagnostic on failure.
+ // EvalStr returns the same text without reporting which case it was.
+ function TryEvalStr(expression:String8;out text:String8;VarFunc:TVarFunc=nil;context:pointer=nil;contextClass:TVarClassStruct=nil):boolean;
  function EvalStr(expression:String8;VarFunc:TVarFunc=nil;context:pointer=nil;contextClass:TVarClassStruct=nil):String8;
 
  function IsStringExpression(expression:String8;context:pointer=nil;contextClass:TVarClassStruct=nil):boolean;
@@ -433,24 +435,37 @@ implementation
    result:=false;
   end;
 
- function EvalStr(expression:String8;varFunc:TVarFunc=nil;context:pointer=nil;contextClass:TVarClassStruct=nil):String8;
+ function TryEvalStr(expression:String8;out text:String8;varFunc:TVarFunc;context:pointer;contextClass:TVarClassStruct):boolean;
   var
    n:integer;
    cls:TVarClass;
    v:pointer;
   begin
+   result:=true;
    try
-    if IsStringConstant(expression) then exit(copy(expression,2,length(expression)-2));
+    if IsStringConstant(expression) then begin
+     text:=copy(expression,2,length(expression)-2);
+     exit;
+    end;
     n:=FindConst(expression);
-    if n>=0 then exit(publicConsts[n].value);
-
+    if n>=0 then begin
+     text:=publicConsts[n].value;
+     exit;
+    end;
     v:=FindVar(expression,cls,context,contextClass);
-    if v<>nil then exit(cls.GetValue(v));
-
-    result:=FloatToStr(EvalFloat(expression,varFunc,context,contextClass));
+    if v<>nil then text:=cls.GetValue(v)
+     else text:=FloatToStr(EvalFloat(expression,varFunc,context,contextClass));
    except
-    on e:Exception do result:='Error evaluating '+expression+': '+ExceptionMsg(e);
+    on e:Exception do begin
+     result:=false;
+     text:='Error evaluating '+expression+': '+ExceptionMsg(e);
+    end;
    end;
+  end;
+
+ function EvalStr(expression:String8;varFunc:TVarFunc=nil;context:pointer=nil;contextClass:TVarClassStruct=nil):String8;
+  begin
+   TryEvalStr(expression,result,varFunc,context,contextClass);
   end;
 
  function IsStringExpression(expression:String8;context:pointer=nil;contextClass:TVarClassStruct=nil):boolean;

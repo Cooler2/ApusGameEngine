@@ -173,12 +173,8 @@ implementation
     exe:=exe.next;
    end;
    // Default action: evaluate the expression.
-   try
-
-    CmdOutput(EvalStr(cmd,nil,curObj,curObjClass),TConsoleKind.Command);
-   except
-    on e:exception do CmdOutput('Evaluation error '+ExceptionMsg(e),TConsoleKind.CmdError)
-   end;
+   if TryEvalStr(cmd,st,nil,curObj,curObjClass) then CmdOutput(st,TConsoleKind.Command)
+    else CmdOutput(st,TConsoleKind.CmdError);
   end;
 
  procedure ExecCmd(cmd:string8);

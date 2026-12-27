@@ -218,7 +218,7 @@ The shared file API uses `UseControlFile`, `IsKeyExists`, the corresponding `ctl
 
 - Publish named values with `PublishVar`, `PublishConst` and `PublishFunction`. Look them up with `FindVar`, `FindConst`, `FindConstValue`. `UnpublishVar` and `UnpublishConst` remove bindings. Keep the variable at a stable address until unpublication.
 - `TVarInfo` (`HasRange`) and `TVarRef` describe a control for the runtime tuner. `DescribeVar`, `GetVarInfo` and `ListDescribedVars` work with descriptions, which can survive a binding. Set `Group`, `Caption`, `Hint`, `Units`, `Range`, `LogRange`, `CubicRange`, `ReadOnly`, `ApplyOnRelease` or `Changed`. A write through `SetPublicValue` sets the registered change flag.
-- `EvalFloat`, `EvalStr` and `IsStringExpression` use published names. `TVarFunc` and `TFunction` let an application resolve names and supply functions.
+- `EvalFloat`, `EvalStr` and `IsStringExpression` use published names. `EvalStr` returns diagnostic text on failure. Use `TryEvalStr` to distinguish a diagnostic from a valid string result. `TVarFunc` and `TFunction` let an application resolve names and supply functions.
 - Type adapters derive from `TVarType`. Scalar variants include `TVarTypeInteger`, `TVarTypeCardinal`, `TVarTypeNativeInt`, `TVarTypeSingle`, `TVarTypeBool`, `TVarTypeARGB`, `TVarTypeString`, `TVarTypeString8`, `TVarTypeWideString` and `TVarTypeString32`. For custom types see `TVarTypeEnum`, `TVarTypeStruct`, `TVarTypeList`, `TVarTypeRect` and `TVarTypeRect2s`. They expose values and fields through `GetValue`, `SetValue`, `ListValues`, `GetField`, `ListFields`, `ListFieldsOf` and `ListIndices`.
 
 ## Compression and audio data

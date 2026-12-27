@@ -4,6 +4,7 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils,
   Apus.Core,
+  Apus.Strings,
   Apus.Publics;
 
 {$INCLUDE Test.inc}
@@ -33,6 +34,19 @@ begin
   except
     on EWarning do result:=true;
   end;
+end;
+
+procedure TestEvalText;
+var
+  text:String8;
+begin
+  StartTest('Expression results and diagnostics');
+  Check(TryEvalStr('2+3',text) and (text='5'),'numeric expression');
+  Check(TryEvalStr('"Error evaluating test"',text) and (text='Error evaluating test'),'literal diagnostic text');
+  Check(not TryEvalStr('MissingName',text),'unknown variable');
+  Check(text.StartsWith('Error evaluating MissingName:'),'diagnostic returned');
+  Check(EvalStr('MissingName').StartsWith('Error evaluating MissingName:'),'legacy diagnostic');
+  EndTest;
 end;
 
 procedure TestFindAfterRepublish;
@@ -148,6 +162,7 @@ end;
 
 begin
   try
+    TestEvalText;
     TestFindAfterRepublish;
     TestChainedDescription;
     TestLaterDescription;
