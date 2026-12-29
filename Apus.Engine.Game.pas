@@ -458,6 +458,7 @@ var
  wst:WideString;
  ast:AnsiString;
 begin
+  if window.ConsumeHotkeyText(scanCode) then exit;
   if suppressCharEvent then begin
    suppressCharEvent:=false; exit;
   end;

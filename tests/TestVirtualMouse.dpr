@@ -1914,6 +1914,17 @@ procedure TestInputFrame;
   PhysicalButton(false);
   wndA.physPos:=Types.Point(-1,-1);
   RunFrame(wndA);
+  wndA.KeyTransition(Scan.Tilde,TKey.Tilde,true);
+  wndA.suppressedTextScan:=Scan.Tilde;
+  Check(wndA.ConsumeHotkeyText(Scan.Tilde),'matching hotkey text suppressed');
+  Check(not wndA.ConsumeHotkeyText(0),'suppressed only once');
+  wndA.suppressedTextScan:=Scan.Tilde;
+  Check(wndA.ConsumeHotkeyText(0),'SDL text while key held');
+  wndA.suppressedTextScan:=Scan.Tilde;
+  wndA.KeyTransition(Scan.Tilde,TKey.Tilde,false);
+  Check(not wndA.ConsumeHotkeyText(0),'virtual tap without text preserves next character');
+  wndA.suppressedTextScan:=Scan.Tilde;
+  Check(not wndA.ConsumeHotkeyText(Scan.A),'unrelated physical character preserved');
   // keyboard: the same frame boundary
   wndA.KeyTransition(Scan.A,TKey.A,true); // as TGame.KeyPressed
   RunFrame(wndA);

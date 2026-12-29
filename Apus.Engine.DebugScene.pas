@@ -335,8 +335,8 @@ begin
     w.SetFocus;
   end else
    debugScene.ShowTool(key);
-  // Ctrl already suppresses text input. Do not swallow the next character after opening the tuner.
-  if key=TDebugTool.Console then game.SuppressKbdEvent;
+  // A virtual key tap may produce no text at all.
+  window.suppressedTextScan:=GetKeyEventScanCode(tag);
   exit;
  end;
  if debugScene.VisibleTool<>TDebugTool.Console then exit; // the rest is for the console
@@ -350,19 +350,19 @@ begin
   case TKey(tag and $FF) of
    TKey.D1:begin
     showTimestamps:=not showTimestamps;
-    game.SuppressKbdEvent;
+    window.suppressedTextScan:=GetKeyEventScanCode(tag);
     exit;
    end;
    TKey.D2:begin
     ChangeVisibleSeverity(-1);
     debugScene.ScrollToEnd;
-    game.SuppressKbdEvent;
+    window.suppressedTextScan:=GetKeyEventScanCode(tag);
     exit;
    end;
    TKey.D3:begin
     ChangeVisibleSeverity(1);
     debugScene.ScrollToEnd;
-    game.SuppressKbdEvent;
+    window.suppressedTextScan:=GetKeyEventScanCode(tag);
     exit;
    end;
   end;

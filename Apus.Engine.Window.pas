@@ -382,6 +382,7 @@ public
   // the published frame (a press shorter than a frame gives both); bits 3, 4 - the same
   // since the publication (internal). Changed by KeyTransition.
   keyState:array[0..Scan.Count-1] of byte;
+  suppressedTextScan:integer; // pending text of a debug hotkey, until release
   keyCodes:array[0..Scan.Count-1] of TKey; // TKey of the held keys
   // Files dropped onto the window from a file manager: the last drop, valid until the
   // next one. Set by the window's thread right before ENGINE\WINDOW\DROPFILES (tag = count).
@@ -503,6 +504,7 @@ public
   // not down (pressed before the window got the focus): such a release is dropped, the
   // receivers get down/up pairs. Scancode 0 (unknown key) is not tracked.
   function KeyTransition(scanCode:integer;key:TKey;pressed:boolean):boolean;
+  function ConsumeHotkeyText(scanCode:integer):boolean;
   // Files dropped by the platform (window's thread): fills droppedFiles/dropPos and
   // sends ENGINE\WINDOW\DROPFILES
   procedure PlatformDropFiles(const files:Strings8;const clientPos:TPoint;hasPos:boolean);
@@ -1685,8 +1687,17 @@ procedure TWindow.UpdateShiftState;
   if systemPlatform<>nil then shiftState:=systemPlatform.GetShiftKeysState;
  end;
 
+function TWindow.ConsumeHotkeyText(scanCode:integer):boolean;
+ begin
+  // SDL text has no scan code. Only associate it with a still pending key.
+  result:=(suppressedTextScan<>0) and ((scanCode=0) or (scanCode=suppressedTextScan));
+  suppressedTextScan:=0;
+ end;
+
 function TWindow.KeyTransition(scanCode:integer;key:TKey;pressed:boolean):boolean;
  begin
+  if (pressed and (scanCode<>suppressedTextScan)) or
+     (not pressed and (scanCode=suppressedTextScan)) then suppressedTextScan:=0;
   result:=true;
   if (scanCode<=0) or (scanCode>high(keyState)) then exit;
   if pressed then begin
