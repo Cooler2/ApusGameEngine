@@ -986,10 +986,45 @@ begin
     Sleep(1);
 end;
 
+{$IF DEFINED(FPC) AND DEFINED(MSWINDOWS)}
+var
+  reservedStack,committedStack:UIntPtr;
+
+procedure InspectStack;
+var
+  info:TMemoryBasicInformation;
+  base,addr:UIntPtr;
+begin
+  if VirtualQuery(@info,info,sizeof(info))=0 then exit;
+  base:=UIntPtr(info.AllocationBase);
+  addr:=base;
+  while VirtualQuery(pointer(addr),info,sizeof(info))<>0 do begin
+    if UIntPtr(info.AllocationBase)<>base then break;
+    if info.State=MEM_COMMIT then inc(committedStack,info.RegionSize);
+    inc(addr,info.RegionSize);
+  end;
+  reservedStack:=addr-base;
+end;
+
+procedure TestStackReservation;
+var
+  th:IThread;
+begin
+  StartTest('Thread.Start stack reservation');
+  reservedStack:=0;
+  committedStack:=0;
+  th:=Thread.Start('StackProbe',TThreadProc(@InspectStack));
+  th.Wait(5000);
+  Check(reservedStack=1024*1024,'1 MiB reserved');
+  Check((committedStack>0) and (committedStack<reservedStack),'commit grows on demand');
+  EndTest;
+end;
+{$ENDIF}
+
 procedure TestFastThreadStart;
 const
   N=300;
-  BATCH=50; // FPC reserves 4 MB of stack per thread: keep Win32 address space clear
+  BATCH=50; // bound simultaneous workers on Win32
   TOTAL=N*2+N div 10;
 var
   th:IThread;
@@ -1377,6 +1412,7 @@ begin
     TestStartMethod;
     TestThreadTermination;
     TestThreadWaitTimeout;
+    {$IF DEFINED(FPC) AND DEFINED(MSWINDOWS)}TestStackReservation;{$ENDIF}
     TestFastThreadStart;
 
     // Thread naming tests

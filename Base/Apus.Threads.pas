@@ -1470,6 +1470,13 @@ end;
 // Internal: common thread launch logic
 function DoStartThread(const name:String8; startData:PThreadStartData;
   userParam:pointer=nil; const userTag:String8=''):IThread;
+{$IFDEF FPC}
+const
+  STACK_BYTES=1024*1024;
+  {$IFDEF MSWINDOWS}
+  RESERVE_STACK=$10000; // STACK_SIZE_PARAM_IS_A_RESERVATION, passed through by FPC
+  {$ENDIF}
+{$ENDIF}
 var
   impl:TThreadImpl;
   threadID:TThreadIdent;
@@ -1523,10 +1530,14 @@ begin
   // BeginThread returns a Windows handle on Windows and pthread_t on POSIX.
   // THandle is narrower than pthread_t on Linux, so don't assign through it.
   {$IFDEF MSWINDOWS}
-  handle:=BeginThread(@ThreadStartWrapper,startData,sysThreadID);
+  handle:=BeginThread(nil,STACK_BYTES,@ThreadStartWrapper,startData,RESERVE_STACK,sysThreadID);
   threadID:=TThreadIdent(sysThreadID);
   {$ELSE}
+  {$IF DEFINED(LINUX) AND NOT DEFINED(ANDROID)}
+  threadID:=TThreadIdent(BeginThread(nil,STACK_BYTES,@ThreadStartWrapper,startData,0,sysThreadID));
+  {$ELSE}
   threadID:=TThreadIdent(BeginThread(@ThreadStartWrapper,startData));
+  {$ENDIF}
   handle:=0; // POSIX: use pthread_join with threadID instead
   {$ENDIF}
   {$ELSE}

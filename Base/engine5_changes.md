@@ -4,6 +4,13 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## Worker stack size (2026-12-29)
+
+`Thread.Start` uses a 1 MiB stack on FPC Windows and Linux (excluding Android).
+Windows reserves the range and commits pages on demand. Move large local buffers
+to heap storage and check recursive workers before upgrading. Existing threads
+registered with the engine keep their original stacks.
+
 ## Numeric limits in Publics (2026-12-29)
 
 Use `PublishVar(@width,'Width',TVarTypeSingle).Range(4,60).Limits(2,80)`
