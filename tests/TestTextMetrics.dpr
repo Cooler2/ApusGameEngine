@@ -7,6 +7,7 @@ uses
   {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
   SysUtils,
   Apus.Core,
+  Apus.Threads,
   Apus.Types,
   Apus.Strings,
   Apus.Engine.Types,
@@ -43,6 +44,33 @@ end;
 function Same(a,b:single):boolean;
 begin
   result:=abs(a-b)<0.01;
+end;
+
+var workerFont,workerFixed:TFontHandle;
+
+procedure SelectWorkerFonts;
+begin
+  td.BeginBlock;
+  td.EndBlock;
+  workerFont:=td.GetFont('TestRaster',7,fsStrictMatch);
+  workerFixed:=td.GetFont('TestRaster',7,fsStrictMatch+fsIgnoreScale);
+  td.SetScale(1.25);
+  td.ReleaseThreadResources;
+end;
+
+procedure TestSharedScale;
+var th:IThread;
+begin
+  StartTest('Automatic scale across control and render threads');
+  td.SetScale(2);
+  th:=Thread.Start('FontSelection',TThreadProc(@SelectWorkerFonts));
+  th.Wait(3000);
+  Check(workerFont=td.GetFont('TestRaster',14,fsStrictMatch+fsIgnoreScale),'first text block uses shared scale');
+  Check(workerFixed=fonts[0],'explicit size stays fixed');
+  Check(td.GetFont('TestRaster',7,fsStrictMatch)=td.GetFont('TestRaster',8.75,fsStrictMatch+fsIgnoreScale),
+    'worker change survives worker shutdown');
+  td.SetScale(1);
+  EndTest;
 end;
 
 procedure LoadFonts;
@@ -284,6 +312,7 @@ begin
   td:=TTextDrawer.Create;
   txtIntf:=td;
   LoadFonts;
+  TestSharedScale;
   TestDefaultFont;
   TestAdvance;
   TestTabularDigits;

@@ -162,7 +162,8 @@ that is **written by the same thread that renders that window**.
 | transformation matrices (view, projection, object, MVP) | `TTransformationAPI` |
 | glyph caches, text measurement results, text vertex buffers | `Apus.Engine.TextDraw` |
 | mouse dispatch state: `underMouse`, `hooked`, `clipMouse`, cursor coordinates | `Apus.Engine.UITypes` |
-| automatic text scale for `GetFont` | `TTextDrawer.globalScale`, see section 8 |
+
+The automatic `GetFont` scale is shared across threads. See [Text and DPI](text_and_dpi.md).
 
 **The trap.** A `threadvar` works as window state only under the "written by the
 rendering thread" condition. State that application code sets from an arbitrary thread

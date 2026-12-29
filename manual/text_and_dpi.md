@@ -126,9 +126,9 @@ during scene loading and will not refresh a cached handle on a DPI change.
 For a normal application, do not call `txt.SetScale` from every scene.
 The engine's `SetupHighDPI` configures the automatic text factor and the default
 scale of UI roots during startup and when DPI changes. The automatic text
-factor belongs to the calling **thread**. Setting it in the control thread
-does not set it in a window's render thread. Use an explicit size when
-the same calculation must work in either thread.
+factor is shared by all threads. Each font selection reads it once.
+For a size already derived from a window's DPI or physical dimensions,
+pass `fsIgnoreScale` to avoid applying the factor twice.
 
 Use one of these two forms, according to who calculates the size:
 
@@ -157,7 +157,7 @@ this flag is present. The flag does not disable the canvas projection.
 | API | Where to use it | What it changes |
 |---|---|---|
 | `windowSetup.scaleForDPI` | `SetupApplication` | Whether the requested initial native window dimensions are enlarged for DPI. It is not a text-size setting |
-| `txt.SetScale(s)` | The application's `SetupHighDPI` override, if a custom automatic factor is needed | The multiplier for subsequent `GetFont` calls in this thread without `fsIgnoreScale`. It does not change existing handles or UI geometry |
+| `txt.SetScale(s)` | The application's `SetupHighDPI` override, if a custom automatic factor is needed | The multiplier for subsequent `GetFont` calls on all threads without `fsIgnoreScale`. It does not change existing handles or UI geometry |
 | `SetDefaultUIScale(fullScenes,windowedScenes)` | `SetupHighDPI` | The scale assigned to newly created fullscreen/windowed UI roots. It does not by itself update roots that already exist |
 | `ApplyDefaultUIScale(wnd)` | When applying changed UI defaults to an existing window | Calls `UI.SetScale` on that window's existing UI scenes, using those defaults. The engine calls it after the DPI-change hook |
 | `panel.SetScale(s)` or `scene.UI.SetScale(s)` | During UI construction, or in a callback running in the owning window | The scale of that UI subtree. Descendant widgets lay out and select style fonts using the changed scale |
@@ -195,7 +195,7 @@ end;
 
 Here `game.screenScale` is the engine's default DPI factor: for example, 1 at
 96 DPI and 2 at 192 DPI. The custom factor becomes 1.25 or 2.5 respectively.
-New UI roots and automatic font requests on the calling thread use that factor.
+New UI roots and automatic font requests on all threads use that factor.
 For an explicit font that should follow the same preference, use
 `txt.GetFont('Heading',14*scale,fsIgnoreScale)` with the same calculation of `scale`.
 Treat `game.screenScale` as an input; do not assign your preference into it.
@@ -373,9 +373,8 @@ those inputs too. This helper deliberately assumes they are constant.
 - **Expecting `Load` or `InitGfx` to run on each DPI change.** They do not.
   Use `SelectFonts` for application fonts, obtain a handle during drawing,
   or explicitly update the scene's own cache when its inputs change.
-- **Changing a scale from the wrong thread.** Draw and apply window-local
-  rendering changes in the owning window. An arbitrary worker must not write
-  its own thread-local text state expecting the window thread to see it.
+- **Using application scale for a single window.** `SetScale` affects every
+  window. Select an explicit size with `fsIgnoreScale` for window-local zoom.
 - **Sharing one size-dependent field across windows.** Keep separate handles
   when the windows need different sizes. The last window to update a global
   handle must not resize the other window's captions.

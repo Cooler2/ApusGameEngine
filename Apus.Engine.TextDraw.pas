@@ -55,11 +55,14 @@ interface
     // Buffer for alternate text rendering
     textBufferBitmap:pointer;
     textBufferPitch:integer;
-    globalScale:single;
     threadStateReady:boolean;
     pixelRatioOverride:single; // >0: used by PixelRatio instead of the render target ratio
     pixelK:single; // >0 while WritePixels lays the text out in real pixels (see WriteW)
 
+   private
+    class var scaleBits:integer;
+   public
+    class function GlobalScale:single; static;
    constructor Create;
    destructor Destroy; override;
    procedure ReleaseThreadResources;
@@ -331,7 +334,6 @@ procedure TTextDrawer.EnsureThreadState;
   pw:^word;
  begin
   if threadStateReady then exit;
-  globalScale:=1.0;
   if not Assigned(textLinkStyleProc) then
    textLinkStyleProc:=DefaultTextLinkStyle;
   textCache:=nil;
@@ -448,24 +450,35 @@ function TTextDrawer.LinkRect: TRect;
   result:=curTextLinkRect;
  end;
 
-procedure TTextDrawer.SetScale(scale:single);
+// One application scale for font selection. Buffer initialization and
+// shutdown in an individual window must never reset another window's scale.
+class function TTextDrawer.GlobalScale:single;
+ var bitsValue:integer;
  begin
-  if globalScale=0 then globalScale:=1.0;
-  globalScale:=scale;
+  bitsValue:=Atomic.Load(scaleBits);
+  Move(bitsValue,result,SizeOf(result));
+  if result=0 then result:=1;
+ end;
+
+procedure TTextDrawer.SetScale(scale:single);
+ var bitsValue:integer;
+ begin
+  Move(scale,bitsValue,SizeOf(scale));
+  Atomic.Exchange(scaleBits,bitsValue);
  end;
 
 function TTextDrawer.GetFont(name:string;size:single;flags:cardinal=0;effects:byte=0):cardinal;
  var
   i,best,rate,bestRate,matchRate:integer;
-  realsize,scale:single;
+  realsize,scale,factor:single;
  begin
-  if globalScale=0 then globalScale:=1.0;
+  factor:=1;
+  if not Bits.HasAll(flags,fsIgnoreScale) then factor:=GlobalScale;
   best:=-1; bestRate:=0;
-  realsize:=size;
+  realsize:=size*factor;
   matchRate:=800;
   name:=LowerCase {TODO: use st.ToLower}(name);
   if Bits.HasAll(flags,fsStrictMatch) then matchRate:=10000;
-  if (globalScale<>1) and not Bits.HasAll(flags,fsIgnoreScale) then realSize:=realSize*globalScale;
   // Browse
   for i:=0 to high(fonts) do
    if fonts[i]<>nil then begin
@@ -510,7 +523,7 @@ function TTextDrawer.GetFont(name:string;size:single;flags:cardinal=0;effects:by
     if realsize<=0 then begin
      Log.Warn('GetFont("%s",0): a vector font has no native size, using %d',
        [name,DEFAULT_UI_FONT_SIZE]);
-     realSize:=DEFAULT_UI_FONT_SIZE*globalScale;
+     realSize:=DEFAULT_UI_FONT_SIZE*factor;
     end;
     // drawn at FreeType size 20*scale = realSize*4/3 points (see ITextDrawer.GetFont)
     EncodeScale(LimitVectorScale(TFreeTypeFont(fonts[best]),realSize/15),result);
