@@ -466,6 +466,40 @@ begin
 end;
 
 // B-48: incoming message length limit
+// A real peer receives retransmissions but never acknowledges them.
+procedure TestSilentPeer;
+var
+  con:TQueueConnection;
+  buf:array[0..1499] of byte;
+  deadline:int64;
+  payload:integer;
+begin
+  StartTest('UdpTransport unacknowledged packet');
+  netPort:=20000+Random(20000);
+  peerPort:=netPort+1;
+  tagBroken:=0;
+  SetEventHandler('NET\Conn\ConnectionBroken',OnBroken);
+  peer:=TPeerSocket.Create(peerPort);
+  NetInit(netPort);
+  con:=nil;
+  try
+    Check(AcceptPeer(con,$6789012)<>0,'silent peer connected');
+    payload:=42;
+    con.SendData(@payload,SizeOf(payload));
+    Check(PeerWait(CMD_DATA,buf)>8,'initial data');
+    Check(PeerWait(CMD_DATA,buf)>8,'retry without ACK');
+    deadline:=Time.Ticks+35000; // transport deadline is 30 s
+    while (tagBroken=0) and (Time.Ticks<deadline) do Time.Sleep(10);
+    Check((tagBroken=TTag(UIntPtr(con))) and not con.connected,'silent peer broke the right connection');
+  finally
+    con.Free;
+    NetDone;
+    FreeAndNil(peer);
+    RemoveEventHandler(OnBroken);
+  end;
+  EndTest;
+end;
+
 procedure TestMessageLimit;
 const
   LIMIT=3000;
@@ -692,6 +726,7 @@ begin
   TestLargeMessageSplitsPackets;
   TestReceivePath;
   TestMessageLimit;
+  TestSilentPeer;
   writeln;
   if testsFailed=0 then
     writeln('All tests passed ('+IntToStr(testsTotal)+')')
