@@ -20,6 +20,8 @@ type
  end;
  TTestScene=class(TGameScene)
   frame:integer;
+  sharedTestDone:boolean;
+  function Process:boolean;override;
   procedure Render;override;
   function GetArea:TRect;override;
  end;
@@ -247,6 +249,22 @@ begin
    FreeImage(other);
    Check(DrawnByShader(SHOW_STAGE3,dummy)=GREEN,'pending request survives invalidation');
    Check(cached.checks=1,'switch never reuses a binding from the previous epoch');
+
+   other:=SolidTexture(RED,'unitsLate');
+   shader.UseTexture(cached,2);
+   DrawnNow(dummy);
+   Check(cached.checks=2,'probe bound again');
+   shader.UseTexture(nil,3);
+   shader.UseTexture(pending,3);
+   shader.UseCustom(unitShader);
+   try
+    shader.SetUniform('show',SHOW_STAGE3);
+    FreeImage(other);
+    Check(DrawnNow(dummy)=GREEN,'pending request survives release after activation');
+    Check(cached.checks=2,'activation never turns a cache entry into a request');
+   finally
+    shader.Reset;
+   end;
   finally
    shader.UseTexture(nil,2);
    shader.UseTexture(nil,3);
@@ -476,6 +494,87 @@ procedure TestClosing;
   end;
   EndTest;
  end;
+
+var
+ sharedTex:TTexture;
+ activated,released,finished:TLightweightEvent;
+ readerError:string;
+ sampled:cardinal;
+
+procedure ReadSharedTexture(param:pointer);
+var
+ target,dummy,pending:TTexture;
+ program3:TShader;
+begin
+ try
+  try
+   target:=AllocImage(RT_SIZE,RT_SIZE,pfRenderTargetAlpha,aiTexture+aiRenderTarget+aiClampUV,'ReaderTarget');
+   dummy:=SolidTexture(BLUE,'ReaderDummy');
+   pending:=SolidTexture(GREEN,'ReaderPending');
+   program3:=shader.Build(VERTEX_SRC,FRAGMENT_SRC);
+   try
+    gfx.BeginPaint(target);
+    try
+     shader.UseTexture(sharedTex,2);
+     DrawnNow(dummy);
+     shader.UseTexture(pending,3);
+     shader.UseCustom(program3);
+     shader.SetUniform('show',SHOW_STAGE3);
+     // No more uses of sharedTex. Release it between activation and draw.
+     activated.SetEvent;
+     if not released.WaitFor(5000) then raise Exception.Create('release timeout');
+     sampled:=DrawnNow(dummy);
+    finally
+     shader.Reset;
+     shader.UseTexture(nil,2);
+     shader.UseTexture(nil,3);
+     gfx.EndPaint;
+    end;
+   finally
+    program3.Free;
+    FreeImage(pending);FreeImage(dummy);FreeImage(target);
+   end;
+  except on e:Exception do readerError:=e.Message;end;
+ finally
+  finished.SetEvent;
+ end;
+end;
+
+procedure TestSharedTexture;
+var wnd:TWindow;
+begin
+ StartTest('Another window releases a cached texture after shader activation');
+ activated.Init;released.Init;finished.Init;
+ wnd:=game.AddWindow('Reader',240,160,'TextureReader');
+ try
+  img:=TBitmapImage.Create(RT_SIZE,RT_SIZE,ipfARGB);
+  sharedTex:=SolidTexture(RED,'SharedTexture');
+  glFinish;
+  if not wnd.QueueCall(@ReadSharedTexture,nil) then raise Exception.Create('reader queue closed');
+  if not activated.WaitFor(5000) then raise Exception.Create('activation timeout');
+  FreeImage(sharedTex);
+  released.SetEvent;
+  if not finished.WaitFor(5000) then raise Exception.Create('reader timeout');
+  Check(readerError='','reader completed '+readerError);
+  Check(sampled=GREEN,'pending texture sampled after foreign release');
+ finally
+  released.SetEvent;
+  game.RemoveWindow(wnd);
+  FreeImage(sharedTex);
+  img.Free;
+ end;
+ EndTest;
+end;
+
+function TTestScene.Process:boolean;
+begin
+ result:=inherited;
+ if sharedTestDone or (frame<1) then exit;
+ sharedTestDone:=true;
+ try
+  TestSharedTexture;
+ except on e:Exception do begin writeln('EXCEPTION: ',e.Message,' ',readerError);inc(testsFailed);end;end;
+end;
 
 procedure TTestApp.SetupApplication;
 begin

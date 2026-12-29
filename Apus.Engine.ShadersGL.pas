@@ -224,6 +224,8 @@ type
     active:boolean;
     mode:TTexMode;
     textures:array[0..TEX_UNIT_SCRATCH-1] of TTexture;
+    pending:cardinal;
+    epoch:integer;
     customShader:TGLShader;
     uniforms:Strings8;
     meshPBR:boolean;
@@ -1678,7 +1680,9 @@ procedure TGLShadersAPI.BeginDebugDraw;
  begin
   EnsureThreadState;
   if debugState.active then raise EError.Create('DebugDraw sessions cannot be nested');
-  CheckTextureEpoch; // EndDebugDraw will request every saved binding again
+  CheckTextureEpoch;
+  debugState.pending:=curTexChanged;
+  debugState.epoch:=texEpoch;
   debugState.active:=true;
   debugState.mode:=curTexMode;
   Move(curTextures,debugState.textures,SizeOf(curTextures));
@@ -1705,7 +1709,10 @@ procedure TGLShadersAPI.EndDebugDraw;
   debugState.active:=false;
   curTexMode:=debugState.mode;
   Move(debugState.textures,curTextures,SizeOf(curTextures));
-  curTexChanged:=High(cardinal);
+  // Debug primitives use no textures. Only replay explicit requests.
+  curTexChanged:=debugState.pending;
+  texEpoch:=debugState.epoch;
+  CheckTextureEpoch;
   isCustom:=debugState.customShader<>nil;
   if isCustom then ActivateShader(debugState.customShader);
   custUniforms:=debugState.uniforms;
@@ -2303,7 +2310,7 @@ procedure TGLShadersAPI.ApplyShaderState(shaderChanged:boolean);
 
 procedure TGLShadersAPI.ActivateShader(shader:TShader);
  var
-  stage:integer;
+  stage,loc:integer;
   glShader:TGLShader;
  begin
   glShader:=shader as TGLShader;
@@ -2311,11 +2318,15 @@ procedure TGLShadersAPI.ActivateShader(shader:TShader);
   activeShader:=glShader;
   if window<>nil then inc(window.stats.shaderChanges);
   glUseProgram(activeShader.handle);
-  // Drop stale pointers before marking cached bindings as new requests.
+  // GL keeps texture bindings across program changes. Only the sampler
+  // belongs to the program. Never queue a cached pointer for a later draw:
+  // another window may release it immediately after the epoch check.
   CheckTextureEpoch;
   for stage:=0 to high(curTextures) do
-   if curTextures[stage]<>nil then
-    Bits.SetBit(curTexChanged,stage);
+   if (curTextures[stage]<>nil) and not Bits.Get(curTexChanged,stage) then begin
+    loc:=SamplerLocation(stage);
+    if loc>=0 then glUniform1i(loc,stage);
+   end;
  end;
 
 end.
