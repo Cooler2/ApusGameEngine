@@ -262,7 +262,7 @@ begin
     labelView.caption:='Justified label text';
     labelView.align:=taJustify;
     labelView.style.Assign('font:Default; font-size:12; text-glow-blur:3;');
-    labelView.size.x:=txt.Width(txt.GetFont('Default',12),labelView.caption)+8;
+    labelView.size.x:=txt.Width(labelView.StyleFont,labelView.caption)+8;
     first:=Capture(labelView,true);
     expected:=Capture(labelView,false);
     Check(EqualPixels(first,expected),'justified label fallback differs from the base drawer');
