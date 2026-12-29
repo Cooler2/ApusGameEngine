@@ -144,6 +144,7 @@ interface
    hint:String8;      // meaning and consequences of a change
    units:String8;     // shown next to the value: 'm', 'texels'
    minValue,maxValue:single; // slider range; minValue>=maxValue - no range (edit box)
+   lowerLimit,upperLimit:double; // inclusive write limits when lowerLimit<upperLimit
    step:single;       // Linear: value step, 0 - none; Log/Cubic: unused (3 significant digits)
    scale:TVarScale;
    flags:TVarInfoFlags;
@@ -159,6 +160,8 @@ interface
    function Caption(const st:String8):TVarRef;
    function Hint(const st:String8):TVarRef;
    function Units(const st:String8):TVarRef;
+   // Reject out-of-range numeric writes from the console and tuner, independently of Range.
+   function Limits(low,high:double):TVarRef;
    // Linear slider range
    function Range(minValue,maxValue:single;step:single=0):TVarRef;
    // Logarithmic slider range; 0<minValue<maxValue
@@ -1130,6 +1133,22 @@ begin
  result:=self;
 end;
 
+function TVarRef.Limits(low,high:double):TVarRef;
+var
+ info:PVarInfo;
+begin
+ if not (low<high) then raise EWarning.Create('Invalid limits for '+name);
+ crSection.Enter;
+ try
+  info:=EditInfo(name);
+  info.lowerLimit:=low;
+  info.upperLimit:=high;
+ finally
+  crSection.Leave;
+ end;
+ result:=self;
+end;
+
 function TVarRef.Range(minValue,maxValue:single;step:single):TVarRef;
 begin
  ASSERT(minValue<maxValue,'Range of '+name);
@@ -1227,8 +1246,30 @@ procedure SetPublicValue(variable:pointer;varClass:TVarClass;const value:String8
 var
  i,j:integer;
  flag:PBoolean;
+ number:double;
 begin
  ASSERT((variable<>nil) and (varClass<>nil));
+ // Pointer writes can target aliases. Check all applicable limits before
+ // calling a setter so a rejected edit cannot change the value or dirty flag.
+ crSection.Enter;
+ try
+  for i:=0 to high(publicVars) do begin
+   if publicVars[i].addr<>variable then continue;
+   j:=FindInfo(publicVars[i].lowname);
+   if j<0 then continue;
+   with varInfos[j] do begin
+    if lowerLimit>=upperLimit then continue;
+    if varClass.InheritsFrom(TVarTypeSingle) then number:=Conv.ToFloat(value)
+    else if varClass.InheritsFrom(TVarTypeInteger) then number:=Conv.ToInt(value)
+    else if varClass.InheritsFrom(TVarTypeCardinal) then number:=StrToInt64(string(value))
+    else raise EWarning.Create('Numeric limits require a number');
+    if not ((number>=lowerLimit) and (number<=upperLimit)) then
+     raise EWarning.Create('Expected '+FloatToStr(lowerLimit)+' .. '+FloatToStr(upperLimit));
+   end;
+  end;
+ finally
+  crSection.Leave;
+ end;
  varClass.SetValue(variable,value); // raises on a bad value: the flag stays as is
  // changed flags of the described publications at this address
  crSection.Enter;

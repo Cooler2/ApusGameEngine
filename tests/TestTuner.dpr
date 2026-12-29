@@ -105,7 +105,7 @@ function Header(const caption:String8):TUIButton;
 
 procedure Publish;
  begin
-  PublishVar(@tInt,'TunerInt',TVarTypeInteger).Group('Test/Int').Caption('Integer').Range(0,10);
+  PublishVar(@tInt,'TunerInt',TVarTypeInteger).Group('Test/Int').Caption('Integer').Range(0,10).Limits(-2,12);
   PublishVar(@tSingle,'TunerSingle',TVarTypeSingle).Group('Test').Range(0,1).Units('m').Changed(@singleChanged);
   PublishVar(@tBool,'TunerBool',TVarTypeBool).Group('Test');
   PublishVar(@tMode,'TunerMode',TVarTypeMode).Group('Test');
@@ -243,6 +243,11 @@ procedure TestWrites;
   r.slider.onChange(r.slider);
   Check(tInt=8,'written on release');
 
+  r.edit.text:='13';
+  r.edit.onEnter;
+  Check((tInt=8) and (tuner.StatusText<>''),'exact edit respects limits');
+  Check(r.Apply('12') and (tInt=12),'limits allow values beyond slider range');
+  r.Apply('8');
   r.edit.text:='abc';
   r.edit.onEnter;
   Check((tInt=8) and (tuner.StatusText<>''),'a bad number keeps the value and shows why: '+tuner.StatusText);
@@ -433,7 +438,11 @@ procedure TestDebugSceneFocus;
   wnd.surface.canvasSize:=Types.Size(800,600);
   debug:=TDebugScene.Create;
   try
+   debug.UI.Resize(627,364.5);
+   debug.tuner.Resize(360,360);
+   debug.tuner.SetPos(617,10,pivotTopRight);
    debug.ShowTool(TDebugTool.Tuner);
+   Check(debug.tuner.GetRectInParentSpace.y2<=364.5,'tuner fits at 1254x729 and 2x');
    Check((FocusedElement=nil) and not debug.AcceptsKeyboardInput,'opening the tuner leaves keyboard input to the game');
    search:=Child(debug.tuner,'TunerWnd\Search');
    ClickElement(search);

@@ -668,13 +668,21 @@ begin
  cw:=ui.clientWidth;
  ch:=ui.clientHeight;
  r:=w.GetRectInParentSpace; // the tuner has the top-right pivot: not position
+ if w=tuner then begin
+  // Keep the user's size and position where possible, including the margin
+  // below the top-right pivot on a small high-DPI canvas.
+  w.Resize(Clamp(w.size.x,w.minW,Max(w.minW,cw-20)),
+           Clamp(w.size.y,w.minH,Max(w.minH,ch-20)));
+  w.SetPos(Clamp(r.x2,w.size.x,Max(w.size.x,cw)),
+           Clamp(r.y1,0,Max(0.0,ch-w.size.y)),pivotTopRight);
+  exit;
+ end;
  if (r.x1<0) or (r.y1<0) or
     (r.x1>cw-40) or (r.y1>ch-40) or
     (w.size.x<w.minW) or (w.size.y<w.minH) or
     (w.size.x>cw) or (w.size.y>ch) then begin
   w.Resize(defW,defH);
-  if w=tuner then w.SetPos(cw-10,10,pivotTopRight)
-   else w.SetPos(10,10,pivotTopLeft);
+  w.SetPos(10,10,pivotTopLeft);
  end;
 end;
 

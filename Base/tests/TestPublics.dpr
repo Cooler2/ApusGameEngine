@@ -74,7 +74,7 @@ begin
   StartTest('Description at publication');
   PublishVar(@vWidth,'ShadowNearWidth',TVarTypeSingle)
     .Group('Render/Shadows').Caption('Near cascade width').Units('m')
-    .Hint('Width of the near cascade').Range(4,80,0.5);
+    .Hint('Width of the near cascade').Range(4,80,0.5).Limits(2,80);
   Check(GetVarInfo('shadownearwidth',info),'found case-insensitively');
   Check(info.name='ShadowNearWidth','original name');
   Check(info.group='Render/Shadows','group');
@@ -131,6 +131,14 @@ begin
   PublishVar(@vBool,'BoolVar',TVarTypeBool).Changed(@boolDirty);
   PublishVar(@vPlain,'PlainVar',TVarTypeSingle);
   dirty:=false; boolDirty:=false;
+  dirty:=false;
+  vWidth:=10;
+  try
+    SetPublicValue('ShadowNearWidth','100');
+    Check(false,'above upper limit');
+  except
+    on e:EWarning do Check((vWidth=10) and not dirty,'refused without a write');
+  end;
   SetPublicValue('ShadowNearWidth','14');
   Check(vWidth=14,'value written');
   Check(dirty,'flag set');
