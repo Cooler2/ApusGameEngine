@@ -262,10 +262,14 @@ begin
 end;
  end;
 
+// Only the two-step conversion uses this scratch space. The pixel
+// converters are synchronous and never call back into ConvertLine.
+threadvar
+  conversionPixels:array[0..2047] of cardinal;
+
 procedure ConvertLine(var sour,dest;sourformat,destformat:TImagePixelFormat;count:integer;
                 palette:pointer=nil;palformat:ImagePaletteFormat=palNone);
  var
-  buf:array[0..2047] of cardinal;
   sp,dp:PByte;
   n:integer;
 begin
@@ -345,21 +349,21 @@ end;
     end;
    end else begin
     case sourformat of
-     ipf555:PixelsFrom15(sp^,buf,n);
-     ipf1555:PixelsFrom15A(sp^,buf,n);
-     ipf565:PixelsFrom16(sp^,buf,n);
-     ipf4444:PixelsFrom12(sp^,buf,n);
-     ipfRGB:PixelsFrom24(sp^,buf,n);
+     ipf555:PixelsFrom15(sp^,conversionPixels,n);
+     ipf1555:PixelsFrom15A(sp^,conversionPixels,n);
+     ipf565:PixelsFrom16(sp^,conversionPixels,n);
+     ipf4444:PixelsFrom12(sp^,conversionPixels,n);
+     ipfRGB:PixelsFrom24(sp^,conversionPixels,n);
      ipf8Bit:if PalFormat=palRGB then
-       PixelsFrom8P24(sp^,buf,palette^,n) else
-       PixelsFrom8P(sp^,buf,palette^,n);
+       PixelsFrom8P24(sp^,conversionPixels,palette^,n) else
+       PixelsFrom8P(sp^,conversionPixels,palette^,n);
     end;
     case destformat of
-     ipf555:PixelsTo15(buf,dp^,n);
-     ipf1555:PixelsTo15A(buf,dp^,n);
-     ipf565:PixelsTo16(buf,dp^,n);
-     ipf4444:PixelsTo12(buf,dp^,n);
-     ipfRGB:PixelsTo24(buf,dp^,n);
+     ipf555:PixelsTo15(conversionPixels,dp^,n);
+     ipf1555:PixelsTo15A(conversionPixels,dp^,n);
+     ipf565:PixelsTo16(conversionPixels,dp^,n);
+     ipf4444:PixelsTo12(conversionPixels,dp^,n);
+     ipfRGB:PixelsTo24(conversionPixels,dp^,n);
     end;
    end;
    if count<=2048 then exit;

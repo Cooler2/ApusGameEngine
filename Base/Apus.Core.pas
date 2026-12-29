@@ -917,17 +917,17 @@ end;
 function DetectDebugger:boolean;
 var
   h:longint;
-  buf:array[0..4095] of AnsiChar;
   n,i:integer;
   st:AnsiString;
 begin
   result:=false;
+  SetLength(st,4096);
   h:=FpOpen('/proc/self/status',O_RDONLY);
   if h<0 then exit;
-  n:=FpRead(h,buf,sizeof(buf));
+  n:=FpRead(h,st[1],length(st));
   FpClose(h);
   if n<=0 then exit;
-  SetString(st,PAnsiChar(@buf[0]),n);
+  SetLength(st,n);
   i:=Pos('TracerPid:',st);
   if i=0 then exit;
   inc(i,length('TracerPid:'));

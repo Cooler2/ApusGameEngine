@@ -94,6 +94,25 @@ begin
 end;
 
 // CheckImageFormat must report the format LoadPNG will produce, not the stored one
+procedure TestLongConversion;
+var
+  src,dst:array of word;
+  ok:boolean;
+  i:integer;
+begin
+  StartTest('Two-step pixel conversion across chunk boundaries');
+  SetLength(src,4097);
+  SetLength(dst,length(src));
+  for i:=0 to high(src) do
+    if odd(i) then src[i]:=$001F else src[i]:=$F800;
+  ConvertLine(src[0],dst[0],ipf565,ipf555,length(src));
+  ok:=true;
+  for i:=0 to high(src) do
+    if (odd(i) and (dst[i]<>$001F)) or (not odd(i) and (dst[i]<>$7C00)) then ok:=false;
+  Check(ok,'all chunks including the final pixel');
+  EndTest;
+end;
+
 procedure TestPNGHeader;
 begin
   StartTest('PNG header');
@@ -531,6 +550,7 @@ begin
 
     TestRegionQueries;
     TestPixelAccess;
+    TestLongConversion;
     TestPNGHeader;
     TestPNGGrayDecode;
     TestPNGSave;

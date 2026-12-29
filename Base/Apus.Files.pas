@@ -723,18 +723,19 @@ end;
 class function Files.CopyFile(const sour,dest:String8):boolean;
 var
   src,dst:TFileHandle;
-  buf:array[0..65535] of byte; // 64KB buffer
+  buf:ByteArray;
   n:integer;
 begin
   result:=true;
   try
+    SetLength(buf,64*1024);
     src:=fileSystem.OpenRead(sour);
     try
       dst:=fileSystem.OpenNew(dest);
       try
         repeat
-          n:=fileSystem.Read(src,@buf[0],sizeof(buf));
-          if (n<0) or (n>sizeof(buf)) then exit(false);
+          n:=fileSystem.Read(src,@buf[0],length(buf));
+          if (n<0) or (n>length(buf)) then exit(false);
           WriteExact(dst,@buf[0],n);
         until n=0;
       finally
@@ -1172,8 +1173,9 @@ end;
 function CurrentDir:String8;
 {$IFDEF FPC}
 var
-  buf:array[0..4095] of AnsiChar;
+  buf:array of AnsiChar;
 begin
+  SetLength(buf,4096);
   if fpgetcwd(@buf[0],length(buf))=nil then raise EError.Create('Cannot get the current folder');
   result:=String8(PAnsiChar(@buf[0])); // the bytes as they are: no code page conversion
 end;

@@ -160,6 +160,7 @@ end;
 // Writing a file must leave nothing of what was there before
 procedure TestOverwrite;
 var
+  large:String8;
   f:TFileHandle;
   b:byte;
 begin
@@ -179,6 +180,11 @@ begin
   Files.Save(TestDir+'/ovr_dst.txt','a very long line of text',false);
   Files.CopyFile(TestDir+'/ovr_src.txt',TestDir+'/ovr_dst.txt');
   Check(Files.LoadAsString(TestDir+'/ovr_dst.txt')='tiny','CopyFile truncates');
+
+  large:=String8(StringOfChar('x',65536))+'tail';
+  Files.Save(TestDir+'/ovr_src.txt',large,false);
+  Check(Files.CopyFile(TestDir+'/ovr_src.txt',TestDir+'/ovr_dst.txt') and
+    (Files.LoadAsString(TestDir+'/ovr_dst.txt')=large),'CopyFile preserves a partial final block');
 
   // OpenNew discards the old content
   Files.Save(TestDir+'/ovr3.txt','a very long line of text',false);
