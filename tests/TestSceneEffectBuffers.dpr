@@ -258,7 +258,7 @@ procedure TestBlur;
 var
   fx:TBlurEffect;
   image:TBitmapImage;
-  x,y,spread:integer;
+  x,y,spread,draws:integer;
 
   function Sample(px,py:integer):cardinal;
   var
@@ -308,6 +308,23 @@ begin
     fx:=TBlurEffect.Create(firstScene,0.09,0,0,$808080);
     Capture;
     Check((Sample(x+2,y div 2) and $FF)<spread,'lower strength did not narrow the edge');
+
+    // Select the same two-pixel backdrop on every monitor. The pattern
+    // itself takes one draw and the filter must take exactly two more.
+    firstScene.effect:=nil;
+    FreeAndNil(fx);
+    fx:=TBlurEffect.Create(firstScene,sqr(48/window.surface.dpi),0,0,$808080);
+    draws:=window.stats.drawCalls;
+    Capture;
+    Check(window.stats.drawCalls-draws=3,'backdrop blur did not use two passes');
+    Check(SameColor(Sample(0,0),$FFFFFFFF) and SameColor(Sample(x,y+y div 2),$FF000000),
+      'backdrop changed the flat colors or flipped the scene');
+    spread:=Sample(x+2,y div 2) and $FF;
+    Check((spread>45) and (spread<85),'unexpected two-pixel backdrop radius');
+    Check(abs(spread-integer(Sample(x div 2,y+2) and $FF))<10,
+      'horizontal and vertical backdrop spread differ');
+    Check(abs(integer(Sample(x-1,y div 2) and $FF)-integer(Sample(x,y div 2) and $FF))<40,
+      'backdrop left a sharp contour');
 
     firstScene.effect:=nil;
     FreeAndNil(fx);

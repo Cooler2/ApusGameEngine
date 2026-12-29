@@ -126,6 +126,7 @@ type
   levels:array[0..6] of TTexture; // full capture, then successive half sizes
   dontPlay:boolean;
   procedure Composite(phase:single);
+  procedure BlurBackdrop(wnd:TWindow;radius:single);
  end;
  {$ENDIF}
 
@@ -162,8 +163,8 @@ procedure EnsureSceneBuffer(var buf:TTexture;wnd:TWindow;flags:cardinal;const na
 var
  w,h:integer;
 begin
- w:=Max(1,wnd.surface.renderSize.cx div divider);
- h:=Max(1,wnd.surface.renderSize.cy div divider);
+ w:=Max(1,(wnd.surface.renderSize.cx+divider-1) div divider);
+ h:=Max(1,(wnd.surface.renderSize.cy+divider-1) div divider);
  if (buf<>nil) and (buf.width=w) and (buf.height=h) then exit;
  if buf<>nil then FreeImage(buf);
  buf:=AllocImage(w,h,pfRenderTarget,flags,'_'+name);
@@ -901,6 +902,71 @@ begin
  EnsureSceneBuffer(levels[0],OwnerWindow(target),flags,'BlurBuf');
 end;
 
+// Small neutral backdrop blur. Combine horizontal filtering with a 2:1
+// reduction, then reconstruct the full image in the vertical pass. RGB
+// stores the interpolation between the two kernels and alpha fades from
+// the unfiltered scene for radii below one pixel.
+//
+// Gaussian taps are paired for bilinear sampling. For each adjacent pair
+// at i,i+1 use weight a+b and offset i+b/(a+b). The two kernels target
+// sigma 1.65 and 3.65 px. X uses half-integer centers +/-0.5 through
+// +/-5.5 or +/-9.5 (sigma 1.40 or 3.56). Y uses the reduced grid at
+// i-0.25, i=-1..2 or -3..4 (sigma 0.70 or 1.84). Normalize each kernel.
+const
+ BACKDROP_X=
+  'vec3 groupX(vec2 uv, vec2 stepUV, float x) {'#10+
+  ' vec2 a=stepUV*vec2(x,0.75), b=vec2(a.x,-a.y);'#10+
+  ' return texture(tex0,uv+a).rgb + texture(tex0,uv-a).rgb +'#10+
+  '        texture(tex0,uv+b).rgb + texture(tex0,uv-b).rgb;'#10+
+  '}'#0+
+  'vec2 d=1.0/vec2(textureSize(tex0,0));'#10+
+  'float t=vColor.r;'#10+
+  'vec3 c=groupX(vTexCoord,d,mix(0.875904,0.980284,t))*mix(0.213601,0.107271,t);'#10+
+  'c+=groupX(vTexCoord,d,mix(2.679327,2.941097,t))*mix(0.035495,0.078724,t);'#10+
+  'c+=groupX(vTexCoord,d,mix(4.573451,4.902630,t))*mix(0.000904,0.042397,t);'#10+
+  'c+=t*(groupX(vTexCoord,d,6.865324)*0.016752 + groupX(vTexCoord,d,8.829568)*0.004856);'#10+
+  'fragColor=vec4(c,1.0);';
+ // The two output rows per texel lie at +/-0.25 of its height. Mirror
+ // the same four pairs about the nearest row center for the two phases.
+ BACKDROP_Y=
+  'vec2 size=vec2(textureSize(tex0,0));'#10+
+  'vec2 p=vTexCoord*vec2(textureSize(tex1,0))*0.5;'#10+
+  'vec2 uv=p/size;'#10+
+  'vec2 d=vec2(0.0,(fract(p.y)<0.5 ? -1.0 : 1.0)/size.y);'#10+
+  'float t=vColor.r;'#10+
+  'vec3 c=texture(tex0,uv-d*mix(0.429327,0.694844,t)).rgb*mix(0.652107,0.398606,t);'#10+
+  'c+=texture(tex0,uv+d*mix(0.823451,1.158732,t)).rgb*mix(0.347893,0.347620,t);'#10+
+  'c+=t*(texture(tex0,uv-d*2.557408).rgb*0.152683 + texture(tex0,uv+d*3.026889).rgb*0.101091);'#10+
+  'if(vColor.a<1.0) c=mix(textureLod(tex1,vTexCoord,0.0).rgb,c,vColor.a);'#10+
+  'fragColor=vec4(c,1.0);';
+
+procedure TBlurEffect.BlurBackdrop(wnd:TWindow;radius:single);
+var
+ full,half:TTexture;
+ params:cardinal;
+ u,v:single;
+begin
+ EnsureSceneBuffer(levels[1],wnd,BLUR_FLAGS,'BlurLevel1',2);
+ full:=levels[0];
+ half:=levels[1];
+ params:=cardinal(round(255*Min(1.0,radius))) shl 24 or
+   cardinal(round(255*Max(0.0,radius-1)))*$010101;
+ u:=2*half.width/full.width;
+ v:=2*half.height/full.height;
+ gfx.BeginPaint(half);
+ try
+  gfx.target.BlendMode(blMove);
+  shader.UseCustomized(BACKDROP_X);
+  draw.TexturedRect(0,0,half.width-1,half.height-1,full,0,0,u,0,u,v,params);
+ finally
+  gfx.EndPaint;
+ end;
+ gfx.target.BlendMode(blMove);
+ shader.UseCustomized(BACKDROP_Y,2);
+ shader.UseTexture(full,1);
+ DrawSceneBuffer(half,wnd,params);
+end;
+
 procedure TBlurEffect.Composite(phase:single);
 var
  wnd:TWindow;
@@ -908,27 +974,55 @@ var
  i,n:integer;
  tint:boolean;
 
- procedure Filter(src:TTexture;w,h:integer;offset:cardinal;alpha:single);
+ procedure Filter(src,dst:TTexture;offset:cardinal;alpha:single);
+ var
+  w,h:integer;
+  u,v:single;
  begin
+  // Round the reduced dimensions up, sample on an exact 2:1 grid and
+  // crop on return. Stretching odd sizes makes moving lines flicker.
+  if dst=nil then begin
+   w:=wnd.canvasWidth;
+   h:=wnd.canvasHeight;
+   dst:=levels[0]; // window surface in physical pixels
+  end else begin
+   w:=dst.width;
+   h:=dst.height;
+  end;
+  u:=1;
+  v:=1;
+  if offset=BLUR_DOWN then begin
+   u:=2*dst.width/src.width;
+   v:=2*dst.height/src.height;
+  end else if offset=BLUR_UP then begin
+   u:=dst.width/(2*src.width);
+   v:=dst.height/(2*src.height);
+  end;
   if alpha<1 then gfx.target.BlendMode(blAlpha)
    else gfx.target.BlendMode(blMove);
-  draw.TexturedRect(0,0,w-1,h-1,src,0,0,1,0,1,1,offset or (cardinal(round(255*alpha)) shl 24));
+  draw.TexturedRect(0,0,w-1,h-1,src,0,0,u,0,u,v,offset or (cardinal(round(255*alpha)) shl 24));
  end;
 
  procedure Pass(src,dst:TTexture;offset:cardinal;alpha:single);
  begin
   gfx.target.Texture(dst);
   gfx.target.Viewport(0,0,dst.width,dst.height);
-  Filter(src,dst.width,dst.height,offset,alpha);
+  Filter(src,dst,offset,alpha);
  end;
 
 begin
  wnd:=OwnerWindow(target);
  tint:=(mainColorAdd and $FFFFFF<>0) or (mainColorMult and $FFFFFF<>$808080);
- // Level 1 covers one surface pixel of radius, then each level doubles it.
- // Blend the deepest return pass into the next finer image to interpolate
- // between radii. Keep the buffers for reuse as the animation reverses.
- radius:=BLUR_RADIUS*factor*phase*wnd.surface.dpi/96;
+ radius:=BLUR_RADIUS*factor*wnd.surface.dpi/96;
+ // Select by peak radius so the kernel stays the same throughout the fade.
+ // At one pixel the pyramid already needs just two passes and fewer taps.
+ if not tint and (radius>1) and (radius<=2) then begin
+  BlurBackdrop(wnd,radius*phase);
+  exit;
+ end;
+ // Each pyramid level doubles the radius. Blend the deepest return pass
+ // into the next finer image to interpolate between radii.
+ radius:=radius*phase;
  weight:=Min(1.0,radius);
  n:=0;
  if radius>0 then begin
@@ -946,7 +1040,7 @@ begin
   gfx.BeginPaint(levels[1]);
   try
    shader.UseCustomized(BLUR_SHADER);
-   Filter(levels[0],levels[1].width,levels[1].height,BLUR_DOWN,1);
+   Filter(levels[0],levels[1],BLUR_DOWN,1);
    for i:=2 to n do Pass(levels[i-1],levels[i],BLUR_DOWN,1);
    for i:=n downto 2 do begin
     Pass(levels[i],levels[i-1],BLUR_UP,weight);
@@ -963,8 +1057,8 @@ begin
     TShader.VectorFromColor3(mainColorMult)*(phase*255/128));
  end else shader.UseCustomized(BLUR_SHADER);
  // Only a subpixel blur needs any of the original sharp image.
- if weight<1 then Filter(levels[0],wnd.canvasWidth,wnd.canvasHeight,0,1);
- if weight>0 then Filter(levels[1],wnd.canvasWidth,wnd.canvasHeight,BLUR_UP,weight);
+ if weight<1 then Filter(levels[0],nil,0,1);
+ if weight>0 then Filter(levels[1],nil,BLUR_UP,weight);
 end;
 
 procedure TBlurEffect.DrawScene;

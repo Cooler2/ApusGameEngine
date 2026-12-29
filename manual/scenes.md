@@ -75,8 +75,14 @@ if background.effect is TBlurEffect then
   TBlurEffect(background.effect).Remove(360);
 ```
 
-The nominal radius scales with the square root of the strength and the
-window DPI. Strength zero applies only the color adjustment. Each RGB
+The peak radius in render pixels is `4 * sqrt(strength) * DPI / 96`.
+The example above gives one pixel at 96 DPI and two at 192 DPI. For an
+untinted background with a peak radius above one and up to two pixels,
+the engine combines reduction and reconstruction with the two Gaussian
+passes. Other radii and tinted scenes use the multilevel filter. The
+choice uses the peak radius so the filter stays consistent during a fade.
+
+Strength zero applies only the color adjustment. Each RGB
 channel is multiplied by its `colorMult` byte divided by 128, then increased
 by its `colorAdd` byte. The example keeps colors unchanged.
 
