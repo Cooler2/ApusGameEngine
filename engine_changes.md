@@ -6,6 +6,13 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Shared GL textures (2026-12-29)
+
+Switching shader programs keeps applied texture bindings without submitting the
+cached texture objects again. For occasional updates shared across windows use
+[the explicit publication sequence](manual/ch21_resource_system.md#passing-a-mutable-texture-between-gl-contexts).
+A partial upload now preserves outstanding CPU edits outside the updated area.
+
 ## Font scale and keyboard input (2026-12-29)
 
 `txt.SetScale` applies to subsequent `GetFont` calls on every thread. For sizes

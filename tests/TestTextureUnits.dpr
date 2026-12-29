@@ -11,7 +11,7 @@ uses
  {$IFDEF GLDESKTOP}dglOpenGL,{$ENDIF}
  {$IFDEF GLES}dglOpenGLES,{$ENDIF}
  Apus.Engine.API,Apus.Engine.Types,Apus.Engine.Resources,Apus.Engine.GameApp,
- Apus.Engine.Scene,Apus.Engine.ResManGL;
+ Apus.Engine.Scene,Apus.Engine.ResManGL,Apus.Engine.ShadersGL;
 {$I ..\Base\tests\Test.inc}
 type
  TTestApp=class(TGameApplication)
@@ -265,6 +265,20 @@ begin
    finally
     shader.Reset;
    end;
+
+   shader.UseTexture(cached,2);
+   DrawnNow(dummy);
+   Check(cached.checks=3,'probe bound before debug draw');
+   shader.UseTexture(nil,3);
+   shader.UseTexture(pending,3);
+   shadersAPI.BeginDebugDraw;
+   try
+    DrawnNow(dummy);
+   finally
+    shadersAPI.EndDebugDraw;
+   end;
+   Check(DrawnByShader(SHOW_STAGE3,dummy)=GREEN,'debug draw preserves pending binding');
+   Check(cached.checks=3,'debug draw never replays cached pointers');
   finally
    shader.UseTexture(nil,2);
    shader.UseTexture(nil,3);
@@ -497,6 +511,9 @@ procedure TestClosing;
 
 var
  sharedTex:TTexture;
+ published,consumed:array[0..3] of TLightweightEvent;
+ colors:array[0..3] of cardinal;
+ rightPixel:cardinal;
  activated,released,finished:TLightweightEvent;
  readerError:string;
  sampled:cardinal;
@@ -505,16 +522,25 @@ procedure ReadSharedTexture(param:pointer);
 var
  target,dummy,pending:TTexture;
  program3:TShader;
+ i:integer;
 begin
  try
   try
-   target:=AllocImage(RT_SIZE,RT_SIZE,pfRenderTargetAlpha,aiTexture+aiRenderTarget+aiClampUV,'ReaderTarget');
-   dummy:=SolidTexture(BLUE,'ReaderDummy');
-   pending:=SolidTexture(GREEN,'ReaderPending');
-   program3:=shader.Build(VERTEX_SRC,FRAGMENT_SRC);
+   target:=nil;dummy:=nil;pending:=nil;program3:=nil;
    try
+    target:=AllocImage(RT_SIZE,RT_SIZE,pfRenderTargetAlpha,aiTexture+aiRenderTarget+aiClampUV,'ReaderTarget');
+    dummy:=SolidTexture(BLUE,'ReaderDummy');
+    pending:=SolidTexture(GREEN,'ReaderPending');
+    program3:=shader.Build(VERTEX_SRC,FRAGMENT_SRC);
     gfx.BeginPaint(target);
     try
+     for i:=0 to high(colors) do begin
+      if not published[i].WaitFor(5000) then raise Exception.Create('publication timeout');
+      // Synchronous readback completes the draw before the next write.
+      colors[i]:=DrawnNow(sharedTex);
+      if i=high(colors) then rightPixel:=PCardinal(UIntPtr(img.ScanLine(RT_SIZE div 2))+(RT_SIZE-2)*4)^;
+      consumed[i].SetEvent;
+     end;
      shader.UseTexture(sharedTex,2);
      DrawnNow(dummy);
      shader.UseTexture(pending,3);
@@ -542,15 +568,53 @@ end;
 
 procedure TestSharedTexture;
 var wnd:TWindow;
+ data:array[0..15] of cardinal;
+ i:integer;
+ rejected:boolean;
+ procedure Publish(index:integer);
+ begin
+  PublishGLTexture(sharedTex);
+  published[index].SetEvent;
+  if not consumed[index].WaitFor(5000) then raise Exception.Create('readback timeout');
+ end;
+ procedure FillLocked(color:cardinal);
+ var j:integer;
+ begin
+  sharedTex.Lock(0,lmWriteOnly);
+  try
+   for j:=0 to 15 do PCardinal(UIntPtr(sharedTex.data)+UIntPtr(j*4))^:=color;
+   rejected:=false;
+   try PublishGLTexture(sharedTex);except on e:EWarning do rejected:=true;end;
+   Check(rejected,'publication during Lock rejected');
+  finally
+   sharedTex.Unlock;
+  end;
+ end;
 begin
- StartTest('Another window releases a cached texture after shader activation');
+ StartTest('Another window samples updates and releases a cached texture after shader activation');
+ for i:=0 to high(colors) do begin
+  published[i].Init;
+  consumed[i].Init;
+ end;
  activated.Init;released.Init;finished.Init;
  wnd:=game.AddWindow('Reader',240,160,'TextureReader');
  try
   img:=TBitmapImage.Create(RT_SIZE,RT_SIZE,ipfARGB);
   sharedTex:=SolidTexture(RED,'SharedTexture');
-  glFinish;
   if not wnd.QueueCall(@ReadSharedTexture,nil) then raise Exception.Create('reader queue closed');
+  Publish(0);
+  for i:=0 to high(data) do data[i]:=BLUE;
+  sharedTex.Upload(@data,16,ipfARGB);
+  Publish(1);
+  FillLocked(YELLOW);
+  Publish(2);
+  FillLocked(GREEN);
+  sharedTex.UploadPart(0,0,0,2,4,@data,16,ipfARGB);
+  Publish(3);
+  Check(colors[0]=RED,'initial upload');
+  Check(colors[1]=BLUE,'replacement on same binding');
+  Check(colors[2]=YELLOW,'dirty CPU copy');
+  Check((colors[3]=BLUE) and (rightPixel=GREEN),'partial upload preserves earlier edits');
   if not activated.WaitFor(5000) then raise Exception.Create('activation timeout');
   FreeImage(sharedTex);
   released.SetEvent;
@@ -558,6 +622,7 @@ begin
   Check(readerError='','reader completed '+readerError);
   Check(sampled=GREEN,'pending texture sampled after foreign release');
  finally
+  for i:=0 to high(colors) do published[i].SetEvent;
   released.SetEvent;
   game.RemoveWindow(wnd);
   FreeImage(sharedTex);

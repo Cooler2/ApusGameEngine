@@ -205,6 +205,30 @@ Thread-local textures (`aiThreadLocal`, `tfThreadLocal`) are never shared across
 - A `tfNoWrite` texture is not necessarily immutable. Render targets are the example: the
   CPU may not write them, the GPU does. They are never shared through `LoadImage`.
 
+### Passing a mutable texture between GL contexts
+
+For occasional updates to a standalone shared 2D texture, the owner coordinates
+access across windows. Keep the texture alive throughout the handoff.
+
+1. Stop submitting reads in every reader context. Wait for the last GPU read
+   in each context (for example with `glFinish` there) before signalling the
+   writer. A CPU mutex around draw submission cannot guarantee GPU completion.
+2. On one graphics thread, update the texture with `Upload`, `UploadPart` or
+   `Lock` and `Unlock`. Finish any queued uploads first. For an upload queued
+   from a worker, the main window is the writer context.
+3. Call `PublishGLTexture(tex)` from `Apus.Engine.ResManGL` on that writer
+   context before signalling the readers. It uploads outstanding CPU edits,
+   waits for that context with `glFinish` and invalidates binding caches.
+4. After the signal, explicitly select the texture again in each reader
+   (ordinary image draws do this for stage zero). Repeat from step 1 before
+   the next change.
+
+This is an opt-in synchronization point. It stalls the writer context and
+invalidates cached bindings across windows. Keep it out of per-draw code.
+Views, array textures, render targets and thread-local textures are excluded.
+Before final release, finish all uses, including pending shader requests,
+and prevent new lookups until destruction completes.
+
 ## 6) Views: clones and parts
 
 `Clone` and `ClonePart` create a new handle on the same storage. Use them when you need a

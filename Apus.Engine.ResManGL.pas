@@ -229,7 +229,7 @@ type
  var
   // May be changed at run time (tests check both paths in one process)
   glFeatures:TGLFeatures;
-  // Grows when the GL storage of a texture is deleted or replaced, in any thread. Texture
+  // Grows on GL texture deletion, replacement or cross-context publication. Texture
   // caches are per thread (per GL context) and compare objects: a cache made at another
   // value may hold a freed object or a stale name, so it is dropped
   textureEpoch:integer;
@@ -238,6 +238,9 @@ type
  function GLResourceStatus:string;
  procedure TrackGLResource(kind:TGLResourceKind;delta:integer);
  procedure EnterGLThread;
+ // Exclusive handoff of a standalone 2D texture. Finish readers first,
+ // call on the writer context, then signal readers to bind it again.
+ procedure PublishGLTexture(img:TTexture);
  procedure DrainGLReleases(closing:boolean=false);
 
  // baseline=true turns all features off (TGLContextRequest.baseline, -GLBASELINE)
@@ -478,7 +481,7 @@ procedure ActiveTextureUnit(u:integer);
   activeTex:=u;
  end;
 
-// The storage of a texture is deleted or replaced: the texture caches of all threads drop it
+// Force every context to rebind after deletion, replacement or publication.
 procedure InvalidateTextureCaches;
  begin
   Atomic.Inc(textureEpoch);
@@ -1406,6 +1409,29 @@ begin
   raise EWarning.Create(opName+' is not supported for a compressed texture: '+name);
 end;
 
+procedure PublishGLTexture(img:TTexture);
+var tex:TGLTexture;
+begin
+ if not InMainThread and not glThread then raise EWarning.Create('Texture publication requires a graphics thread');
+ if not (img is TGLTexture) or (img is TGLTextureArray) then
+  raise EWarning.Create('Expected a standalone 2D texture');
+ tex:=TGLTexture(img);
+ tex.cs.Enter;
+ try
+  if (tex.parent<>nil) or (tex.layerOwner<>nil) or tex.HasFlag(tfThreadLocal) or tex.HasFlag(tfRenderTarget) then
+   raise EWarning.Create('Expected a shared standalone 2D texture');
+  if tex.IsLocked or (Atomic.Load(tex.pendingUploads)<>0) then
+   raise EWarning.Create('Texture update still in progress');
+  if not tex.online then tex.UploadInternalData;
+ finally
+  tex.cs.Leave;
+ end;
+ // Caller excludes new users until publication completes. Do not hold a
+ // CPU lock while waiting for the GPU or put this wait on the draw path.
+ glFinish;
+ InvalidateTextureCaches;
+end;
+
 procedure TGLTexture.MakeImmutable;
 begin
  if locked>0 then
@@ -1446,6 +1472,7 @@ begin
   cs.Enter;
   try
    if locked=0 then BeginWrite;
+   if writeMode then EnsureWritable('Lock');
    if r=nil then lockRect:=Rect(0,0,Max(width shr mipLevel,1)-1,Max(height shr mipLevel,1)-1) // full rect
     else lockRect:=r^;
    CheckRect(self,mipLevel,lockRect);
@@ -1754,6 +1781,7 @@ procedure TGLTexture.Upload(mipLevel:byte;pixelData:pointer;pitch:integer;pixelF
   // Direct upload
   cs.Enter;
   try
+   EnsureWritable('Upload');
    GetGLFormat(pixelFormat,format,subFormat,internalFormat);
    if mipLevel>mipmaps then begin
     mipmaps:=mipLevel;
@@ -1803,7 +1831,10 @@ procedure TGLTexture.UploadPart(mipLevel:byte;x,y,width,height:integer;pixelData
   if not InMainThread and not glThread then raise EWarning.Create('Partial upload requires a graphics thread');
   cs.Enter;
   try
+   EnsureWritable('UploadPart');
    if texName=0 then raise EWarning.Create('Texture must be initialized before partial update: '+name);
+   // InvalidateInternalLevel drops the CPU copy, including any earlier edits.
+   if not online then UploadInternalData;
    GetGLFormat(PixelFormat,format,subFormat,internalFormat);
    bpp:=pixelSize[pixelFormat] div 8;
    glPixelStorei(GL_UNPACK_ROW_LENGTH,pitch div bpp);
