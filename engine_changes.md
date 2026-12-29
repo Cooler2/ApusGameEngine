@@ -6,6 +6,13 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Scene blur (2026-12-29)
+
+`TBlurEffect` now smooths the whole background at normal strength. Existing
+effects may look stronger. Reduce `strength` for a narrower blur. The tint
+multiplier now follows RGB channel order and `$808080` is exactly neutral.
+See [Blurring the scene behind a dialog](manual/scenes.md#blurring-the-scene-behind-a-dialog).
+
 ## Violet background during window scene effects (2026-12-22)
 
 If a dialog flashes violet during show or hide, check its custom background in

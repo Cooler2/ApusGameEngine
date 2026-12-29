@@ -110,23 +110,22 @@ type
  end;
 
  {$IFDEF OPENGL}
+ // Blur an opaque fullscreen scene. Nominal radius at 96 DPI is 4*sqrt(strength).
+ // Use colorAdd=0, colorMult=$808080 to keep the original colors.
  TBlurEffect=class(TSceneEffect)
-   constructor Create(scene:TGameScene;strength:single;time:integer;colorAdd,colorMult:cardinal);
-   procedure Remove(time:integer);
-   destructor Destroy; override;
-   procedure DrawScene; override;
-   procedure Initialize;
+  constructor Create(scene:TGameScene;strength:single;time:integer;colorAdd,colorMult:cardinal);
+  procedure Apply(time:integer); // also reverses a pending removal
+  procedure Remove(time:integer);
+  destructor Destroy; override;
+  procedure DrawScene; override;
+  procedure Initialize;
  private
-  power:TAnimatedValue; // 0..1
-  factor:single; // strength
-  blurShader:TShader; // owns the uniforms for this effect's render context
+  power:TAnimatedValue;
+  factor:single;
   mainColorAdd,mainColorMult:cardinal;
-  buffer:TTexture; // the scene
-  levels:array[1..3] of TTexture; // the scene downsampled 2x, 4x, 8x
-  numLevels:integer; // levels in use: more on a higher DPI
-  initialized,dontPlay:boolean;
-  procedure UpdateBuffers; // keep the buffers as the owner window renders
-  procedure Downsample; // fill the levels from the scene buffer
+  levels:array[0..6] of TTexture; // full capture, then successive half sizes
+  dontPlay:boolean;
+  procedure Composite(phase:single);
  end;
  {$ENDIF}
 
@@ -138,8 +137,7 @@ type
 
 implementation
  uses Apus.Images, Apus.Geom2D, Apus.Geom3D,
-      {$IFDEF GLDESKTOP}dglOpenGL, {$ENDIF}
-      {$IFDEF GLES}dglOpenGLES, {$ENDIF}
+      Apus.Engine.Graphics,
       Apus.Colors,Apus.Engine.UI,Apus.Engine.UITypes,Apus.Engine.UIRender,
       Apus.Engine.Window,
       Apus.Lib, Apus.Utils;
@@ -842,217 +840,190 @@ end;
 
 {$IFDEF OPENGL}
 const
- {$I glsl_preamble.inc}
- // version for GLPainter2
- vBlurShader2=
-  GLSL_VERTEX_HEADER+
-  'layout (location=0) in vec3 aPosition;    '#13#10+
-  'layout (location=1) in vec4 color;      '#13#10+
-  'layout (location=2) in vec2 texCoord; '#13#10+
-  'uniform float yFactor; '#13#10+
-  'out vec2 vTexcoord;'#13#10+
-  ''#13#10+
-  'void main(void) '#13#10+
-  '{ '#13#10+
-  '  vTexcoord = vec2(0.5+aPosition.x/200,0.5+aPosition.y*yFactor/200);    '#13#10+
-  '  gl_Position = vec4(0.01 * aPosition, 1.0);   '#13#10+
-  '}';
-
- fBlurShader2=
-  GLSL_FRAGMENT_HEADER+
-  // texN is bound to texture stage N by the engine
-  'uniform sampler2D tex0; '#13#10+
-  'uniform sampler2D tex1; '#13#10+
-  'uniform float offsetX; '#13#10+
-  'uniform float offsetY; '#13#10+
-  'uniform float v1; '#13#10+
-  'uniform float v2; '#13#10+
-  'uniform vec4 colorAdd; '#13#10+
-  'uniform vec4 colorMult; '#13#10+
-  'in vec2 vTexcoord;'#13#10+
-  'out vec4 fragColor;'#13#10+
-  'void main(void)   '#13#10+
-  '{   '#13#10+
-  '   vec4 value = v1 * texture(tex0, vTexcoord);  '#13#10+
-  '   value += v2 * texture(tex1, vTexcoord+vec2(offsetX,offsetY));  '#13#10+
-  '   value += v2 * texture(tex1, vTexcoord+vec2(-offsetX,offsetY));  '#13#10+
-  '   value += v2 * texture(tex1, vTexcoord+vec2(offsetX,-offsetY));  '#13#10+
-  '   value += v2 * texture(tex1, vTexcoord+vec2(-offsetX,-offsetY));  '#13#10+
-  '   fragColor = colorAdd + value*colorMult;  '#13#10+
-  '}';
-
-const
- BLUR_RADIUS = 1.5; // sample offset in pixels at 96 DPI and full strength 1.0
+ // Four bilinear taps. At 2:1, offsets of 0.75 give the separable weights
+ // [1,3,3,1]/8 on each axis. Filter again on the way up to smooth the grid.
+ // Encode the sample distance in the quad RGB and the blend weight in alpha
+ // to avoid per-pass uniform lookups. A zero distance copies the source.
+ BLUR_SAMPLES=
+  'vec2 delta = vec2(0.75*vColor.r)/vec2(textureSize(tex0,0));'#13#10+
+  'vec2 d = vec2(delta.x,-delta.y);'#13#10+
+  'vec3 c = texture(tex0,vTexCoord+delta).rgb + texture(tex0,vTexCoord-delta).rgb;'#13#10+
+  'c += texture(tex0,vTexCoord+d).rgb + texture(tex0,vTexCoord-d).rgb;'#13#10;
+ BLUR_SHADER=BLUR_SAMPLES+
+  'fragColor = vec4(c*0.25,vColor.a);';
+ BLUR_TINT_SHADER=
+  'uniform vec3 colorAdd;'#13#10+
+  'uniform vec3 colorMult;'#0+BLUR_SAMPLES+
+  'fragColor = vec4(colorAdd + c*(0.25*colorMult),vColor.a);';
+ BLUR_DOWN=$FFFFFF; // sample at 0.75 texel
+ BLUR_UP=$AAAAAA;   // sample at 0.5 texel
+ BLUR_FLAGS=aiRenderTarget or aiTexture or aiClampUV or aiThreadLocal;
+ BLUR_RADIUS=4; // nominal radius in surface pixels at 96 DPI and strength 1
 
 destructor TBlurEffect.Destroy;
 var
  i:integer;
 begin
- blurShader.Free;
+ for i:=low(levels) to high(levels) do FreeImage(levels[i]);
  inherited;
- FreeImage(buffer);
- for i:=low(levels) to high(levels) do
-  if levels[i]<>nil then FreeImage(levels[i]);
 end;
 
-constructor TBlurEffect.Create(scene: TGameScene; strength: single;time:integer;colorAdd,colorMult:cardinal);
-begin
- if scene.effect<>nil then begin
-  Log.Warn('WARN! BlurEff skipped - scene already has effect: '+scene.name);
-  exit;
- end;
- Log.Msg('BlurEff for '+scene.name);
- initialized:=false;
-
- power.Init(0);
- power.Animate(1.0,time,spline0);
- factor:=strength;
- dontPlay:=disableEffects;
- mainColorAdd:=colorAdd;
- mainColorMult:=colorMult;
- inherited Create(scene,1000000);
-end;
-
-procedure TBlurEffect.UpdateBuffers;
+constructor TBlurEffect.Create(scene:TGameScene;strength:single;time:integer;colorAdd,colorMult:cardinal);
 var
  wnd:TWindow;
- offset:single;
- i:integer;
 begin
- wnd:=OwnerWindow(target);
- EnsureSceneBuffer(buffer,wnd,aiRenderTarget+aiClampUV,'BlurBuf');
- // The samples of the last level must stay about a texel apart, or their bilinear footprints
- // don't overlap and the blur turns into shifted copies. A larger radius (strength, DPI) needs
- // a smaller level; the level is chosen for the full strength so it doesn't switch while
- // the effect fades in. The texel of level N spans 2^N render pixels.
- offset:=BLUR_RADIUS*sqrt(factor)*wnd.canvasDPI/96*
-   wnd.surface.renderSize.cx/Max(1,wnd.canvasWidth); // in render pixels
- numLevels:=1;
- while (numLevels<high(levels)) and ((2 shl numLevels)<=offset*sqrt(2.0)) do inc(numLevels);
- for i:=low(levels) to high(levels) do
-  if i<=numLevels then
-   EnsureSceneBuffer(levels[i],wnd,aiRenderTarget+aiClampUV,'BlurLevel'+Conv.ToStr(i),1 shl i)
-  else
-  if levels[i]<>nil then FreeImage(levels[i]);
-end;
-
-procedure TBlurEffect.Downsample;
-var
- i:integer;
- src,dst:TTexture;
-begin
- src:=buffer;
- for i:=1 to numLevels do begin
-  // each texel of dst gets the average of 2x2 texels of src
-  dst:=levels[i];
-  gfx.BeginPaint(dst);
-  try
-   gfx.target.BlendMode(blMove);
-   draw.TexturedRect(0,0,dst.width-1,dst.height-1,src,0,0,1,0,1,1,$FF808080);
-  finally
-   gfx.target.BlendMode(blAlpha);
-   gfx.EndPaint;
+ wnd:=OwnerWindow(scene);
+ wnd.LockState;
+ try
+  if scene.effect<>nil then begin
+   Log.Warn('BlurEff skipped - scene already has effect: '+scene.name);
+   exit;
   end;
-  src:=dst;
+  factor:=sqrt(Max(0.0,strength));
+  dontPlay:=disableEffects or (pfRenderTarget=ipfNone);
+  mainColorAdd:=colorAdd;
+  mainColorMult:=colorMult;
+  power.Init(0);
+  inherited Create(scene,time);
+  Apply(time);
+ finally
+  wnd.UnlockState;
  end;
 end;
 
 procedure TBlurEffect.Initialize;
 var
- vsh,fsh,attrib:string;
+ flags:cardinal;
 begin
- try
- if blurShader=nil then begin
-  vsh:=vBlurShader2;
-  fsh:=fBlurShader2;
-  attrib:='aPosition,aColor,aTexcoord';
-  blurShader:=gfx.shader.Build(vsh,fsh,attrib);
-  if blurShader=nil then begin
-   dontPlay:=true; exit;
-  end;
+ if dontPlay then exit;
+ flags:=BLUR_FLAGS;
+ if game.GetSettings.zbuffer>0 then Bits.SetFlag(flags,aiDepthBuffer);
+ EnsureSceneBuffer(levels[0],OwnerWindow(target),flags,'BlurBuf');
+end;
+
+procedure TBlurEffect.Composite(phase:single);
+var
+ wnd:TWindow;
+ radius,weight:single;
+ i,n:integer;
+ tint:boolean;
+
+ procedure Filter(src:TTexture;w,h:integer;offset:cardinal;alpha:single);
+ begin
+  if alpha<1 then gfx.target.BlendMode(blAlpha)
+   else gfx.target.BlendMode(blMove);
+  draw.TexturedRect(0,0,w-1,h-1,src,0,0,1,0,1,1,offset or (cardinal(round(255*alpha)) shl 24));
  end;
 
- UpdateBuffers;
- initialized:=true;
- except
-  on e:exception do begin
-   dontPlay:=true;
-   Log.Error('Error in BlurEff init: '+ExceptionMsg(e));
+ procedure Pass(src,dst:TTexture;offset:cardinal;alpha:single);
+ begin
+  gfx.target.Texture(dst);
+  gfx.target.Viewport(0,0,dst.width,dst.height);
+  Filter(src,dst.width,dst.height,offset,alpha);
+ end;
+
+begin
+ wnd:=OwnerWindow(target);
+ tint:=(mainColorAdd and $FFFFFF<>0) or (mainColorMult and $FFFFFF<>$808080);
+ // Level 1 covers one surface pixel of radius, then each level doubles it.
+ // Blend the deepest return pass into the next finer image to interpolate
+ // between radii. Keep the buffers for reuse as the animation reverses.
+ radius:=BLUR_RADIUS*factor*phase*wnd.surface.dpi/96;
+ weight:=Min(1.0,radius);
+ n:=0;
+ if radius>0 then begin
+  n:=1;
+  while (radius>1) and (n<high(levels)) do begin
+   inc(n);
+   weight:=Min(1.0,radius-1);
+   radius:=radius*0.5;
   end;
  end;
+ if n>0 then begin
+  for i:=1 to n do
+   EnsureSceneBuffer(levels[i],wnd,BLUR_FLAGS,'BlurLevel'+Conv.ToStr(i),1 shl i);
+  // Stay offscreen between passes. Only restore the window for the final draw.
+  gfx.BeginPaint(levels[1]);
+  try
+   shader.UseCustomized(BLUR_SHADER);
+   Filter(levels[0],levels[1].width,levels[1].height,BLUR_DOWN,1);
+   for i:=2 to n do Pass(levels[i-1],levels[i],BLUR_DOWN,1);
+   for i:=n downto 2 do begin
+    Pass(levels[i],levels[i-1],BLUR_UP,weight);
+    weight:=1;
+   end;
+  finally
+   gfx.EndPaint;
+  end;
+ end;
+ if tint then begin
+  shader.UseCustomized(BLUR_TINT_SHADER);
+  shader.SetUniform('colorAdd',TShader.VectorFromColor3(mainColorAdd)*phase);
+  shader.SetUniform('colorMult',TVec3.Init(1,1,1)*(1-phase)+
+    TShader.VectorFromColor3(mainColorMult)*(phase*255/128));
+ end else shader.UseCustomized(BLUR_SHADER);
+ // Only a subpixel blur needs any of the original sharp image.
+ if weight<1 then Filter(levels[0],wnd.canvasWidth,wnd.canvasHeight,0,1);
+ if weight>0 then Filter(levels[1],wnd.canvasWidth,wnd.canvasHeight,BLUR_UP,weight);
 end;
 
 procedure TBlurEffect.DrawScene;
 var
- u,v,phase:single;
- i:integer;
- wnd:TWindow;
- cb:array[0..3] of byte;
- cf:TQuat;
+ phase:single;
+ savedBlend:TBlendingMode;
 begin
+ phase:=Clamp(power.Value,0,1);
+ if dontPlay or (phase=0) then begin
+  done:=dontPlay or (power.FinalValue=0);
+  target.Render;
+  exit;
+ end;
+ savedBlend:=renderTargetAPI.CurrentBlendMode;
  try
-  if not initialized then Initialize;
-  if dontPlay or ((power.value=0) and (power.finalValue=0)) then begin
-   done:=true;
-   target.Render;
-   exit;
+  try
+   Initialize;
+   BeginSceneBuffer(levels[0],OwnerWindow(target));
+  except
+   on e:exception do begin
+    Log.Error('Error in BlurEff init: '+ExceptionMsg(e));
+    done:=true;
+    target.Render;
+    exit;
+   end;
   end;
-  // Render source scene
-  UpdateBuffers;
-  BeginSceneBuffer(buffer,OwnerWindow(target));
+
+  // Scene exceptions follow the usual window error path. Never render twice.
   try
    target.Render;
   finally
    gfx.EndPaint;
   end;
-
-  Downsample;
-
-  shader.UseCustom(blurShader);
-  shader.UseTexture(buffer,0);
-  shader.UseTexture(levels[numLevels],1);
-  phase:=power.Value;
-  v:=sqrt(phase*factor);
-
-  // the radius grows with the DPI: canvas units carry it
-  wnd:=OwnerWindow(target);
-  u:=BLUR_RADIUS*v*wnd.canvasDPI/96;
-  blurShader.SetUniform('offsetX',u/wnd.canvasWidth);
-  blurShader.SetUniform('offsetY',u/wnd.canvasHeight);
-  blurShader.SetUniform('v1',2/6);
-  blurShader.SetUniform('v2',1/6);
-  // Since we don't use engine's transformation, we should manually flip Y-coordinate when needed
-  blurShader.SetUniform('yFactor',IfThen(gfx.transform.ProjMatrix[1,1]>0,1.0,-1.0));
-
-  v:=phase;
-  move(mainColorAdd,cb,4);
-  cf.Init(cb[2]*v/255,cb[1]*v/255,cb[0]*v/255,0);
-  blurShader.SetUniform('colorAdd',cf);
-
-  move(mainColorMult,cb,4);
-  for i:=0 to 2 do cf.v[i]:=(1-v)+cb[i]*v*2/255;
-  cf.v[3]:=1.0;
-  blurShader.SetUniform('colorMult',cf);
-
-  u:=200*(1/buffer.width);
-  v:=200*(1/buffer.height);
-  draw.Scaled(-100-u,-100-v,100+u,100+v,buffer);
-
-  shader.Reset;
-
-  //draw.FillRect(0,0,1000,500,$FF009000);
-
- except
-  on e:exception do begin
-   Log.Force('Error in BlurEff: '+ExceptionMsg(e));
-   dontPlay:=true;
+  try
+   Composite(phase);
+  except
+   on e:exception do begin
+    Log.Error('Error in BlurEff: '+ExceptionMsg(e));
+    done:=true;
+    shader.Reset;
+    gfx.target.BlendMode(blMove);
+    DrawSceneBuffer(levels[0],OwnerWindow(target),$FF808080);
+   end;
   end;
+ finally
+  shader.Reset;
+  gfx.target.BlendMode(savedBlend);
  end;
 end;
 
-procedure TBlurEffect.Remove(time: Integer);
+procedure TBlurEffect.Apply(time:integer);
 begin
- if not done then power.Animate(0,time,spline2);
+ done:=false;
+ power.Animate(1,Max(0,time),Spline1);
+end;
+
+procedure TBlurEffect.Remove(time:integer);
+begin
+ if not done then power.Animate(0,Max(0,time),Spline1);
 end;
 {$ENDIF}
 

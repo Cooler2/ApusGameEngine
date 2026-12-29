@@ -24,7 +24,7 @@ type
 
   TTestScene=class(TGameScene)
     color:cardinal;
-    driver:boolean;
+    driver,pattern:boolean;
     frame:integer;
     procedure Render; override;
     function GetArea:TRect; override;
@@ -254,6 +254,77 @@ begin
   end;
 end;
 
+procedure TestBlur;
+var
+  fx:TBlurEffect;
+  image:TBitmapImage;
+  x,y,spread:integer;
+
+  function Sample(px,py:integer):cardinal;
+  var
+    pixel:PCardinal;
+  begin
+    pixel:=image.ScanLine(py);
+    inc(pixel,px);
+    result:=pixel^;
+  end;
+
+  procedure Capture;
+  begin
+    fx.Paint;
+    gfx.CopyFromBackbuffer(0,0,image);
+  end;
+
+begin
+  StartTest('Scene blur smooths both axes and leaves flat colors intact');
+  image:=TBitmapImage.Create(window.surface.renderSize.cx,window.surface.renderSize.cy,ipfARGB);
+  fx:=nil;
+  try
+    x:=image.width div 2;
+    y:=image.height div 2;
+    firstScene.color:=$FF000000;
+    firstScene.pattern:=true;
+    fx:=TBlurEffect.Create(firstScene,1,0,0,$808080);
+    Capture;
+    Check(SameColor(Sample(0,0),$FFFFFFFF),'blur wrapped the edges or changed white');
+    Check(SameColor(Sample(x,y+y div 2),$FF000000),'blur changed black or flipped the scene');
+    spread:=Sample(x+2,y div 2) and $FF;
+    Check(spread>15,'no horizontal spread');
+    Check((Sample(x div 2,y+2) and $FF)>15,'no vertical spread');
+    Check(abs(integer(Sample(x-1,y div 2) and $FF)-integer(Sample(x,y div 2) and $FF))<60,
+      'sharp image leaked through the blur');
+    fx.Remove(1000);
+    fx.Apply(0);
+    Capture;
+    Check(not fx.done and (abs(integer(Sample(x+2,y div 2) and $FF)-spread)<=1),
+      'reversing a pending removal failed');
+    fx.Remove(0);
+    Capture;
+    Check(fx.done and SameColor(Sample(x-1,y div 2),$FFFFFFFF) and
+      SameColor(Sample(x,y div 2),$FF000000),'immediate removal did not restore the sharp edge');
+
+    firstScene.effect:=nil;
+    FreeAndNil(fx);
+    fx:=TBlurEffect.Create(firstScene,0.09,0,0,$808080);
+    Capture;
+    Check((Sample(x+2,y div 2) and $FF)<spread,'lower strength did not narrow the edge');
+
+    firstScene.effect:=nil;
+    FreeAndNil(fx);
+    fx:=TBlurEffect.Create(firstScene,0,0,$102030,$402010);
+    Capture;
+    Check(SameColor(Sample(x-1,y div 2),$FF906050) and
+      SameColor(Sample(x,y div 2),$FF102030),'zero strength should only tint, in RGB order');
+  finally
+    firstScene.effect:=nil;
+    fx.Free;
+    firstScene.pattern:=false;
+    firstScene.color:=FIRST_COLOR;
+    image.Free;
+    EndTest;
+  end;
+end;
+
 procedure TTestApp.SetupApplication;
 begin
   inherited;
@@ -288,12 +359,15 @@ end;
 procedure TTestScene.Render;
 begin
   gfx.target.Clear(color,-1,-1);
+  if pattern then
+    draw.FillRect(0,0,window.canvasWidth div 2-1,window.canvasHeight div 2-1,$FFFFFFFF);
   if not driver then exit;
   inc(frame);
   if frame<>3 then exit;
   try
     TestOverlappingBuffers;
     TestWindowBuffer;
+    TestBlur;
   except
     on e:Exception do begin
       writeln('EXCEPTION: ',e.Message);

@@ -8,7 +8,7 @@ uses {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
 
 type
   TGalleryScene=class(TUIScene)
-   speedButton,backdropButton:TUIButton;
+   speedButton,shadowButton,blurButton:TUIButton;
    procedure Load; override;
    procedure Render; override;
   end;
@@ -16,6 +16,7 @@ type
   // A windowed scene is rendered above the fullscreen scene.
   TSceneW=class(TUIScene)
    modalTitle:TUILabel;
+   shadowButton,blurButton:TUIButton;
    procedure Load; override;
    procedure Render; override;
   end;
@@ -37,12 +38,17 @@ const
     'Scale','Stretch','TV','Reverse TV','From bottom','From top',
     'From left','From right','Soft bottom','Soft top','Soft left','Soft right');
   speeds:array[boolean] of String8=('Speed   1x','Speed   0.25x');
-  backdrops:array[boolean] of String8=('Shadow','Blur');
+  blurLabels:array[boolean] of String8=('Blur off','Blur on');
+  shadowLabels:array[boolean] of String8=('Shadow off','Shadow on');
+  shadowColors:array[boolean] of cardinal=(0,$90000000);
+  blurStrength=0.0625; // radius of one physical pixel at 96 DPI, two at 192 DPI
 
 var
   application:TScenesApp;
   titleFont,bodyFont,sceneFont:cardinal;
-  slow,useBlur:boolean;
+  slow:boolean;
+  useBlur:boolean=true;
+  useShadow:boolean=true;
   selectedWindow:integer;
 
 procedure TScenesApp.SetupApplication;
@@ -74,6 +80,17 @@ procedure EventHandler(event:TEventStr;tag:TTag);
   scene:TUIScene;
   nextScene,background:TGameScene;
   index,duration:integer;
+
+  procedure SetBlur(enabled:boolean);
+  begin
+   if background.effect is TBlurEffect then begin
+    if enabled then TBlurEffect(background.effect).Apply(duration)
+     else TBlurEffect(background.effect).Remove(duration);
+   end else
+   if enabled and (background.effect=nil) then
+    TBlurEffect.Create(background,blurStrength,duration,0,$808080);
+  end;
+
  begin
   if not EventOfClass(event,'Logic',e) then exit;
   scene:=TUIScene(game.GetScene('SceneW'));
@@ -82,9 +99,16 @@ procedure EventHandler(event:TEventStr;tag:TTag);
   if slow then duration:=duration*4;
   if SameText(e,'CloseWindow') then begin
    TShowWindowEffect.Create(scene,duration,sweHide,windowIDs[selectedWindow]);
-   if background.effect is TBlurEffect then TBlurEffect(background.effect).Remove(duration);
+   SetBlur(false);
   end else if SameText(e,'Speed') then slow:=not slow
-  else if SameText(e,'Backdrop') then useBlur:=not useBlur
+  else if SameText(e,'Backdrop') then begin
+   useBlur:=not useBlur;
+   if scene.IsActive then SetBlur(useBlur);
+  end
+  else if SameText(e,'Shadow') then begin
+   useShadow:=not useShadow;
+   if scene.IsActive then scene.shadowColor:=shadowColors[useShadow];
+  end
   else if SameText(e,'AskExit') then
    application.Ask('Close the scenes demo?','Engine\Cmd\Exit','')
   else if EventOfClass(e,'Screen',arg) then begin
@@ -99,11 +123,8 @@ procedure EventHandler(event:TEventStr;tag:TTag);
    index:=StrToIntDef(arg,-1);
    if (index<0) or (index>high(windowIDs)) then exit;
    selectedWindow:=index;
-   scene.shadowColor:=$90000000;
-   if useBlur then begin
-    scene.shadowColor:=0;
-    TBlurEffect.Create(background,0.3,duration,$202020,$404040);
-   end;
+   scene.shadowColor:=shadowColors[useShadow];
+   SetBlur(useBlur);
    TShowWindowEffect.Create(scene,duration,sweShowModal,windowIDs[selectedWindow]);
   end;
  end;
@@ -130,7 +151,8 @@ procedure TGalleryScene.Load;
   for i:=0 to high(windowIDs) do
    Button(402+i mod 3*177,286+i div 3*48,167,windowNames[i],'Window\'+IntToStr(i));
   speedButton:=Button(36,526,154,speeds[slow],'Speed');
-  backdropButton:=Button(757,225,167,backdrops[useBlur],'Backdrop');
+  shadowButton:=Button(652,225,136,shadowLabels[useShadow],'Shadow');
+  blurButton:=Button(798,225,126,blurLabels[useBlur],'Backdrop');
   Button(200,526,154,'Exit...','AskExit');
  end;
 
@@ -166,7 +188,8 @@ procedure TGalleryScene.Render;
   txt.Write(titleFont,402,230,$FFF4F7FC,'Modal window',taLeft,toAddBaseline);
   txt.Write(bodyFont,36,594,$FFB4C7D9,'Choose a transition to switch scenes or open a window. Close the window to play it in reverse.',taLeft,toAddBaseline);
   speedButton.caption:=speeds[slow];
-  backdropButton.caption:=backdrops[useBlur];
+  blurButton.caption:=blurLabels[useBlur];
+  shadowButton.caption:=shadowLabels[useShadow];
   inherited;
  end;
 
@@ -187,8 +210,14 @@ procedure TSceneW.Load;
   label1:=TUILabel.Create(318,28,panel).Centered('The scene below cannot receive input.');
   label1.SetPos(16,70);
   label1.styleInfo:='color:#FFB4C7D9';
-  TUIButton.Create(122,38,panel,'SceneW\Btn1').Setup('Close').
-   SetPos(panel.clientWidth/2,144,pivotCenter);
+  shadowButton:=TUIButton.Create(116,38,panel,'SceneW\Shadow').Setup(shadowLabels[useShadow]);
+  shadowButton.SetPos(74,144,pivotCenter);
+  Link('UI\SceneW\Shadow\OnClick','Logic\Shadow');
+  blurButton:=TUIButton.Create(96,38,panel,'SceneW\Backdrop').Setup(blurLabels[useBlur]);
+  blurButton.SetPos(188,144,pivotCenter);
+  Link('UI\SceneW\Backdrop\OnClick','Logic\Backdrop');
+  TUIButton.Create(90,38,panel,'SceneW\Btn1').Setup('Close').
+   SetPos(289,144,pivotCenter);
   Link('UI\SceneW\Btn1\OnClick','Logic\CloseWindow');
  end;
 
@@ -202,6 +231,8 @@ procedure TSceneW.Render;
   draw.FillRect(bounds.Left,bounds.Top,bounds.Right-1,bounds.Bottom-1,$00000000);
   BackgroundRenderEnd;
   modalTitle.caption:=windowNames[selectedWindow];
+  blurButton.caption:=blurLabels[useBlur];
+  shadowButton.caption:=shadowLabels[useShadow];
   inherited;
  end;
 

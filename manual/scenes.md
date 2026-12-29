@@ -59,6 +59,32 @@ outstanding input locks. For custom transitions see
 [Apus.Engine.SceneEffects](../Apus.Engine.SceneEffects.pas) and the
 [Scenes demo](../demo/2-features/Scenes/Scenes.dpr).
 
+### Blurring the scene behind a dialog
+
+Apply `TBlurEffect` to the opaque fullscreen scene before showing the dialog.
+The background is drawn every frame. Layers above it stay sharp. The dialog's
+`shadowColor` controls dimming independently.
+
+```pascal
+// background is the fullscreen TGameScene. Times are in milliseconds.
+if background.effect=nil then
+  TBlurEffect.Create(background,0.0625,360,0,$808080);
+
+// When closing the dialog
+if background.effect is TBlurEffect then
+  TBlurEffect(background.effect).Remove(360);
+```
+
+The nominal radius scales with the square root of the strength and the
+window DPI. Strength zero applies only the color adjustment. Each RGB
+channel is multiplied by its `colorMult` byte divided by 128, then increased
+by its `colorAdd` byte. The example keeps colors unchanged.
+
+Call `Apply(360)` on a blur that is fading out to reverse it. The window
+frees the effect after removal, so look it up through `background.effect`
+each time. In the Scenes demo, toggle **Blur** and **Shadow** independently
+in the open dialog to compare the effects on the same background.
+
 ## Updating independently of drawing
 
 The window calls `Process` according to the scene's status and `frequency`.
