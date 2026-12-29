@@ -77,10 +77,40 @@ def check(directory):
     assert (directory / "part.aem").exists()
 
 
+def check_skin(directory):
+    bpy.ops.object.armature_add()
+    rig = bpy.context.object
+    bone = rig.pose.bones[0]
+    bone.location.x = 2
+    bpy.ops.mesh.primitive_cube_add()
+    cube = bpy.context.object
+    group = cube.vertex_groups.new(name=bone.name)
+    group.add(list(range(8)), 1, "REPLACE")
+    cube.modifiers.new("Skin", "ARMATURE").object = rig
+    select(cube)
+    path = directory / "skin.aem"
+    assert bpy.ops.export_scene.aem(filepath=str(path), export_skin=True, space="WORLD") == {"FINISHED"}
+    data = path.read_bytes()
+    assert unpack_from("<HHH", data, 4) == (0, 2, 2)
+    assert bounds(path) == (-1, -1, -1, 1, 1, 1)
+    offset = unpack_from("<I", data, data.index(b"SKIN") + 4)[0]
+    assert unpack_from("<I", data, offset)[0] == 1
+    assert rig.data.pose_position == "POSE"
+    group.remove([0])
+    try:
+        addon.export_mesh.export_aem(bpy.context, str(path), export_skin=True)
+    except ValueError as exc:
+        assert "deform weights" in str(exc)
+    else:
+        raise AssertionError("Unweighted vertex accepted")
+    assert rig.data.pose_position == "POSE" and path.read_bytes() == data
+
+
 if __name__ == "__main__":
     addon.register()
     try:
         with TemporaryDirectory() as folder:
             check(Path(folder))
+            check_skin(Path(folder))
     finally:
         addon.unregister()

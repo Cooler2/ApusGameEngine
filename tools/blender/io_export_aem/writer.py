@@ -1,4 +1,4 @@
-"""Write the experimental static AEM 0.1 layout in aem_format.md."""
+"""Write the experimental AEM 0.1 and 0.2 layouts in aem_format.md."""
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +28,7 @@ class Mesh:
     colors: list = field(default_factory=list)
     indices: list = field(default_factory=list)
     parts: list = field(default_factory=list)
+    skin: list = field(default_factory=list)
 
 
 def text(value):
@@ -98,7 +99,18 @@ def lod_chunk(levels):
     return data
 
 
-def write_aem(path, meshes, slots, bindings, levels):
+def skin_chunk(bones, meshes):
+    data = bytearray(pack("<I", len(bones)))
+    for name, parent, matrix in bones:
+        data += text(name) + pack("<i12f", parent, *matrix)
+    for mesh in meshes:
+        data += pack("<I", len(mesh.skin))
+        for joints, weights in mesh.skin:
+            data += pack("<4H4f", *joints, *weights)
+    return data
+
+
+def write_aem(path, meshes, slots, bindings, levels, bones=None):
     boxes = [bounds(mesh.positions) for mesh in meshes]
     asset_bounds = tuple(min(box[i] for box in boxes) for i in range(3)) + tuple(
         max(box[i] for box in boxes) for i in range(3, 6)
@@ -110,6 +122,12 @@ def write_aem(path, meshes, slots, bindings, levels):
         (b"BBOX", b"".join(pack("<6f", *box) for box in (asset_bounds, *boxes))),
     ]
     has_lods = len(levels) > 1
+    version = VERSION
+    flags = HAS_LOD if has_lods else 0
+    if bones:
+        version = (0, 2)
+        flags |= 2
+        chunks.append((b"SKIN", skin_chunk(bones, meshes)))
     if has_lods:
         chunks.append((b"LOD0", lod_chunk(levels)))
 
@@ -122,7 +140,7 @@ def write_aem(path, meshes, slots, bindings, levels):
     try:
         with NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as stream:
             temp_path = Path(stream.name)
-            stream.write(HEADER.pack(b"AEM\0", *VERSION, HAS_LOD if has_lods else 0, 0, HEADER.size, len(chunks)))
+            stream.write(HEADER.pack(b"AEM\0", *version, flags, 0, HEADER.size, len(chunks)))
             for kind, data in chunks:
                 stream.write(DIRECTORY_ENTRY.pack(kind, offset, len(data), REQUIRED_CHUNK))
                 offset += len(data)

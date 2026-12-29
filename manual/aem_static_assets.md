@@ -1,9 +1,9 @@
-# Static AEM models: from Blender to the game
+# AEM models from Blender to the game
 
 [Apus Engine manual](README.md) · Part IV · [Previous](meshes.md) · [Next](model_materials.md)
 
 AEM is the engine's model format. This chapter covers the experimental format
-AEM 0.1: static models (no animation or skeleton) with several levels of detail. The
+AEM 0.1 for static models and [0.2 for skinned models](#setting-a-pose). The
 models are exported from Blender with the add-on in this repository and drawn with
 `TModelAsset` and `TModelInstance`. The format is a prototype, so existing files may need
 to be exported again when it changes. The binary layout is described in
@@ -560,3 +560,42 @@ where `modelHeight` is the height of `asset.Bounds` (times the instance scale), 
 is the distance from the camera to the model, and `fovY` is the vertical field of view.
 A game can also ignore the thresholds and set `LOD` by its own rules, for example by
 distance or with hysteresis against flicker at the boundary.
+
+## Setting a pose
+
+In Blender, select meshes bound to one armature and enable **Skeleton and
+weights (AEM 0.2)** in the single-file exporter. Apply armature scale first.
+Each skinned mesh needs a final linear Armature modifier with vertex groups
+and one to four positive deform weights per vertex. The exporter temporarily
+selects Rest Position, restores the previous mode even on failure, and writes
+the evaluated rest geometry. Meshes without the modifier remain static.
+Object constraints, object animation, clip playback, bone scaling and
+dual-quaternion deformation are outside this prototype. Batch export stays static.
+
+Resolve names once on the shared asset. Store each pose on its instance.
+Use a rigid local offset from the rest pose, in game units and radians.
+The engine uses row vectors. Transpose Blender's local basis matrix to
+convert it directly, scaling its translation into game units. For a Blender
+positive rotation around local Y, the equivalent helper is
+`TMat4.RotationY(-angle)`. The sign is specific to the Y helper.
+
+```pascal
+travel:=asset.FindBone('Travel');
+steer:=asset.FindBone('Steer');
+if (travel<0) or (steer<0) then raise EError.Create('Missing rig bones');
+instance.SetBoneDelta(travel,TMat4.Translation(0,0,height));
+instance.SetBoneDelta(steer,TMat4.RotationY(-angle));
+instance.UpdatePose;
+```
+
+The child inherits parent motion. Unchanged offsets persist until
+`ResetPose`. Apply all offsets before the first pass of a frame, then draw
+the same instance in depth and color passes. `UpdatePose` evaluates all
+skinned meshes on the CPU. The first draw uploads the changed geometry,
+and later passes reuse it. Draw also evaluates pending changes automatically.
+Call `asset.Upload` as usual. Once drawn, update and free the instance on
+the graphics thread before freeing its asset.
+
+`PosedMesh(i)` returns a borrowed, read-only view for indices from zero
+through `asset.MeshCount-1`. Its bounds reflect the current pose.
+`asset.Bounds` describes the rest pose only. Allow for motion when culling.

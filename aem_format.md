@@ -1,6 +1,6 @@
-# Experimental static AEM v0
+# Experimental AEM v0
 
-AEM 0.x is the static prototype in R-03. Version 0.0 is the first layout. Version 0.1 adds material parameters to `MTRL`; the rest of the layout is unchanged. It gives the Blender exporter and engine loader a common wire layout for trying the workflow on the Racing grandstand. Prototype assets may need to be re-exported when the format changes.
+AEM 0.x is the prototype in R-03. Version 0.0 is the first layout. Version 0.1 adds material parameters to `MTRL`; the rest of the layout is unchanged. It gives the Blender exporter and engine loader a common wire layout for trying the workflow on the Racing grandstand. Prototype assets may need to be re-exported when the format changes.
 
 ## File envelope
 
@@ -10,13 +10,13 @@ All integers and IEEE 754 binary32 floats are little-endian. Layouts below are b
 | --- | --- | --- |
 | 0 | byte[4] | ASCII `AEM` followed by NUL |
 | 4 | uint16 | Major version, 0 |
-| 6 | uint16 | Minor version, 0 or 1 |
+| 6 | uint16 | Minor version, 0, 1 or 2 |
 | 8 | uint16 | Feature bits, listed below |
 | 10 | uint16 | Reserved, zero |
 | 12 | uint32 | Directory offset |
 | 16 | uint32 | Number of directory entries |
 
-The header is 20 bytes. Bit 3 means `LOD0` is present. Bits 0, 1 and 2 are reserved for embedded animation, skeleton and morph respectively. The static reader rejects these three and unknown feature bits. A set feature bit denotes data needed to interpret the asset. Optional auxiliary data uses a directory entry without a feature bit.
+The header is 20 bytes. Bit 3 means `LOD0` is present. Bit 1 indicates a skeleton and requires version 0.2 and a mandatory `SKIN` chunk. Bits 0 and 2 are reserved for embedded animation and morphs. Readers reject reserved and unknown feature bits. A set feature bit denotes data needed to interpret the asset. Optional auxiliary data uses a directory entry without a feature bit.
 
 Each directory entry is 16 bytes.
 
@@ -27,7 +27,7 @@ Each directory entry is 16 bytes.
 | 8 | uint32 | Chunk size in bytes |
 | 12 | uint32 | Flags. Bit 0 marks a chunk required for interpretation. Other bits are reserved. |
 
-`MESH`, `MTRL`, `NODE` and `BBOX` are required. `LOD0` is required when bit 3 is set. Each of these chunks occurs at most once and is marked required when present. An older reader can skip unknown optional chunks, including ones with unknown encoding flags, after checking their ranges. Reject unknown required chunks, unsupported major versions, unsupported flags on understood chunks, and incompatible feature combinations. The decoder accepts versions 0.0 and 0.1. Writers emit 0.1. The prototype version must change when a wire change makes existing files incompatible.
+`MESH`, `MTRL`, `NODE` and `BBOX` are required. `LOD0` is required when bit 3 is set. Each of these chunks occurs at most once and is marked required when present. An older reader can skip unknown optional chunks, including ones with unknown encoding flags, after checking their ranges. Reject unknown required chunks, unsupported major versions, unsupported flags on understood chunks, and incompatible feature combinations. The decoder accepts versions 0.0 through 0.2. Writers emit 0.1 for static assets and 0.2 for skinned assets. The prototype version must change when a wire change makes existing files incompatible.
 
 The header, directory and chunk ranges must fit in the file and must be disjoint. The v0 writer places the directory after the header and emits chunks in the order below. Readers find them by ID and may accept other offsets. Reject duplicate IDs and zero-sized chunks. Perform range and multiplication checks in uint64 before converting to runtime signed counts, taking pointers or allocating arrays. Any count must fit the actual remaining payload and the runtime allocation limits, including expanded indices and later interleaved buffers. Consume each understood chunk exactly. Parse CPU data into a temporary asset and publish it only after validating all references and bounds.
 
@@ -151,6 +151,31 @@ levels[lodCount]:
 ```
 
 If absent, the model has one level that draws all mesh nodes in file order. If present it has at least two levels. LOD0 is finest. Each node list is nonempty and contains distinct mesh node indices in draw order. Every mesh node belongs to at least one level and common geometry can be referenced by several levels. Transform-only ancestors apply independently of level membership. Each threshold is finite and in [0,1], thresholds strictly descend, and the last threshold is zero. The first level whose threshold is at most the fraction of viewport height covered by the asset is selected. The caller computes the fraction and can set an explicit LOD. Games can use their own distance, hysteresis or visibility rules. The grandstand's thresholds will be tuned in Racing.
+
+## SKIN (0.2)
+
+All other chunks retain the 0.1 layout. Mesh vertices and bounds describe
+the rest pose. A mesh with weights requires an identity mesh-to-asset transform.
+
+```
+boneCount: uint32                   # 1..256
+repeat boneCount:
+    name: str                       # nonempty, unique, case-sensitive
+    parent: int32                   # -1 or an earlier bone index
+    bind: float32[4][3]             # rigid bone-to-asset matrix, as NODE
+repeat meshCount in MESH order:
+    count: uint32                   # zero for static, else vertexCount
+    repeat count:
+        joints: uint16[4]           # all indices < boneCount
+        weights: float32[4]         # nonnegative, sum 1 within 0.00001
+```
+
+A vertex split also preserves distinct skin weights at coincident positions.
+Unused influences have zero weight and index zero. For row vectors,
+`localRest = bind * inverse(parentBind)`, `pose = delta * localRest * parentPose`
+and `skin = inverse(bind) * pose`. Root parent matrices are identity.
+The loader validates parent order before composing matrices. A 0.2 asset
+has no clip data. See [setting a pose](manual/aem_static_assets.md#setting-a-pose).
 
 ## Grandstand acceptance data
 

@@ -1,4 +1,4 @@
-﻿// Experimental static AEM 0.0 and 0.1 decoder. The wire layout is described in aem_format.md.
+﻿// Experimental AEM 0.0-0.2 decoder. The wire layout is described in aem_format.md.
 // Copyright (C) 2026 Apus Software. Distributed under the BSD-3 license.
 unit Apus.Engine.AEMLoader;
 interface
@@ -39,7 +39,15 @@ type
     material:TModelMaterial; // defaults for AEM 0.0
   end;
 
+  TAemBone=record
+    name:String8;
+    parent:integer;
+    restLocal,inverseBind:TMat4;
+  end;
+
   TAemMesh=record
+    joints:array of TJoints4;
+    weights:array of TWeights4;
     geometry:TMesh;
     bindings:IntArray; // one binding index per part; parts are stored as TMesh sections
   end;
@@ -60,12 +68,14 @@ type
     slots:Strings8;
     bindings:array of TAemBinding;
     meshes:array of TAemMesh;
+    bones:array of TAemBone;
     nodes:array of TAemNode;
     levels:array of TAemLOD;
     bounds:TBox3;
     destructor Destroy; override;
   end;
 
+  function RigidTransform(const m:TMat4):boolean;
   function LoadStaticAEM(const fileName:String8):TAemStaticData;
 
 implementation
@@ -81,6 +91,8 @@ const
   AEM_BBOX=$584F4242;
   AEM_LOD0=$30444F4C;
   HAS_LOD=$0008;
+  HAS_SKIN=$0002;
+  AEM_SKIN=$4E494B53;
   REQUIRED_CHUNK=$00000001;
   MATERIAL_PARAMS_SIZE=52;
   MATERIAL_VERTEX_COLOR=1;
@@ -517,9 +529,79 @@ begin
   r.Finish;
 end;
 
+function RigidTransform(const m:TMat4):boolean;
+var i,j:integer;
+begin
+  result:=false;
+  for i:=0 to 3 do
+    for j:=0 to 3 do
+      if not (abs(m.v[i,j])<=MAX_POSITION) then exit;
+  if (m.v[0,3]<>0) or (m.v[1,3]<>0) or (m.v[2,3]<>0) or (m.v[3,3]<>1) then exit;
+  for i:=0 to 2 do begin
+    if abs(m.Row(i).xyz.Length2-1)>0.0001 then exit;
+    for j:=0 to i-1 do
+      if abs(m.Row(i).xyz.Dot(m.Row(j).xyz))>0.0001 then exit;
+  end;
+  result:=m.ToMat4d.ToMat3.Determinant>0;
+end;
+
+// The first skin format stores rigid bind transforms in asset space and
+// uses baked mesh coordinates. No additional node transform may be applied.
+procedure ReadSkin(var r:TChunkReader;model:TAemStaticData);
+var
+  i,j,k,n:integer;
+  bind:TMat4;
+  total:double;
+  m:^TAemMesh;
+begin
+  n:=r.Count(56);
+  if (n<1) or (n>256) then r.Invalid('invalid bone count');
+  SetLength(model.bones,n);
+  for i:=0 to n-1 do with model.bones[i] do begin
+    name:=r.Text;
+    if name='' then r.Invalid('empty bone name');
+    for j:=0 to i-1 do
+      if model.bones[j].name=name then r.Invalid('duplicate bone name');
+    parent:=integer(r.U32);
+    if (parent<-1) or (parent>=i) then r.Invalid('invalid bone parent');
+    bind:=identMat4;
+    for j:=0 to 3 do
+      for k:=0 to 2 do bind.v[j,k]:=r.F32;
+    if not RigidTransform(bind) then r.Invalid('invalid bind transform');
+    inverseBind:=bind.Inverted;
+    restLocal:=bind;
+    if parent>=0 then restLocal:=bind*model.bones[parent].inverseBind;
+  end;
+  for i:=0 to high(model.meshes) do begin
+    m:=@model.meshes[i];
+    n:=r.Count(24);
+    if n=0 then continue;
+    if n<>m.geometry.VertexCount then r.Invalid('skin vertex count mismatch');
+    SetLength(m.joints,n);
+    SetLength(m.weights,n);
+    for j:=0 to n-1 do begin
+      for k:=0 to 3 do begin
+        m.joints[j,k]:=r.U16;
+        if m.joints[j,k]>=length(model.bones) then r.Invalid('invalid joint index');
+      end;
+      total:=0;
+      for k:=0 to 3 do begin
+        m.weights[j,k]:=r.F32;
+        if m.weights[j,k]<0 then r.Invalid('negative skin weight');
+        total:=total+m.weights[j,k];
+      end;
+      if abs(total-1)>0.00001 then r.Invalid('invalid weight sum');
+    end;
+  end;
+  for i:=0 to high(model.nodes) do with model.nodes[i] do
+    if (meshIndex>=0) and (length(model.meshes[meshIndex].weights)>0) and
+       not meshToAsset.IsEqual(identMat4d) then r.Invalid('skin requires asset-space vertices');
+  r.Finish;
+end;
+
 function KnownChunk(id:cardinal):boolean;
 begin
-  result:=(id=AEM_MESH) or (id=AEM_MTRL) or (id=AEM_NODE) or (id=AEM_BBOX) or (id=AEM_LOD0);
+  result:=(id=AEM_MESH) or (id=AEM_MTRL) or (id=AEM_NODE) or (id=AEM_BBOX) or (id=AEM_LOD0) or (id=AEM_SKIN);
 end;
 
 procedure Decode(const data:ByteArray; model:TAemStaticData);
@@ -561,9 +643,10 @@ begin
     if r.U32<>AEM_MAGIC then r.Invalid('unexpected AEM signature');
     if r.U16<>0 then r.Invalid('unsupported major version (expected AEM 0.x)');
     minorVersion:=r.U16;
-    if minorVersion>1 then r.Invalid('unsupported minor version (expected AEM 0.0 or 0.1)');
+    if minorVersion>2 then r.Invalid('unsupported minor version');
     features:=r.U16;
-    if features and not HAS_LOD<>0 then r.Invalid('unsupported AEM feature flags');
+    if (minorVersion=2)<>(features and HAS_SKIN<>0) then r.Invalid('skeleton flag requires AEM 0.2 and vice versa');
+    if features and not (HAS_LOD or HAS_SKIN)<>0 then r.Invalid('unsupported AEM feature flags');
     if r.U16<>0 then r.Invalid('reserved file flags must be zero');
     dirOffset:=r.U32;
     dirCount:=r.U32;
@@ -590,7 +673,7 @@ begin
       if (c^.offset<HEADER_SIZE) or (c^.size=0) or (entryEnd>uint64(fileBuffer.size)) or
          ((uint64(c^.offset)<dirEnd) and (entryEnd>dirOffset)) then r.Invalid('invalid chunk range');
       if KnownChunk(c^.id) then begin
-        if c^.flags<>REQUIRED_CHUNK then r.Invalid('unsupported flags on static chunk');
+        if c^.flags<>REQUIRED_CHUNK then r.Invalid('unsupported flags on known chunk');
       end else
         if c^.flags and REQUIRED_CHUNK<>0 then r.Invalid('unknown mandatory chunk');
     end;
@@ -612,6 +695,11 @@ begin
     ReadMeshes(r,model);
     EnterChunk(AEM_NODE,'NODE');
     ReadNodes(r,model);
+    if (FindChunk(AEM_SKIN)>=0)<>(features and HAS_SKIN<>0) then r.Invalid('inconsistent skin flag or chunk');
+    if features and HAS_SKIN<>0 then begin
+      EnterChunk(AEM_SKIN,'SKIN');
+      ReadSkin(r,model);
+    end;
     EnterChunk(AEM_BBOX,'BBOX');
     ReadBounds(r,model);
     if (FindChunk(AEM_LOD0)>=0)<>(features and HAS_LOD<>0) then r.Invalid('inconsistent LOD flag or chunk');

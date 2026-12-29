@@ -5,7 +5,7 @@
 program TestShaderCustomization;
 uses
  {$IFDEF FPC}{$IFDEF UNIX}cthreads,{$ENDIF}{$ENDIF}
- SysUtils,Types,Apus.Core,Apus.Images,Apus.EventMan,Apus.Geom2D,Apus.Geom3D,
+ SysUtils,Types,Apus.Core,Apus.Files,Apus.Images,Apus.EventMan,Apus.Geom2D,Apus.Geom3D,
  Apus.Engine.API,Apus.Engine.Types,Apus.Engine.Resources,Apus.Engine.GameApp,
  Apus.Engine.Scene,Apus.Engine.Mesh,Apus.Engine.GpuMesh,Apus.Engine.Model,
  Apus.Engine.AEMLoader,Apus.Engine.ShadersGL;
@@ -74,7 +74,7 @@ begin
 end;
 
 // Render the shadow map: the occluder floats above the quad
-procedure RenderShadowMap;
+procedure RenderShadowMap(instance:TModelInstance=nil);
 begin
  gfx.BeginPaint(shadowMap);
  try
@@ -88,8 +88,11 @@ begin
   transform.ResetObj;
   shader.UsePBR;
   shader.Material(material);
-  occluder.Draw;
-  quadUV.Draw;
+  if instance<>nil then instance.Draw(nil)
+  else begin
+   occluder.Draw;
+   quadUV.Draw;
+  end;
  finally
   gfx.EndPaint;
   shader.Shadow(shadowDisabled);
@@ -675,6 +678,59 @@ begin
  end;
 end;
 
+procedure TestPosePasses;
+var
+ asset:TModelAsset;
+ instance,other:TModelInstance;
+ original,moved,lit,shadowed:TPixels;
+ path:String8;
+ function CapturePose:TPixels;
+ begin
+  BeginScene(false);
+  shader.UsePBR;
+  shader.Material(material);
+  instance.Draw(nil);
+  result:=EndScene;
+ end;
+begin
+ StartTest('Pose shared by color and depth');
+ path:='tests/fixtures/panel_skin.aem';
+ if not Files.Exists(path) then path:=String8(ExtractFilePath(ParamStr(0)))+'../'+path;
+ asset:=TModelAsset.LoadAEM(path);
+ instance:=TModelInstance.Create(asset);
+ other:=TModelInstance.Create(asset);
+ try
+  asset.Upload;
+  original:=CapturePose;
+  Check(Blob(original).count>20,'panel visible');
+  lit:=DrawQuad(quadUV,nil,false);
+  RenderShadowMap(instance);
+  shadowed:=DrawQuad(quadUV,nil,true);
+  Check(MaxDiff(lit,shadowed)>5,'panel casts a shadow');
+  instance.SetBoneDelta(0,TMat4.Translation(5,0,0));
+  RenderShadowMap(instance);
+  moved:=DrawQuad(quadUV,nil,true);
+  Check(MaxDiff(lit,moved)<=1,'moved shadow leaves the receiver');
+  Check(Blob(CapturePose).count=0,'same pose leaves the color image');
+  instance.ResetPose;
+  Check(MaxDiff(original,CapturePose)<=1,'reset restores color pixels');
+  instance.SetBoneDelta(0,TMat4.Translation(-0.5,0,0));
+  other.SetBoneDelta(0,TMat4.Translation(0.5,0,0));
+  BeginScene(false);
+  shader.UsePBR;
+  shader.Material(material);
+  instance.Draw(nil);
+  other.Draw(nil);
+  moved:=EndScene;
+  Check(Blob(moved).count=2*Blob(original).count,'two independent poses in one frame');
+ finally
+  other.Free;
+  instance.Free;
+  asset.Free;
+ end;
+ EndTest;
+end;
+
 procedure TestVertexHooks;
 const
  EMPTY_VERTEX='void ObjectVertex(in VertexInput i, inout VertexData v) {}'#10+
@@ -830,6 +886,7 @@ begin
    TestInputs;
    TestBindingValues;
    TestCoverage;
+   TestPosePasses;
    TestVertexHooks;
    TestDiagnostics;
   finally

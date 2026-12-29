@@ -1,4 +1,4 @@
-"""Extract evaluated static geometry in right-handed Z-up game coordinates."""
+"""Extract evaluated geometry in right-handed Z-up game coordinates."""
 
 from collections import defaultdict
 from math import isfinite
@@ -91,9 +91,10 @@ def mesh_objects(objects):
 
 
 def finite(values, label):
+    values = tuple(values)
     if not all(isfinite(value) for value in values):
         raise ValueError(f"Non-finite {label}")
-    return tuple(values)
+    return values
 
 
 def unit_normal(value, label):
@@ -162,6 +163,7 @@ def export_geometry(obj, depsgraph, scale, add_binding, options):
 
 
 def gather_geometry(obj, mesh, scale, add_binding, options):
+    skin = options.skin_groups.get(obj.name)
     matrix = obj.matrix_world
     if options.frame is not None:
         matrix = options.frame @ matrix
@@ -224,12 +226,17 @@ def gather_geometry(obj, mesh, scale, add_binding, options):
                 index = loop.vertex_index if color.domain == "POINT" else loop_index
                 # sRGB-encoded RGB with linear alpha, as Blender displays the attribute.
                 rgba = quantize_rgba(color.data[index].color_srgb)
-            key = (position, tuple(normal), tuple(uvs), tangent, rgba)
+            influences = ()
+            if skin is not None:
+                influences = vertex_weights(mesh.vertices[loop.vertex_index], skin)
+            key = (position, tuple(normal), tuple(uvs), tangent, rgba, influences)
             index = pooled.get(key)
             if index is None:
                 index = len(result.positions)
                 pooled[key] = index
                 result.positions.append(position)
+                if influences:
+                    result.skin.append(influences)
                 result.normals.append(tuple(normal))
                 if uv0 is not None:
                     result.uv0.append(uvs[0])
@@ -253,6 +260,7 @@ class ExportOptions:
         self.double_sided = double_sided
         self.warnings = []
         self.frame = None
+        self.skin_groups = {}
 
     def warn(self, text):
         if text not in self.warnings:
@@ -260,16 +268,77 @@ class ExportOptions:
 
 
 def export_aem(context, filepath, use_lod_collections=False, units_per_meter=1.0, export_colors=True,
-               double_sided=False, space="WORLD"):
+               double_sided=False, space="WORLD", export_skin=False):
     """Write the selected objects or LOD collections. Returns the list of warnings."""
     if context.mode != "OBJECT":
         raise ValueError("Switch to Object Mode before exporting")
     levels, root = selected_levels(context, use_lod_collections, space)
-    return write_asset(context, filepath, levels, root, units_per_meter, export_colors, double_sided)
+    if not export_skin:
+        return write_asset(context, filepath, levels, root, units_per_meter, export_colors, double_sided)
+    rig = None
+    groups = {}
+    for _, objects in levels:
+        for obj in objects:
+            mods = [m for m in obj.modifiers if m.show_viewport]
+            if not any(m.type == "ARMATURE" for m in mods):
+                if obj.parent_type == "BONE":
+                    raise ValueError(f"{obj.name}: use vertex groups instead of bone parenting")
+                continue
+            mod = mods[-1]
+            if (mod.type != "ARMATURE" or not mod.object or any(m.type == "ARMATURE" for m in mods[:-1])
+                    or mod.use_deform_preserve_volume or mod.use_bone_envelopes or mod.vertex_group
+                    or not mod.use_vertex_groups or mod.use_multi_modifier):
+                raise ValueError(f"{obj.name}: expected a final linear Armature modifier with vertex groups")
+            if rig is not None and rig != mod.object:
+                raise ValueError("Select meshes of a single armature")
+            rig = mod.object
+            groups[obj.name] = obj.vertex_groups
+    if not rig or not 1 <= len(rig.data.bones) <= 256:
+        raise ValueError("Expected one armature with 1 to 256 bones")
+    previous = rig.data.pose_position
+    try:
+        rig.data.pose_position = "REST"
+        context.view_layer.update()
+        return write_asset(context, filepath, levels, root, units_per_meter, export_colors, double_sided,
+                           skeleton=(rig, groups))
+    finally:
+        rig.data.pose_position = previous
+        context.view_layer.update()
+
+
+def vertex_weights(vertex, groups):
+    pairs = [(groups[g.group], g.weight) for g in vertex.groups if g.group in groups and g.weight > 0]
+    if not 1 <= len(pairs) <= 4:
+        raise ValueError(f"Vertex {vertex.index} needs 1 to 4 deform weights")
+    total = sum(w for _, w in pairs)
+    pairs += [(0, 0)] * (4 - len(pairs))
+    return tuple(i for i, _ in pairs), finite((w / total for _, w in pairs), "weights")
+
+
+def export_bones(rig, groups, options, scale):
+    world = rig.matrix_world
+    if options.frame is not None:
+        world = options.frame @ world
+    bones = []
+    indices = {}
+    for bone in rig.data.bones:
+        matrix = world @ bone.matrix_local
+        axes = matrix.to_3x3()
+        if (not axes.is_orthogonal or axes.determinant() < 0
+                or any(abs(axis.length - 1) > 1e-5 for axis in axes.col)):
+            raise ValueError("Apply armature scale and remove reflections before exporting")
+        matrix.translation *= scale
+        indices[bone.name] = len(bones)
+        parent = indices[bone.parent.name] if bone.parent else -1
+        bones.append((bone.name, parent, finite((matrix[r][c] for c in range(4) for r in range(3)), "bind")))
+    for name, vertex_groups in groups.items():
+        options.skin_groups[name] = {g.index: indices[g.name] for g in vertex_groups
+                                     if g.name in indices and rig.data.bones[g.name].use_deform}
+    return bones
 
 
 def write_asset(context, filepath, levels, root, units_per_meter, export_colors, double_sided,
-                staging_path=None):
+                staging_path=None, skeleton=None):
     if not levels[0][1]:
         raise ValueError("Select at least one mesh object")
     scale = units_per_meter * context.scene.unit_settings.scale_length
@@ -278,6 +347,7 @@ def write_asset(context, filepath, levels, root, units_per_meter, export_colors,
     depsgraph = context.evaluated_depsgraph_get()
     options = ExportOptions(filepath, export_colors, double_sided)
     options.frame = export_frame(root, depsgraph)
+    bones = export_bones(*skeleton, options, scale) if skeleton else None
     slots = {}
     bindings = {}
 
@@ -299,7 +369,7 @@ def write_asset(context, filepath, levels, root, units_per_meter, export_colors,
                 object_nodes[obj] = index
             nodes.append(index)
         lods.append((threshold, nodes))
-    write_aem(staging_path or filepath, meshes, slots, bindings, lods)
+    write_aem(staging_path or filepath, meshes, slots, bindings, lods, bones)
     return options.warnings
 
 

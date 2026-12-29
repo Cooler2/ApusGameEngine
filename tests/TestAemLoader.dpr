@@ -337,6 +337,47 @@ begin
   EndTest;
 end;
 
+procedure TestPose;
+const path='tests/fixtures/panel_skin.aem';
+var
+  asset:TModelAsset;
+  a,b:TModelInstance;
+  data:ByteArray;
+  p:integer;
+begin
+  StartTest('AEM 0.2 pose and validation');
+  asset:=TModelAsset.LoadAEM(root+path);
+  a:=TModelInstance.Create(asset);
+  b:=TModelInstance.Create(asset);
+  try
+    Check((asset.BoneCount=2) and (asset.FindBone('Tip')=1) and (asset.FindBone('tip')=-1),'bone lookup');
+    a.SetBoneDelta(0,TMat4.Translation(0,0,1));
+    a.SetBoneDelta(1,TMat4.Translation(2,0,0));
+    Check(a.PosedMesh(0).positions[0].IsEqual(Vec3(1.1,-0.4,2)),'inherited motion and 75% child weight');
+    Check(b.PosedMesh(0).positions[0].IsEqual(Vec3(-0.4,-0.4,1)),'independent pose');
+    a.ResetPose;
+    Check(a.PosedMesh(0).positions[0].IsEqual(b.PosedMesh(0).positions[0]),'reset');
+    a.SetBoneDelta(1,TMat4.RotationZ(Pi));
+    Check(a.PosedMesh(0).positions[0].IsEqual(Vec3(0.8,0.2,1)),'rotation around child bind pivot');
+  finally
+    b.Free;
+    a.Free;
+    asset.Free;
+  end;
+  data:=Files.LoadAsBytes(root+path);
+  p:=integer(GetU32(data,20+4*16+4)); // SKIN, two bones named Root and Tip
+  PutU32(data,p+12,0);
+  ExpectError(data,'parent_cycle',['invalid bone parent']);
+  PutU32(data,p+12,$FFFFFFFF);
+  p:=length(data)-4*24;
+  data[p]:=2;
+  ExpectError(data,'bad_joint',['invalid joint index']);
+  data[p]:=0;
+  PutF32(data,p+8,0);
+  ExpectError(data,'bad_weight',['invalid weight sum']);
+  EndTest;
+end;
+
 procedure TestVersions;
 var
   data:ByteArray;
@@ -345,7 +386,9 @@ begin
   data:=Files.LoadAsBytes(root+SAMPLES+'GlossyGreen.aem');
   Check((data[4]=0) and (data[6]=1),'exporter writes 0.1');
   data[6]:=2;
-  ExpectError(data,'minor_2',['unsupported minor version']);
+  ExpectError(data,'missing_skin',['skeleton flag']);
+  data[6]:=3;
+  ExpectError(data,'minor_3',['unsupported minor version']);
   data[6]:=0;
   ExpectError(data,'v01_as_v00',['MTRL']);
   data[6]:=1; data[4]:=1;
@@ -370,6 +413,7 @@ begin
   TestSamples;
   TestInvalidParams;
   TestVersions;
+  TestPose;
   TestStockMaterials;
   writeln;
   if testsFailed=0 then

@@ -1,8 +1,8 @@
-"""Export static Apus Engine assets from Blender."""
+"""Export Apus Engine assets from Blender."""
 bl_info = {
     "name": "Apus Engine Mesh (.aem)",
     "author": "Apus Software",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (4, 5, 0),
     "location": "File > Export > Apus Engine Mesh (.aem)",
     "category": "Import-Export",
@@ -38,13 +38,18 @@ class AEMSettings:
 
 
 class AEM_OT_export(AEMSettings, bpy.types.Operator, ExportHelper):
-    """Export static meshes for the experimental AEM 0.1 runtime."""
+    """Export static or skinned meshes for the experimental AEM runtime."""
 
     bl_idname = "export_scene.aem"
     bl_label = "Export AEM"
     filename_ext = ".aem"
 
     filter_glob: bpy.props.StringProperty(default="*.aem", options={"HIDDEN"})
+    export_skin: bpy.props.BoolProperty(
+        name="Skeleton and weights (AEM 0.2)",
+        description="Export one armature in rest position with linear vertex group weights",
+        default=False,
+    )
     use_lod_collections: bpy.props.BoolProperty(
         name="LOD Collections",
         description="Export scene-root collections named LOD0, LOD1, and so on",
@@ -73,7 +78,7 @@ class AEM_OT_export(AEMSettings, bpy.types.Operator, ExportHelper):
         try:
             warnings = export_aem(
                 context, self.filepath, self.use_lod_collections, self.units_per_meter, self.export_colors,
-                self.use_double_sided, self.space)
+                self.use_double_sided, self.space, self.export_skin)
         except (ValueError, RuntimeError, OSError, OverflowError) as exc:
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}

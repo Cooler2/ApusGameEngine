@@ -1,8 +1,8 @@
-﻿// Shared assets and placements for experimental static AEM models.
+﻿// Shared assets and placements for experimental AEM models.
 // Copyright (C) 2026 Apus Software. Distributed under the BSD-3 license.
 unit Apus.Engine.Model;
 interface
-uses Apus.Core, Apus.Geom3D, Apus.Engine.AEMLoader, Apus.Engine.GpuMesh,
+uses Apus.Core, Apus.Geom3D, Apus.Engine.AEMLoader, Apus.Engine.GpuMesh, Apus.Engine.Mesh,
   Apus.Engine.Resources;
 
 type
@@ -66,6 +66,9 @@ type
     // context; repeated calls do nothing. Free the asset on that thread before
     // the graphics resources are torn down.
     procedure Upload;
+    function MeshCount:integer;
+    function BoneCount:integer;
+    function FindBone(const boneName:String8):integer; // case-sensitive, -1 if absent
   end;
 
   // One placement of a borrowed asset. Free instances before freeing their asset.
@@ -74,8 +77,22 @@ type
     fAsset:TModelAsset;
     fTransform:TMat4;
     fLOD:integer;
+    fDelta,fPose,fSkin:array of TMat4;
+    fDeformed:array of TMesh;
+    fGpu:array of TGpuMesh;
+    fDirty,fUploadPending:boolean;
+    procedure Deform(index:integer);
+    procedure UploadPose;
   public
     constructor Create(aAsset:TModelAsset);
+    destructor Destroy; override;
+    // Rigid bone-local offsets from rest, as in Blender matrix_basis.
+    // Batch changes, then update once before all passes. Keep on the
+    // rendering thread after first draw. PosedMesh is borrowed, read-only.
+    procedure SetBoneDelta(bone:integer;const delta:TMat4);
+    procedure ResetPose;
+    procedure UpdatePose;
+    function PosedMesh(index:integer):TMesh;
     procedure SetTransform(const value:TMat4);
     procedure SetLOD(value:integer);
 
@@ -388,12 +405,153 @@ begin
   end;
 end;
 
+function TModelAsset.MeshCount:integer;
+begin
+  result:=length(fData.meshes);
+end;
+
+function TModelAsset.BoneCount:integer;
+begin
+  result:=length(fData.bones);
+end;
+
+function TModelAsset.FindBone(const boneName:String8):integer;
+var i:integer;
+begin
+  for i:=0 to high(fData.bones) do
+    if fData.bones[i].name=boneName then exit(i);
+  result:=-1;
+end;
+
 constructor TModelInstance.Create(aAsset:TModelAsset);
 begin
   inherited Create;
   Assert(aAsset<>nil,'Model instance requires an asset');
   fAsset:=aAsset;
   fTransform:=identMat4;
+  if fAsset.BoneCount=0 then exit;
+  SetLength(fDelta,fAsset.BoneCount);
+  SetLength(fPose,fAsset.BoneCount);
+  SetLength(fSkin,fAsset.BoneCount);
+  SetLength(fDeformed,length(fAsset.fData.meshes));
+  SetLength(fGpu,length(fDeformed));
+  ResetPose;
+end;
+
+destructor TModelInstance.Destroy;
+var i:integer;
+begin
+  for i:=0 to high(fGpu) do fGpu[i].Free;
+  for i:=0 to high(fDeformed) do fDeformed[i].Free;
+  inherited;
+end;
+
+procedure TModelInstance.ResetPose;
+var i:integer;
+begin
+  for i:=0 to high(fDelta) do fDelta[i]:=identMat4;
+  fDirty:=length(fDelta)>0;
+end;
+
+procedure TModelInstance.SetBoneDelta(bone:integer;const delta:TMat4);
+begin
+  if (bone<0) or (bone>=length(fDelta)) then raise EError.Create('Invalid bone index');
+  if not RigidTransform(delta) then raise EError.Create('Expected rigid bone delta');
+  fDelta[bone]:=delta;
+  fDirty:=true;
+end;
+
+function RotateDirection(const m:TMat4;const v:TVec3):TVec3; inline;
+begin
+  result:=m.Row(0).xyz*v.x+m.Row(1).xyz*v.y+m.Row(2).xyz*v.z;
+end;
+
+// Linear blend skinning. The asset owns immutable bind coordinates and topology.
+// Positions and basis vectors are private to each placement.
+procedure TModelInstance.Deform(index:integer);
+var
+  src,dst:TMesh;
+  i,j,b:integer;
+  p,n,t:TVec3;
+  weight:single;
+begin
+  with fAsset.fData.meshes[index] do begin
+    if length(weights)=0 then exit;
+    src:=geometry;
+    dst:=fDeformed[index];
+    if dst=nil then begin
+      dst:=TMesh.Create(src.name);
+      fDeformed[index]:=dst;
+      dst.indices:=src.indices;
+      dst.sections:=src.sections;
+      dst.uv0:=src.uv0;
+      dst.uv1:=src.uv1;
+      dst.colors:=src.colors;
+      SetLength(dst.positions,src.VertexCount);
+      SetLength(dst.normals,length(src.normals));
+      dst.tangents:=Copy(src.tangents);
+    end;
+    for i:=0 to high(src.positions) do begin
+      p:=default(TVec3);
+      n:=p;
+      t:=p;
+      for j:=0 to 3 do begin
+        weight:=weights[i,j];
+        if weight=0 then continue;
+        b:=joints[i,j];
+        p:=p+fSkin[b].TransformPoint(src.positions[i])*weight;
+        if length(src.normals)>0 then n:=n+RotateDirection(fSkin[b],src.normals[i])*weight;
+        if length(src.tangents)>0 then t:=t+RotateDirection(fSkin[b],src.tangents[i].xyz)*weight;
+      end;
+      dst.positions[i]:=p;
+      if length(src.normals)>0 then begin
+        if not n.TryNormalize then n:=src.normals[i];
+        dst.normals[i]:=n;
+      end;
+      if length(src.tangents)>0 then begin
+        t:=t-n*n.Dot(t);
+        if not t.TryNormalize then t:=src.tangents[i].xyz;
+        dst.tangents[i].xyz:=t;
+      end;
+    end;
+    dst.Finish;
+  end;
+end;
+
+procedure TModelInstance.UpdatePose;
+var i:integer;
+begin
+  if not fDirty then exit;
+  // Row vectors: apply the local delta before the bind transform and parent.
+  for i:=0 to high(fDelta) do with fAsset.fData.bones[i] do begin
+    fPose[i]:=fDelta[i]*restLocal;
+    if parent>=0 then fPose[i]:=fPose[i]*fPose[parent];
+    fSkin[i]:=inverseBind*fPose[i];
+  end;
+  for i:=0 to high(fDeformed) do Deform(i);
+  fDirty:=false;
+  fUploadPending:=true;
+end;
+
+function TModelInstance.PosedMesh(index:integer):TMesh;
+begin
+  if (index<0) or (index>=length(fAsset.fData.meshes)) then raise EError.Create('Invalid mesh index');
+  UpdatePose;
+  if (length(fDeformed)>0) and (fDeformed[index]<>nil) then exit(fDeformed[index]);
+  result:=fAsset.fData.meshes[index].geometry;
+end;
+
+procedure TModelInstance.UploadPose;
+var i:integer;
+begin
+  UpdatePose;
+  if not fUploadPending then exit;
+  for i:=0 to high(fDeformed) do
+    if fDeformed[i]<>nil then begin
+      if fGpu[i]=nil then fGpu[i]:=TGpuMesh.Create(fDeformed[i]);
+      fGpu[i].Upload;
+    end;
+  fUploadPending:=false;
 end;
 
 function IsValidModelTransform(const value:TMat4):boolean;
@@ -433,6 +591,7 @@ begin
   Assert((gfx<>nil) and (renderDevice<>nil) and (transformationAPI<>nil),
     'Model draw requires initialized graphics');
 
+  UploadPose;
   data:=fAsset.fData;
   placement:=fTransform.ToMat4d;
   state:=transformationAPI.SaveState;
@@ -441,6 +600,7 @@ begin
       part.nodeIndex:=nodeIndex;
       part.meshIndex:=data.nodes[nodeIndex].meshIndex;
       gpuMesh:=fAsset.fGpuMeshes[part.meshIndex];
+      if (length(fGpu)>0) and (fGpu[part.meshIndex]<>nil) then gpuMesh:=fGpu[part.meshIndex];
       transformationAPI.SetObj(data.nodes[nodeIndex].meshToAsset*placement);
       for partIndex:=0 to high(data.meshes[part.meshIndex].bindings) do begin
         part.partIndex:=partIndex;
