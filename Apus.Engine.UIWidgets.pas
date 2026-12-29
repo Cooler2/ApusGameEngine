@@ -1416,7 +1416,8 @@ function TUIEditBox.GetText:String8;
   begin
    if s<>GetText then completion:=[];
    realtext:=UTF8.Decode(s);
-   if cursorpos>length(realtext) then cursorpos:=length(realtext);
+   AdjustState;
+   if msSelStart>length(realtext) then msSelStart:=length(realtext);
   end;
 
  procedure TUIEditBox.onChar(ch:char;scancode:byte);
@@ -2913,6 +2914,8 @@ constructor TUIComboBox.Create(width,height:single;parent_:TUIElement;name:Strin
   var
    n:integer;
   begin
+   // Leave Enter to the dialog without activating the inherited button.
+   if (TKey(keycode)=TKey.Enter) and not frame.flags.visible then exit(true);
    if pressed then
     case TKey(keycode) of
      TKey.Up,TKey.Down:begin

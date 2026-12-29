@@ -650,8 +650,9 @@ implementation
    v,ss,tt,alpha,lightX,lightY:single;
    context:TContext;
    ts:TTextStyle;
-   inTransition:boolean;
+   inTransition,isRadio:boolean;
   begin
+   isRadio:=element is TUIRadioButton;
    context:=element.styleContext as TContext;
 
    baseCol:=element.GetBaseStyleColor('border-color',$FF808080);
@@ -666,7 +667,7 @@ implementation
     focusColor:=element.GetStyleColor('focus-color',ThemeColor('focus',col xor $808080));
     if focusColor shr 24<>0 then col:=focusColor;
    end;
-   if element.classType=TUICheckBox then baseTick:=Color.Add(baseCol,$808080)
+   if not isRadio then baseTick:=Color.Add(baseCol,$808080)
     else baseTick:=baseCol;
    baseTick:=element.GetBlendedStyleColor('tick-color',baseTick);
    if ts.disabledEmboss and (element.GetStateStyleValue('disabled','tick-color')='') then
@@ -687,7 +688,7 @@ implementation
    d:=round(size*0.15);
    //
    inTransition:=(element.visualState<>nil) and element.visualState.Animating(TElementState.Checked);
-   if element.classType=TUICheckBox then begin
+   if not isRadio then begin
     vColor:=baseTick;
     if lightColor shr 24<>0 then
      draw.RoundRect(x1+lightX,y-size+d+lightY,x1+size+lightX,y+d+lightY,size*0.24,element.globalScale,lightColor,0);
@@ -710,8 +711,7 @@ implementation
       draw.Centered(x1+size*0.65+lightX,y-size*0.4+lightY,ss*size/tickImage.height,tickImage,Color.Scale(lightColor,alpha));
      draw.Centered(x1+size*0.65,y-size*0.4,ss*size/tickImage.height,tickImage,Color.Scale(vColor,alpha));
     end;
-   end;
-   if element.ClassType=TUIRadioButton then begin
+   end else begin
     yy:=y-size+d;
     if lightColor shr 24<>0 then
      draw.RoundRect(x1+lightX,yy+lightY,x1+size+lightX,yy+size+lightY,size*0.5+1,element.globalScale,lightColor,0);

@@ -172,6 +172,16 @@ begin
   TestNumbers;
   TestComputed;
   TestFieldList;
+  StartTest('Shorter edit text');
+  edit.text:='shorten.praw';
+  edit.cursorPos:=12;
+  edit.selStart:=8;
+  edit.selCount:=4;
+  edit.text:='shorten.png';
+  Check((edit.cursorPos=11) and (edit.selStart=8) and (edit.selCount=3),'extension selection clipped');
+  edit.text:='';
+  Check((edit.cursorPos=0) and (edit.selStart=0) and (edit.selCount=0),'empty selection');
+  EndTest;
   writeln;
   if testsFailed=0 then
     writeln('All tests passed ('+IntToStr(testsTotal)+')')

@@ -61,6 +61,36 @@ begin
   for i:=0 to high(a) do if a[i]<>b[i] then exit(false);
 end;
 
+type
+  TDerivedCheck=class(TUICheckBox);
+  TDerivedRadio=class(TUIRadioButton);
+
+procedure TestInheritedIndicators;
+  procedure CompareIndicators(base,derived:TUICheckBox);
+  var offPixels,onPixels:TPixels;
+  begin
+    try
+      base.style.Assign(BUTTON_STYLE+' checked-time:0;');
+      derived.style.Assign(BUTTON_STYLE+' checked-time:0;');
+      offPixels:=Capture(base,false);
+      Check(EqualPixels(offPixels,Capture(derived,false)),'same unchecked indicator');
+      base.checked:=true;
+      derived.checked:=true;
+      onPixels:=Capture(base,false);
+      Check(EqualPixels(onPixels,Capture(derived,false)),'same checked indicator');
+      Check(not EqualPixels(offPixels,onPixels),'indicator changes');
+    finally
+      base.Free;
+      derived.Free;
+    end;
+  end;
+begin
+  StartTest('Inherited checkbox and radio indicators');
+  CompareIndicators(TUICheckBox.Create(180,32,root),TDerivedCheck.Create(180,32,root));
+  CompareIndicators(TUIRadioButton.Create(180,32,root),TDerivedRadio.Create(180,32,root));
+  EndTest;
+end;
+
 procedure TestPlainWrapper;
 const scales:array[0..3] of single=(1.0,1.25,1.5,2.0);
 var b:TUIButton; i,state:integer; plain,fx:TPixels;
@@ -544,6 +574,7 @@ begin
     root:=TUIElement.Create(W,H,nil);
     try
       TestDefaultFont;
+      TestInheritedIndicators;
       TestPlainWrapper;
       TestCaptionSuppression;
       TestContentShift;

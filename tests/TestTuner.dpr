@@ -12,6 +12,7 @@ uses
   Apus.Strings,
   Apus.Publics,
   Apus.Engine.API,
+  Apus.Engine.Keys,
   Apus.Engine.Window,
   Apus.Engine.Scene,
   Apus.Engine.UITypes,
@@ -262,6 +263,17 @@ procedure TestWrites;
   r.combo.curItem:=2;
   Refresh;
   Check(tMode=2,'combo box choice is written by the next poll');
+  with r.combo do begin
+   Check(onKey(ord(TKey.Enter),true,0),'closed Enter reaches the dialog');
+   Check(not onKey(ord(TKey.Space),true,0),'Space opens the list');
+   onKey(ord(TKey.Up),true,0);
+   Check(not onKey(ord(TKey.Escape),true,0) and (curItem=2),'Escape cancels only the list');
+   onKey(ord(TKey.Space),true,0);
+   onKey(ord(TKey.Up),true,0);
+   Check(not onKey(ord(TKey.Enter),true,0) and (curItem=1),'Enter commits only the list');
+   Check(onKey(ord(TKey.Enter),true,0),'second Enter reaches the dialog');
+   curItem:=2;
+  end;
 
   r:=tuner.RowOf('TunerColor');
   r.colorBtn.onChange(r.colorBtn,$FF000000,$FF112233);
