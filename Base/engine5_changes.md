@@ -4,6 +4,15 @@ Changes of the Base library (`Base/Apus.*`): what moved out of `Apus.Common`, re
 removed API, changed behaviour. Use it as the reference when updating old code. Changes of
 the engine modules are in [`engine_changes.md`](../engine_changes.md).
 
+## Numeric limits in Publics (2026-12-29)
+
+Use `PublishVar(@width,'Width',TVarTypeSingle).Range(4,60).Limits(2,80)`
+to set a slider range and separate inclusive write limits. A console or
+tuner write outside the limits raises a warning before changing the value
+or its changed flag. All described aliases at the same address participate.
+Direct assignments in the owner bypass this check. Existing ranges alone
+continue to affect only sliders.
+
 ## Threads and events (2026-12-27)
 
 - `IThread.IsRunning` follows the completion event used by `Wait`. A worker

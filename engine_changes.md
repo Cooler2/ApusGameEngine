@@ -6,6 +6,16 @@ behaviour. Newest first. The Base library (`Base/Apus.*`) has its own list:
 [`Base/engine5_changes.md`](Base/engine5_changes.md); `tools/engine5.upgrade` rewrites the
 mechanical renames of both.
 
+## Font scale and keyboard input (2026-12-29)
+
+`txt.SetScale` applies to subsequent `GetFont` calls on every thread. For sizes
+already multiplied by DPI, widget scale or a viewport dimension, add
+`fsIgnoreScale` to avoid scaling twice. Existing handles keep their size.
+See [Text and DPI](manual/text_and_dpi.md).
+
+Enter on a closed combo box now reaches the dialog hotkey. Use Space to
+open the list. Enter confirms an open list and Escape dismisses it.
+
 ## Scene blur (2026-12-29)
 
 `TBlurEffect` now smooths the whole background at normal strength. Existing
