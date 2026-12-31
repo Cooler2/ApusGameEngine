@@ -77,11 +77,14 @@ type
 
   procedure PostDebugMsg(st:string8;id:integer=0);
   procedure Breakpoint;
+  procedure PushDebugGroup(const name:String8);
+  procedure PopDebugGroup;
 
   // For internal use
  protected
   glVersion,glRenderer:string8;
   glVersionNum:single;
+  hasDebugGroups:boolean;
   wnd:TWindow; // window the backend was initialized for (main); per-frame work uses `window`
   class threadvar
    canPaint:integer;
@@ -126,6 +129,9 @@ implementation
   Apus.Engine.ShadersGL,
   Apus.Engine.Window,
   Apus.Log;
+
+threadvar
+ debugGroupLimit,debugLabelLimit:GLint;
 
 type
  // Low-level bridge from engine vertex data to OpenGL draw calls.
@@ -362,6 +368,12 @@ procedure TOpenGL.Init(window:TWindow);
   for i:=0 to cnt-1 do
    exList:=exList+#13#10+PAnsiChar(glGetStringi(GL_EXTENSIONS,i));
   Log.Debug('OpenGL extensions: '+exList);
+  hasDebugGroups:=pos(#13#10'GL_KHR_debug'#13#10,exList+#13#10)>0;
+  {$IFDEF GLES}
+  hasDebugGroups:=hasDebugGroups and Assigned(glPushDebugGroupKHR) and Assigned(glPopDebugGroupKHR);
+  {$ELSE}
+  hasDebugGroups:=(hasDebugGroups or GL_VERSION_4_3) and Assigned(glPushDebugGroup) and Assigned(glPopDebugGroup);
+  {$ENDIF}
   CheckForGLError(012);
 
   glVersionNum:=GetVersion;
@@ -405,6 +417,18 @@ procedure TOpenGL.InitThreadContext(window:TWindow);
 begin
  // CPU mip rows are tightly packed, including odd widths in RGB and R8.
  EnterGLThread;
+ debugGroupDepth:=0;
+ debugGroupLimit:=0;
+ if hasDebugGroups then begin
+  {$IFDEF GLES}
+  glGetIntegerv(GL_MAX_DEBUG_GROUP_STACK_DEPTH_KHR,@debugGroupLimit);
+  glGetIntegerv(GL_MAX_DEBUG_MESSAGE_LENGTH_KHR,@debugLabelLimit);
+  {$ELSE}
+  glGetIntegerv(GL_MAX_DEBUG_GROUP_STACK_DEPTH,@debugGroupLimit);
+  glGetIntegerv(GL_MAX_DEBUG_MESSAGE_LENGTH,@debugLabelLimit);
+  {$ENDIF}
+  dec(debugGroupLimit); // the default group occupies one slot
+ end;
  // Prime per-thread backend state for deterministic startup.
  // Keep lazy EnsureThreadState as fallback in all subsystems.
  target.Resized(window.clientWidth,window.clientHeight);
@@ -536,6 +560,16 @@ function TOpenGL.SetVSyncDivider(n: integer):boolean;
    exit(true);
   end;
   {$ENDIF}
+ end;
+
+procedure TOpenGL.PushDebugGroup(const name:String8);
+ begin
+  Apus.Engine.OpenGL.PushDebugGroup(name);
+ end;
+
+procedure TOpenGL.PopDebugGroup;
+ begin
+  Apus.Engine.OpenGL.PopDebugGroup;
  end;
 
 procedure TOpenGL.BeginPaint(target: TTexture);
@@ -852,31 +886,35 @@ begin
 end;
 
 procedure PushDebugGroup(const st:String8;id:integer=0);
+ var
+  labelText:String8;
  begin
-  // Functions may be absent on old drivers even with debug context requested.
-  if length(st)=0 then exit;
-  {$IFDEF GLES}
-  if @glPushDebugGroupKHR=nil then exit;
-  glPushDebugGroupKHR(GL_DEBUG_SOURCE_APPLICATION,id,length(st),@st[1]);
-  {$ELSE}
-  if @glPushDebugGroup=nil then exit;
-  glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION,id,length(st),@st[1]);
-  {$ENDIF}
+  if debugGroupLimit<=0 then exit;
+  // Count skipped levels so their pops cannot close a parent group.
   inc(debugGroupDepth);
+  if debugGroupDepth>debugGroupLimit then exit;
+  if (st='') or (length(st)>=debugLabelLimit) then
+   labelText:='Unnamed'
+  else
+   labelText:=st;
+  {$IFDEF GLES}
+  glPushDebugGroupKHR(GL_DEBUG_SOURCE_APPLICATION,id,length(labelText),@labelText[1]);
+  {$ELSE}
+  glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION,id,length(labelText),@labelText[1]);
+  {$ENDIF}
  end;
 
 procedure PopDebugGroup;
  begin
   // Keep this safe for error paths: never pop below zero.
   if debugGroupDepth<=0 then exit;
+  dec(debugGroupDepth);
+  if debugGroupDepth>=debugGroupLimit then exit;
   {$IFDEF GLES}
-  if @glPopDebugGroupKHR=nil then exit;
   glPopDebugGroupKHR;
   {$ELSE}
-  if @glPopDebugGroup=nil then exit;
   glPopDebugGroup;
   {$ENDIF}
-  dec(debugGroupDepth);
  end;
 
 procedure HandleGLDebugMessage(source,typ,id,severity:GLenum;len:GLsizei;const message_:PGLchar;userParam:PGLvoid); {$IFDEF DGL_WIN}stdcall{$ELSE}cdecl{$ENDIF};

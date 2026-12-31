@@ -86,6 +86,38 @@ some surface work and idle iterations can fall outside those scopes.
 These are elapsed CPU-side times. GPU work can finish later and cause
 a wait in a different call.
 
+## GPU capture groups
+
+Use `gfx.PushDebugGroup` and `gfx.PopDebugGroup` on the render thread to
+label submitted commands in a frame capture (for example, in Nsight Graphics).
+No vendor SDK is needed. Both calls do nothing on unsupported backends.
+Use short UTF-8 names. Empty or oversized names appear as `Unnamed`.
+
+`gfx.BeginPaint` opens `Frame` for the backbuffer or `RenderTarget:<name>`
+for a texture. All groups share one stack. Close the most recent group
+first, on the same thread, even when drawing raises an exception.
+
+```pascal
+gfx.BeginPaint(mirrorTexture);
+try
+  gfx.PushDebugGroup('Cars');
+  try
+    DrawCars;
+  finally
+    gfx.PopDebugGroup;
+  end;
+finally
+  gfx.EndPaint;
+end;
+```
+
+In a scene already painting to the backbuffer, use just the inner block.
+Groups can nest up to the driver limit. Deeper labels are skipped.
+Markers never flush a batch or add draw calls. A deferred draw belongs to
+the group active when it is submitted. Keep a complete `draw.BeginLines` /
+`draw.EndLines` pair inside the group, or place the markers around an
+existing `DebugDraw.Flush`. Splitting a batch can change the draw count.
+
 ## Isolate the cost
 
 Use [MeshStress](../demo/3-advanced/MeshStress) to vary geometry density

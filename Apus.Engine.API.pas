@@ -952,6 +952,10 @@ type
   procedure DrawDebugOverlay(idx:integer);
   // Do something meaningless (like glFlush) that can be detected by an external gfx debugger
   procedure Breakpoint;
+  // Render thread only. Nest capture groups with BeginPaint/EndPaint in LIFO order.
+  // Neither marker flushes batches. Both are no-ops without debug group support.
+  procedure PushDebugGroup(const name:String8);
+  procedure PopDebugGroup;
  end;
 
  TGameScene = Apus.Engine.Scene.TGameScene;
