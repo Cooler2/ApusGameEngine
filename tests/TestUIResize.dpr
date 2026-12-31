@@ -8,6 +8,8 @@ uses
   SysUtils,
   Types,
   Apus.Core,
+  Apus.Strings,
+  Apus.Files,
   Apus.Geom2D,
   Apus.EventMan,
   Apus.Engine.API,
@@ -17,6 +19,7 @@ uses
   Apus.Engine.UIWidgets,
   Apus.Engine.UIShapes,
   Apus.Engine.UILayout,
+  Apus.Engine.UITable,
   Apus.Engine.UIFileDialog,
   Apus.Engine.UIScene;
 
@@ -528,6 +531,63 @@ procedure TestFileDialogPlaces;
   EndTest;
  end;
 
+procedure TestPlacesGap(scale:single);
+ var
+  area,bar:TUIElement;
+  d:TTestDialog;
+  list:TUITable;
+  r:TRect;
+  x,y,i:integer;
+ begin
+  StartTest('File dialog: places scrollbar at '+IntToStr(round(scale*100))+'%');
+  area:=NewArea;
+  area.SetScale(scale);
+  d:=TTestDialog.Create(500,340,area,'FDGap');
+  d.SetPos(0,0,pivotTopLeft);
+  list:=TUITable(d.FindChildByName('FDGap\Locations'));
+  Check(Near(list.RowsWidth,list.clientWidth),'no gap without scrollbar');
+  d.recentFolders:=[Files.GetFullName('.')];
+  for i:=1 to 11 do d.favoriteFolders.Insert(0,'missing-'+IntToStr(i));
+  d.favoriteFolders.Insert(0,Files.GetFullName('..'));
+  d.Setup(TFileDialogRequest.Init(fdOpen));
+  bar:=list.scrollerV.GetElement;
+  Check(bar.flags.visible,'places scrollbar visible');
+  r:=bar.GetPosOnScreen;
+  Check(Near(list.globalScale,scale),'expected UI scale');
+  Check(Near(list.clientWidth-list.RowsWidth-bar.width,8),'eight units before the scrollbar');
+  x:=r.Left-round(4*scale);
+  y:=r.Top+round(list.rowHeight*scale/2);
+  Down(x,y);
+  Up;
+  Check((list.selected=-1) and (list.hoverRow=-1) and (list.hint=''),'gap ignores click and hover');
+  wnd.shiftState:=sscCtrl;
+  Down(x,y);
+  Up;
+  Check(length(d.favoriteFolders)=12,'Ctrl+click in gap keeps favorites');
+  Down(r.Left-round(21*scale),y);
+  MoveTo(x,y);
+  Up;
+  Check((hooked=nil) and (length(d.favoriteFolders)=12),'release in gap cancels badge click');
+  wnd.shiftState:=0;
+  Drag((r.Left+r.Right) div 2,r.Top+3,(r.Left+r.Right) div 2,r.Bottom-3);
+  Check(list.ScrollPos>0,'scrollbar drag scrolls places');
+  list.ScrollToRow(12);
+  y:=r.Top+round((12.5*list.rowHeight-list.ScrollPos)*scale);
+  x:=r.Left-round(21*scale);
+  wnd.shiftState:=sscCtrl;
+  Down(x,y);
+  Up;
+  Check(length(d.favoriteFolders)=13,'Ctrl+click pins recent');
+  list.ScrollToRow(0);
+  y:=r.Top+round(list.rowHeight*scale/2);
+  Down(x,y);
+  Up;
+  Check(length(d.favoriteFolders)=12,'Ctrl+click unpins favorite');
+  wnd.shiftState:=0;
+  FreeArea(area);
+  EndTest;
+ end;
+
 procedure TestWindowCorners;
  var
   area:TUIElement;
@@ -622,6 +682,8 @@ begin
   TestSplitter;
   TestFileDialog;
   TestFileDialogPlaces;
+  TestPlacesGap(1);
+  TestPlacesGap(1.5);
   TestWindowCorners;
   TestWindowPivot;
   writeln;

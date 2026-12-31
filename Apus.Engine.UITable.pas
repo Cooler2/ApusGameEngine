@@ -88,7 +88,7 @@ interface
    // Geometry in the client space of the table
    function ColumnLeft(col:integer):single;
    function ColumnWidth(col:integer):single;
-   function RowsWidth:single;              // the client width without the scrollbar (unless it overlays the rows)
+   function RowsWidth:single; virtual;     // the client width without the scrollbar (unless it overlays the rows)
    function RowsHeight:single;             // visible rows below the header, above the horizontal bar (ditto)
    function ScrollX:single;
    function ScrollPos:single;              // how far the rows are scrolled up

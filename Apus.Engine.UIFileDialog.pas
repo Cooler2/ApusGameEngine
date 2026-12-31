@@ -287,6 +287,7 @@ implementation
    missing:array of boolean; // by the index in paths: the folder was not found when the rows were built
    pressedPath:String8;
    pressedAction:boolean;
+   function RowsWidth:single; override;
    function IsMissing(tag:NativeInt):boolean;
    procedure onMouseButtons(button:byte;state:boolean); override;
    procedure onMouseMove; override;
@@ -306,6 +307,7 @@ implementation
   TREE_MIN_HEIGHT=100; // the folder tree keeps at least this when the list grows
   LOCATIONS_DEFAULT_HEIGHT=160; // the default tallest places list, a share of the column below that
   LOCATION_ACTION_WIDTH=26;
+  LOCATION_SCROLL_GAP=8;
   LIST_FRAME=2; // the padding of a list under its frame: the widest one, with the focus
   TITLE_HEIGHT=27; // the window title: a bit taller than wcTitleHeight for the bold caption
   CLOSE_BUTTON_HEIGHT=18;
@@ -811,6 +813,13 @@ implementation
   end;
   gfx.clip.Restore;
   DrawListFrame(list);
+ end;
+
+ // Drawing, hover and both ends of a click share the same inactive strip.
+ function TLocationsList.RowsWidth:single;
+ begin
+  result:=inherited RowsWidth;
+  if scrollerV.GetElement.flags.visible then result:=Math.Max(0.0,result-LOCATION_SCROLL_GAP);
  end;
 
  function TLocationsList.IsMissing(tag:NativeInt):boolean;
@@ -1844,6 +1853,7 @@ implementation
   StyleTable(table);
   StyleTable(directoryOutline);
   StyleTable(locationsList);
+  locationsList.overlayScrollbars:=false; // reserve the full hit area of the scrollbar
   pinButton:=Button('PinFolder','',PinFolder);
   pinButton.drawer:=DrawPinButton;
  end;
