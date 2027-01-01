@@ -146,8 +146,8 @@ Invoke-FpcTarget 'tests/TestNinePatch.dpr'
 Invoke-FpcTarget 'tests/TestEngineTypes.dpr'
 # A static font import can survive smart linking through unit finalization.
 $unexpected=Get-ChildItem (Join-Path $outFull 'TestEngineTypes') -Filter '*.ppu' |
-  Where-Object { ($_.Name -like 'Apus.Engine.*' -and $_.Name -ne 'Apus.Engine.Types.ppu') -or $_.Name -like '*freetype*' }
-if($unexpected){ throw "Unexpected dependencies of Engine.Types: $($unexpected.Name -join ', ')" }
+  Where-Object { ($_.Name -like 'Apus.Engine.*' -and $_.Name -ne 'Apus.Engine.Materials.ppu') -or $_.Name -like '*freetype*' }
+if($unexpected){ throw "Unexpected dependencies of Engine.Materials: $($unexpected.Name -join ', ')" }
 Invoke-FpcTarget 'tests/TestSurface.dpr'
 Invoke-FpcTarget 'tests/TestGpuLayout.dpr'
 Invoke-FpcTarget 'tests/TestHttpGameClient.dpr'

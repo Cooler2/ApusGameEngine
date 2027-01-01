@@ -2,7 +2,7 @@
 {$APPTYPE CONSOLE}
 program TestEngineTypes;
 uses
-  SysUtils, Apus.Core, Apus.Engine.Types;
+  SysUtils, Apus.Core, Apus.Geom3D, Apus.Engine.Materials;
 
 {$I ..\Base\tests\Test.inc}
 

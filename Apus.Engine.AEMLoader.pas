@@ -2,11 +2,11 @@
 // Copyright (C) 2026 Apus Software. Distributed under the BSD-3 license.
 unit Apus.Engine.AEMLoader;
 interface
-uses Apus.Core, Apus.Geom3D, Apus.Engine.Types, Apus.Engine.Mesh;
+uses Apus.Core, Apus.Geom3D, Apus.Engine.Materials, Apus.Engine.Mesh;
 
 type
-  TModelAlphaMode=Apus.Engine.Types.TModelAlphaMode;
-  TModelMaterial=Apus.Engine.Types.TModelMaterial;
+  TModelAlphaMode=Apus.Engine.Materials.TModelAlphaMode;
+  TModelMaterial=Apus.Engine.Materials.TModelMaterial;
 
   TAemTextureHint=record
     role,path:String8;

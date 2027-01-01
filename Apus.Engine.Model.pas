@@ -3,11 +3,11 @@
 unit Apus.Engine.Model;
 interface
 uses Apus.Core, Apus.Geom3D, Apus.Engine.AEMLoader, Apus.Engine.GpuMesh, Apus.Engine.Mesh,
-  Apus.Engine.Resources, Apus.Engine.Types;
+  Apus.Engine.Resources, Apus.Engine.Materials;
 
 type
-  TModelAlphaMode=Apus.Engine.Types.TModelAlphaMode;
-  TModelMaterial=Apus.Engine.Types.TModelMaterial;
+  TModelAlphaMode=Apus.Engine.Materials.TModelAlphaMode;
+  TModelMaterial=Apus.Engine.Materials.TModelMaterial;
 
   // Indices identify a part, its texture hints and its logical material slot.
   TModelDrawPart=record

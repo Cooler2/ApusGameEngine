@@ -9,12 +9,12 @@ continue to select their own stock program.
 
 ## Sharing material data with a server or tool
 
-Use `Apus.Engine.Types` in shared units that only compute material values.
+Use `Apus.Engine.Materials` in shared units that only compute material values.
 It depends on Base and the Pascal runtime. It does not load the model
 decoder, game, UI or font renderer.
 
 ```pascal
-uses Apus.Engine.Types;
+uses Apus.Engine.Materials;
 
 function MattePaint:TModelMaterial;
 begin

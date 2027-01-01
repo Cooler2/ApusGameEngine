@@ -8,7 +8,7 @@ unit Apus.Engine.API;
 interface
  uses Apus.Core, Apus.Lib, Apus.Engine.Types, Apus.Engine.Window, Apus.Engine.Keys,
    Apus.Images, Apus.Geom2D, Apus.Geom3D, Apus.Colors, Apus.EventMan, Apus.VertexLayout,
-   Apus.Engine.GpuLayout,
+   Apus.Engine.GpuLayout, Apus.Engine.Materials,
    Apus.Engine.Mesh, Apus.Engine.Model, Apus.Engine.Resources, Apus.Engine.Scene, Apus.Engine.UIScene;
 
 const
@@ -590,7 +590,7 @@ type
   procedure Material(color:cardinal); overload;
   procedure Material(color:cardinal;shininess:single); overload;
   // PBR material and borrowed textures. Nil clears the corresponding map.
-  procedure Material(const material:Apus.Engine.Model.TModelMaterial;
+  procedure Material(const material:Apus.Engine.Materials.TModelMaterial;
     colorMap:TTexture=nil;normalMap:TTexture=nil;normalStrength:single=1.0); overload;
   // Shadow mapping. shadowMainPass uses the light camera captured in the last depth pass.
   procedure Shadow(mode:TShadowMapMode;shadowMap:TTexture=nil;depthBias:single=0.002);
@@ -705,8 +705,8 @@ type
  TModelDrawPart=Apus.Engine.Model.TModelDrawPart;
  TModelMaterialBinder=Apus.Engine.Model.TModelMaterialBinder;
  TModelStockMaterials=Apus.Engine.Model.TModelStockMaterials;
- TModelMaterial=Apus.Engine.Types.TModelMaterial;
- TModelAlphaMode=Apus.Engine.Types.TModelAlphaMode;
+ TModelMaterial=Apus.Engine.Materials.TModelMaterial;
+ TModelAlphaMode=Apus.Engine.Materials.TModelAlphaMode;
 
  PMultiTexLayer=^TMultiTexLayer;
  TMultiTexLayer=record
