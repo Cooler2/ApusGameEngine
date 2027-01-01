@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Apus Software. Distributed under the BSD-3 license.
 unit Apus.Engine.Model;
 interface
-uses Apus.Core, Apus.Geom3D, Apus.Engine.AEMLoader, Apus.Engine.GpuMesh, Apus.Engine.Mesh,
+uses Apus.Core, Apus.Geom3D, Apus.Engine.ModelData, Apus.Engine.GpuMesh, Apus.Engine.Mesh,
   Apus.Engine.Resources, Apus.Engine.Materials;
 
 type
@@ -25,7 +25,7 @@ type
   TModelAsset=class
   private
     fSourcePath:String8;
-    fData:TAemStaticData;
+    fData:TModelData;
     fGpuMeshes:array of TGpuMesh;
     constructor Create(const fileName:String8);
     procedure FreeGpuMeshes;
@@ -148,7 +148,7 @@ type
 
 implementation
 uses SysUtils, Math, Apus.Strings, Apus.Files, Apus.Log, Apus.Engine.API,
-  Apus.Engine.Graphics, Apus.Engine.ImageTools;
+  Apus.Engine.Graphics, Apus.Engine.ImageTools, Apus.Engine.AEMLoader;
 
 constructor TModelAsset.Create(const fileName:String8);
 begin
@@ -455,7 +455,7 @@ end;
 procedure TModelInstance.SetBoneDelta(bone:integer;const delta:TMat4);
 begin
   if (bone<0) or (bone>=length(fDelta)) then raise EError.Create('Invalid bone index');
-  if not RigidTransform(delta) then raise EError.Create('Expected rigid bone delta');
+  if not IsRigidTransform(delta) then raise EError.Create('Expected rigid bone delta');
   fDelta[bone]:=delta;
   fDirty:=true;
 end;
@@ -583,7 +583,7 @@ var
   state:TTransformState;
   placement:TMat4d;
   nodeIndex,partIndex:integer;
-  data:TAemStaticData;
+  data:TModelData;
   gpuMesh:TGpuMesh;
 begin
   Assert(length(fAsset.fGpuMeshes)>0,'Upload the model asset before drawing');

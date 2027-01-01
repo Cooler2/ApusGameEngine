@@ -15,6 +15,32 @@ defines the terms that the rest of the chapter relies on.
 
 ## 1. How an AEM model is organized
 
+### Reading a model without a renderer
+
+[ModelData](../Apus.Engine.ModelData.pas) defines the CPU representation
+independently of the file format. It uses [Mesh](../Apus.Engine.Mesh.pas)
+and [Materials](../Apus.Engine.Materials.pas). A converter or server that
+reads AEM files can use the decoder directly.
+
+```pascal
+program InspectAEM;
+uses Apus.Engine.ModelData, Apus.Engine.AEMLoader;
+
+var data:TModelData;
+begin
+  data:=LoadStaticAEM('models/grandstand.aem');
+  try
+    writeln(length(data.meshes));
+  finally
+    data.Free;
+  end;
+end.
+```
+
+The returned object owns the mesh geometry. For drawing, use
+`TModelAsset.LoadAEM` as shown below. This convenience method calls the
+same decoder and keeps the data alive for the lifetime of the asset.
+
 ### What the file contains and what it leaves to the game
 
 An AEM file describes *what* to draw: the geometry, its levels of detail, and for each

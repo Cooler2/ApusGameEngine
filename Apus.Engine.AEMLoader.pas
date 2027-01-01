@@ -2,63 +2,27 @@
 // Copyright (C) 2026 Apus Software. Distributed under the BSD-3 license.
 unit Apus.Engine.AEMLoader;
 interface
-uses Apus.Core, Apus.Geom3D, Apus.Engine.Materials, Apus.Engine.Mesh;
+uses Apus.Core, Apus.Geom3D, Apus.Engine.Materials, Apus.Engine.ModelData;
 
 type
   TModelAlphaMode=Apus.Engine.Materials.TModelAlphaMode;
   TModelMaterial=Apus.Engine.Materials.TModelMaterial;
 
-  TAemTextureHint=record
-    role,path:String8;
-  end;
-
-  TAemBinding=record
-    slotIndex:integer;
-    hints:array of TAemTextureHint;
-    material:TModelMaterial; // defaults for AEM 0.0
-  end;
-
-  TAemBone=record
-    name:String8;
-    parent:integer;
-    restLocal,inverseBind:TMat4;
-  end;
-
-  TAemMesh=record
-    joints:array of TJoints4;
-    weights:array of TWeights4;
-    geometry:TMesh;
-    bindings:IntArray; // one binding index per part; parts are stored as TMesh sections
-  end;
-
-  TAemNode=record
-    name:String8;
-    meshIndex:integer; // -1 for a transform-only node
-    meshToAsset:TMat4d;
-  end;
-
-  TAemLOD=record
-    minScreenHeight:single;
-    nodes:IntArray;
-  end;
-
-  // Intermediate CPU data owned by the caller of LoadStaticAEM.
-  TAemStaticData=class
-    slots:Strings8;
-    bindings:array of TAemBinding;
-    meshes:array of TAemMesh;
-    bones:array of TAemBone;
-    nodes:array of TAemNode;
-    levels:array of TAemLOD;
-    bounds:TBox3;
-    destructor Destroy; override;
-  end;
+  // Compatibility names for callers of the original decoder.
+  TAemTextureHint=Apus.Engine.ModelData.TModelTextureHint;
+  TAemBinding=Apus.Engine.ModelData.TModelBinding;
+  TAemBone=Apus.Engine.ModelData.TModelBone;
+  TAemMesh=Apus.Engine.ModelData.TModelMesh;
+  TAemNode=Apus.Engine.ModelData.TModelNode;
+  TAemLOD=Apus.Engine.ModelData.TModelLOD;
+  TAemStaticData=Apus.Engine.ModelData.TModelData;
 
   function RigidTransform(const m:TMat4):boolean;
-  function LoadStaticAEM(const fileName:String8):TAemStaticData;
+  // Caller owns the decoded data, including its mesh geometry.
+  function LoadStaticAEM(const fileName:String8):TModelData;
 
 implementation
-uses SysUtils, Apus.Types, Apus.Files, Apus.Strings, Apus.Geom2D;
+uses SysUtils, Apus.Types, Apus.Files, Apus.Strings, Apus.Geom2D, Apus.Engine.Mesh;
 
 const
   HEADER_SIZE=20;
@@ -76,7 +40,6 @@ const
   MATERIAL_PARAMS_SIZE=52;
   MATERIAL_VERTEX_COLOR=1;
   MATERIAL_DOUBLE_SIDED=2;
-  MAX_POSITION:single=1e30; // TBox3 uses this magnitude for empty bounds
   MAX_SINGLE=3.4028234663852886e38; // largest finite single (Math.MaxSingle)
 
 type
@@ -220,7 +183,7 @@ begin
   if r.U16<>0 then Fail('reserved','must be zero',2);
 end;
 
-procedure ReadMaterials(var r:TChunkReader; model:TAemStaticData; minorVersion:integer);
+procedure ReadMaterials(var r:TChunkReader; model:TModelData; minorVersion:integer);
 var i,j,k,slotIndex,paramsSize:integer;
 begin
   SetLength(model.slots,r.Count(4));
@@ -252,7 +215,7 @@ begin
   r.Finish;
 end;
 
-procedure ReadMesh(var r:TChunkReader; var dst:TAemMesh; model:TAemStaticData);
+procedure ReadMesh(var r:TChunkReader; var dst:TModelMesh; model:TModelData);
 const
   MASK_NORMAL=1;
   MASK_UV0=2;
@@ -301,7 +264,7 @@ begin
   mesh.SetVertexCount(vertexCount,attrs);
   for i:=0 to high(mesh.positions) do begin
     p:=r.V3;
-    if (abs(p.x)>MAX_POSITION) or (abs(p.y)>MAX_POSITION) or (abs(p.z)>MAX_POSITION) then
+    if (abs(p.x)>MAX_MODEL_POSITION) or (abs(p.y)>MAX_MODEL_POSITION) or (abs(p.z)>MAX_MODEL_POSITION) then
       r.Invalid('vertex position out of range');
     mesh.positions[i]:=p;
   end;
@@ -355,7 +318,7 @@ begin
   mesh.Finish;
 end;
 
-procedure ReadMeshes(var r:TChunkReader; model:TAemStaticData);
+procedure ReadMeshes(var r:TChunkReader; model:TModelData);
 var i:integer;
 begin
   SetLength(model.meshes,r.Count(24));
@@ -364,7 +327,7 @@ begin
   r.Finish;
 end;
 
-procedure ReadNodes(var r:TChunkReader; model:TAemStaticData);
+procedure ReadNodes(var r:TChunkReader; model:TModelData);
 var
   i,j,k,parent,visibleNodes:integer;
   m:TMat4d;
@@ -396,7 +359,7 @@ begin
   r.Finish;
 end;
 
-procedure ReadLevels(var r:TChunkReader; model:TAemStaticData);
+procedure ReadLevels(var r:TChunkReader; model:TModelData);
 var
   seen:IntArray;
   level,i,node:integer;
@@ -429,7 +392,7 @@ begin
   r.Finish;
 end;
 
-procedure ImplicitLevel(model:TAemStaticData);
+procedure ImplicitLevel(model:TModelData);
 var node,count:integer;
 begin
   SetLength(model.levels,1);
@@ -461,7 +424,7 @@ begin
     r.Invalid('bounds do not enclose geometry');
 end;
 
-procedure ReadBounds(var r:TChunkReader; model:TAemStaticData);
+procedure ReadBounds(var r:TChunkReader; model:TModelData);
 var
   i,corner:integer;
   meshBounds:TBox3;
@@ -478,7 +441,7 @@ begin
         if corner and 2<>0 then p.y:=meshBounds.max.y;
         if corner and 4<>0 then p.z:=meshBounds.max.z;
         p:=meshToAsset.TransformPoint(p);
-        if not ((abs(p.x)<=MAX_POSITION) and (abs(p.y)<=MAX_POSITION) and (abs(p.z)<=MAX_POSITION)) then
+        if not ((abs(p.x)<=MAX_MODEL_POSITION) and (abs(p.y)<=MAX_MODEL_POSITION) and (abs(p.z)<=MAX_MODEL_POSITION)) then
           r.Invalid('transformed mesh bounds out of range');
         model.bounds.Include(Vec3(p.x,p.y,p.z));
       end;
@@ -489,29 +452,18 @@ begin
 end;
 
 function RigidTransform(const m:TMat4):boolean;
-var i,j:integer;
 begin
-  result:=false;
-  for i:=0 to 3 do
-    for j:=0 to 3 do
-      if not (abs(m.v[i,j])<=MAX_POSITION) then exit;
-  if (m.v[0,3]<>0) or (m.v[1,3]<>0) or (m.v[2,3]<>0) or (m.v[3,3]<>1) then exit;
-  for i:=0 to 2 do begin
-    if abs(m.Row(i).xyz.Length2-1)>0.0001 then exit;
-    for j:=0 to i-1 do
-      if abs(m.Row(i).xyz.Dot(m.Row(j).xyz))>0.0001 then exit;
-  end;
-  result:=m.ToMat4d.ToMat3.Determinant>0;
+  result:=IsRigidTransform(m);
 end;
 
 // The first skin format stores rigid bind transforms in asset space and
 // uses baked mesh coordinates. No additional node transform may be applied.
-procedure ReadSkin(var r:TChunkReader;model:TAemStaticData);
+procedure ReadSkin(var r:TChunkReader;model:TModelData);
 var
   i,j,k,n:integer;
   bind:TMat4;
   total:double;
-  m:^TAemMesh;
+  m:^TModelMesh;
 begin
   n:=r.Count(56);
   if (n<1) or (n>256) then r.Invalid('invalid bone count');
@@ -563,7 +515,7 @@ begin
   result:=(id=AEM_MESH) or (id=AEM_MTRL) or (id=AEM_NODE) or (id=AEM_BBOX) or (id=AEM_LOD0) or (id=AEM_SKIN);
 end;
 
-procedure Decode(const data:ByteArray; model:TAemStaticData);
+procedure Decode(const data:ByteArray; model:TModelData);
 var
   directory:array of TChunk;
   fileBuffer:TBuffer;
@@ -687,10 +639,10 @@ begin
   end;
 end;
 
-function LoadStaticAEM(const fileName:String8):TAemStaticData;
-var model:TAemStaticData;
+function LoadStaticAEM(const fileName:String8):TModelData;
+var model:TModelData;
 begin
-  model:=TAemStaticData.Create;
+  model:=TModelData.Create;
   try
     try
       Decode(ReadFileBytes(fileName),model);
@@ -702,13 +654,6 @@ begin
   finally
     model.Free;
   end;
-end;
-
-destructor TAemStaticData.Destroy;
-var i:integer;
-begin
-  for i:=0 to high(meshes) do meshes[i].geometry.Free;
-  inherited;
 end;
 
 end.
