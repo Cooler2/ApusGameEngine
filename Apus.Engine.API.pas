@@ -705,8 +705,8 @@ type
  TModelDrawPart=Apus.Engine.Model.TModelDrawPart;
  TModelMaterialBinder=Apus.Engine.Model.TModelMaterialBinder;
  TModelStockMaterials=Apus.Engine.Model.TModelStockMaterials;
- TModelMaterial=Apus.Engine.Model.TModelMaterial;
- TModelAlphaMode=Apus.Engine.Model.TModelAlphaMode;
+ TModelMaterial=Apus.Engine.Types.TModelMaterial;
+ TModelAlphaMode=Apus.Engine.Types.TModelAlphaMode;
 
  PMultiTexLayer=^TMultiTexLayer;
  TMultiTexLayer=record

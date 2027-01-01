@@ -61,6 +61,30 @@ type
 
  TIndices=WordArray;
 
+ {$SCOPEDENUMS ON}
+ // How the stock shader treats coverage: base color alpha x color map alpha x vertex alpha.
+ TModelAlphaMode=(
+   Opaque, // coverage is ignored
+   Cutout, // fragments with coverage below alphaCutoff are discarded
+   Blend); // the part is blended by coverage
+ {$SCOPEDENUMS OFF}
+
+ // Material colors and parameters as authored. Colors are scene-linear, not sRGB-encoded.
+ TModelMaterial=record
+   baseColor:TVec4; // linear RGB and alpha
+   emissionColor:TVec3; // linear RGB
+   emissionStrength:single;
+   specular:single; // specular level, 0.5 for common dielectrics
+   roughness:single;
+   metallic:single;
+   alphaCutoff:single; // stored for every alpha mode
+   alphaMode:TModelAlphaMode;
+   vertexColor:boolean; // mesh colors tint this part
+   doubleSided:boolean; // hint: the part is meant to be seen from both sides
+   class function Default:TModelMaterial; static;
+   function Emission:TVec3; // emissionColor*emissionStrength
+ end;
+
  // Kind of a mouse-move event delivered to a gameplay scene, set by the UI dispatcher
  // before calling the scene handler (read it via window.moveKind):
  //  mkLeave - cursor just moved from the world onto a consuming UI element (act: stop/hide world cursor)
@@ -352,6 +376,26 @@ const
  // Aspect ratios within this relative tolerance are treated as equal
  // (avoids 1px bars from integer rounding)
  SURFACE_ASPECT_TOLERANCE=0.01;
+
+function TModelMaterial.Emission:TVec3;
+begin
+  result:=emissionColor*emissionStrength;
+end;
+
+// Also the implicit material of AEM 0.0 bindings (see aem_format.md).
+class function TModelMaterial.Default:TModelMaterial;
+begin
+  result.baseColor:=Vec4(1,1,1,1);
+  result.emissionColor:=Vec3(0,0,0);
+  result.emissionStrength:=0;
+  result.specular:=0.5;
+  result.roughness:=0.5;
+  result.metallic:=0;
+  result.alphaCutoff:=0.5;
+  result.alphaMode:=TModelAlphaMode.Opaque;
+  result.vertexColor:=true;
+  result.doubleSided:=false;
+end;
 
 function MakeSize(width,height:integer):TSize;
  begin

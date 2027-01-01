@@ -99,6 +99,7 @@ run_test tests/TestTuner.dpr
 run_test tests/TestWindowLock.dpr
 run_test tests/TestVirtualMouse.dpr
 run_test tests/TestNinePatch.dpr
+run_test tests/TestEngineTypes.dpr
 run_test tests/TestSurface.dpr
 run_test tests/TestGpuLayout.dpr
 run_test tests/TestHttpGameClient.dpr

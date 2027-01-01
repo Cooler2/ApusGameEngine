@@ -2,32 +2,11 @@
 // Copyright (C) 2026 Apus Software. Distributed under the BSD-3 license.
 unit Apus.Engine.AEMLoader;
 interface
-uses Apus.Core, Apus.Geom3D, Apus.Engine.Mesh;
+uses Apus.Core, Apus.Geom3D, Apus.Engine.Types, Apus.Engine.Mesh;
 
 type
-  {$SCOPEDENUMS ON}
-  // How the stock shader treats coverage: base color alpha x color map alpha x vertex alpha.
-  TModelAlphaMode=(
-    Opaque, // coverage is ignored
-    Cutout, // fragments with coverage below alphaCutoff are discarded
-    Blend); // the part is blended by coverage
-  {$SCOPEDENUMS OFF}
-
-  // Material colors and parameters as authored. Colors are scene-linear, not sRGB-encoded.
-  TModelMaterial=record
-    baseColor:TVec4; // linear RGB and alpha
-    emissionColor:TVec3; // linear RGB
-    emissionStrength:single;
-    specular:single; // specular level, 0.5 for common dielectrics
-    roughness:single;
-    metallic:single;
-    alphaCutoff:single; // stored for every alpha mode
-    alphaMode:TModelAlphaMode;
-    vertexColor:boolean; // mesh colors tint this part
-    doubleSided:boolean; // hint: the part is meant to be seen from both sides
-    class function Default:TModelMaterial; static;
-    function Emission:TVec3; // emissionColor*emissionStrength
-  end;
+  TModelAlphaMode=Apus.Engine.Types.TModelAlphaMode;
+  TModelMaterial=Apus.Engine.Types.TModelMaterial;
 
   TAemTextureHint=record
     role,path:String8;
@@ -192,26 +171,6 @@ begin
     end;
   segment:=copy(path,start,maxInt);
   result:=(segment<>'') and (segment<>'.') and (segment<>'..');
-end;
-
-function TModelMaterial.Emission:TVec3;
-begin
-  result:=emissionColor*emissionStrength;
-end;
-
-// Values a version 0.0 binding implies, as listed in aem_format.md.
-class function TModelMaterial.Default:TModelMaterial;
-begin
-  result.baseColor:=Vec4(1,1,1,1);
-  result.emissionColor:=Vec3(0,0,0);
-  result.emissionStrength:=0;
-  result.specular:=0.5;
-  result.roughness:=0.5;
-  result.metallic:=0;
-  result.alphaCutoff:=0.5;
-  result.alphaMode:=TModelAlphaMode.Opaque;
-  result.vertexColor:=true;
-  result.doubleSided:=false;
 end;
 
 procedure ReadMaterialParams(var r:TChunkReader; bindingIndex:integer; out m:TModelMaterial);

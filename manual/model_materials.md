@@ -7,6 +7,29 @@ meshes and AEM parts use the same material and light settings. `UseSimple` selec
 texture-stage shader for subsequent mesh draws. Painter calls such as `draw.Line`
 continue to select their own stock program.
 
+## Sharing material data with a server or tool
+
+Use `Apus.Engine.Types` in shared units that only compute material values.
+It depends on Base and the Pascal runtime. It does not load the model
+decoder, game, UI or font renderer.
+
+```pascal
+uses Apus.Engine.Types;
+
+function MattePaint:TModelMaterial;
+begin
+  result:=TModelMaterial.Default;
+  result.roughness:=0.8;
+  result.alphaMode:=TModelAlphaMode.Opaque;
+end;
+```
+
+The client can pass the result straight to `shader.Material`. The names in
+`Apus.Engine.AEMLoader`, `Apus.Engine.Model` and `Apus.Engine.API` alias
+the same types. Keep `Apus.Engine.API` in the rendering code. Even an
+implementation-only import pulls in the game runtime and can require
+the FreeType DLL at process startup.
+
 ## Procedural meshes
 
 ```pascal
