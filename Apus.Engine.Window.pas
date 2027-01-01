@@ -705,7 +705,7 @@ implementation
  uses Types, SysUtils, Apus.EventMan, Apus.Lib, Apus.GfxFormats, Apus.Files, Apus.Strings,
    {$IFDEF MSWINDOWS}Apus.Engine.Clipboard,{$ENDIF}
    Apus.Engine.API, Apus.Engine.UIScene,
-   Apus.Engine.UITypes, Apus.Engine.TextDraw
+   Apus.Engine.UITypes
    {$IFDEF DEBUG},Apus.Engine.UIInspector{$ENDIF};
 
 const

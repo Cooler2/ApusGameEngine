@@ -1104,6 +1104,9 @@ type
   // This should be called every frame for each point that should be available for navigation
   // during the next frame
   procedure DPadCustomPoint(x,y:single); virtual; abstract;
+ protected
+  // Only the runtime knows whether this thread may pump native messages.
+  procedure PumpDelayMessages; virtual;
  end;
 
 var
@@ -1174,7 +1177,7 @@ var
  procedure DrawToTexture(tex:TTexture;mipLevel:integer=0);
 
  // Process events/system messages and wait at least time ms
- procedure Delay(time:integer); inline;
+ procedure Delay(time:integer);
 
  // Returns value of the Animated Value sampled at the current frame time
  function CurValue(var av:TAnimatedValue):single; inline;
@@ -1209,8 +1212,8 @@ var
  procedure CriticalError(const msg:String8);
 
 implementation
- uses SysUtils, Apus.Strings, Apus.Utils, Apus.Publics, Apus.Engine.ImageTools, Apus.Engine.Game,
-   TypInfo, Apus.Engine.Tools, Apus.Engine.Graphics, Apus.FastGFX, Apus.Engine.NinePatch;
+ uses SysUtils, Apus.Strings, Apus.Utils, Apus.Publics, Apus.Engine.ImageTools,
+   TypInfo, Apus.Engine.Graphics, Apus.FastGFX, Apus.Engine.NinePatch;
 
  var
   ninePatchHash:TObjectHash;
@@ -1362,9 +1365,20 @@ procedure FreeImage(var img:TTexture);
    gfx.resman.FreeImage(img);
  end;
 
-procedure Delay(time:integer);
+procedure TGameBase.PumpDelayMessages;
  begin
-  Apus.Engine.Game.Delay(time);
+ end;
+
+procedure Delay(time:integer);
+ var
+  deadline:int64;
+ begin
+  deadline:=CoreTime.Ticks+time;
+  repeat
+   HandleSignals;
+   if game<>nil then game.PumpDelayMessages;
+   CoreTime.Sleep(Clamp(deadline-CoreTime.Ticks,0,20));
+  until CoreTime.Ticks>=deadline;
  end;
 
 function CurValue(var av:TAnimatedValue):single;

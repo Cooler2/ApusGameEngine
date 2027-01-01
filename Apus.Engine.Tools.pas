@@ -9,8 +9,7 @@
 unit Apus.Engine.Tools;
 interface
  uses Apus.Core, Apus.Engine.API, Apus.Images,
-    Apus.Engine.UIWidgets, Apus.Engine.UIShapes,
-    Apus.Engine.Game;
+    Apus.Engine.UIWidgets, Apus.Engine.UIShapes;
 
 var
  rootDir:string='';

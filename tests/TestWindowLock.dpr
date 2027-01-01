@@ -21,6 +21,11 @@ uses
 {$I ..\Base\tests\Test.inc}
 
 type
+  TDelayGame=class(TGameBase)
+    pumps:integer;
+    procedure PumpDelayMessages; override;
+  end;
+
   TCounter=class
     count:integer;
     procedure Increment;
@@ -798,7 +803,32 @@ procedure TestWorkerThread;
   EndTest;
  end;
 
+procedure TDelayGame.PumpDelayMessages;
+ begin
+  inc(pumps);
+ end;
+
+procedure TestDelay;
+ var
+  runtime:TDelayGame;
+ begin
+  StartTest('Delay with and without a game');
+  Delay(0);
+  {$IFDEF FPC}{$WARN 4046 OFF}{$ELSE}{$WARN CONSTRUCTING_ABSTRACT OFF}{$ENDIF}
+  runtime:=TDelayGame.Create(nil,nil);
+  {$IFDEF FPC}{$WARN 4046 ON}{$ELSE}{$WARN CONSTRUCTING_ABSTRACT ON}{$ENDIF}
+  try
+   Delay(0);
+   Check(runtime.pumps=1,'zero delay pumps messages once');
+  finally
+   game:=nil;
+   runtime.Free;
+  end;
+  EndTest;
+ end;
+
 begin
+  TestDelay;
   TestLockContext;
   TestQueueCall;
   TestClose;
@@ -812,5 +842,6 @@ begin
   TestFocus;
   TestRemovedMouseState;
   TestEffectReplace;
+  if testsFailed>0 then ExitCode:=1;
   if IsDebuggerPresent then readln;
 end.

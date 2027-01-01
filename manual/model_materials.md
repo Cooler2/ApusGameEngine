@@ -26,9 +26,8 @@ end;
 
 The client can pass the result straight to `shader.Material`. The names in
 `Apus.Engine.AEMLoader`, `Apus.Engine.Model` and `Apus.Engine.API` alias
-the same types. Keep `Apus.Engine.API` in the rendering code. Even an
-implementation-only import pulls in the game runtime and can require
-the FreeType DLL at process startup.
+the same types. Keep `Apus.Engine.API` in the rendering code. It also brings in
+window, scene and UI support.
 
 ## Procedural meshes
 

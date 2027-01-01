@@ -170,6 +170,7 @@ type
 
   procedure HandleGamepadNavigation;
   procedure PrepareRun;
+  procedure PumpDelayMessages; override;
   procedure MainThreadLoop;
  end;
 
@@ -180,7 +181,7 @@ implementation
  uses Types, SysUtils, TypInfo, Apus.Engine.CmdProc, Apus.Images, Apus.FastGFX, Apus.Engine.ImageTools,
       Apus.Engine.Resources,
       Apus.EventMan, Apus.Engine.Scene, Apus.Engine.UI, Apus.Engine.UITypes, Apus.Engine.UIScene,
-      Apus.Publics, Apus.GfxFormats, Apus.Engine.TextDraw,
+      Apus.Publics, Apus.GfxFormats,
       Apus.Engine.Controller,
   Apus.Colors,
   Apus.Engine.RobotAPI,
@@ -1650,19 +1651,16 @@ begin
 end;
 
 
-procedure Delay(time:integer);
-var
- t:int64;
+procedure TGame.PumpDelayMessages;
 begin
- t:=CoreTime.Ticks+time;
- repeat
-  HandleSignals;
-  if (game<>nil) and (TGame(game).mainThread<>nil) and TGame(game).mainThread.IsCurrent then
-   window.ProcessMessages;
-  CoreTime.Sleep(Clamp(t-CoreTime.Ticks,0,20));
- until CoreTime.Ticks>=t;
+ if (mainThread<>nil) and mainThread.IsCurrent then window.ProcessMessages;
 end;
 
+// Compatibility for callers that qualify Delay with Apus.Engine.Game.
+procedure Delay(time:integer);
+begin
+ Apus.Engine.API.Delay(time);
+end;
 
 function TGame.OnFrame:boolean;
 begin

@@ -137,6 +137,10 @@ Invoke-FpcTarget 'tests/TestUIInspector.dpr'
 Invoke-FpcTarget 'tests/TestUISlider.dpr'
 Invoke-FpcTarget 'tests/TestTuner.dpr'
 Invoke-FpcTarget 'tests/TestWindowLock.dpr'
+# Window and API consumers must not require a game loop or a font renderer.
+$runtimeUnits=Get-ChildItem (Join-Path $outFull 'TestWindowLock') -Filter '*.ppu' |
+  Where-Object { $_.Name -in 'Apus.Engine.Game.ppu','Apus.Engine.TextDraw.ppu' -or $_.Name -like '*freetype*' }
+if($runtimeUnits){ throw "Unexpected API dependencies: $($runtimeUnits.Name -join ', ')" }
 Invoke-FpcTarget 'tests/TestVirtualMouse.dpr'
 Invoke-FpcTarget 'tests/TestNinePatch.dpr'
 Invoke-FpcTarget 'tests/TestEngineTypes.dpr'
