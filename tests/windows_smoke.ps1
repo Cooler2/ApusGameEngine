@@ -60,7 +60,8 @@ function Invoke-FpcTarget {
   param(
     [string]$Target,
     [string]$UnitDir,
-    [switch]$CompileOnly
+    [switch]$CompileOnly,
+    [string[]]$CompilerFlags=$flags
   )
 
   $targetPath=Join-Path $root $Target
@@ -71,7 +72,7 @@ function Invoke-FpcTarget {
   New-Item -ItemType Directory -Path $targetOut | Out-Null
 
   $args=@()
-  $args+=$flags
+  $args+=$CompilerFlags
   if($UnitDir){
     $args+="-Fu$(Join-Path $root $UnitDir)"
   }
@@ -136,14 +137,20 @@ Invoke-FpcTarget 'tests/TestUIScript.dpr'
 Invoke-FpcTarget 'tests/TestUIInspector.dpr'
 Invoke-FpcTarget 'tests/TestUISlider.dpr'
 Invoke-FpcTarget 'tests/TestTuner.dpr'
-Invoke-FpcTarget 'tests/TestWindowLock.dpr'
+Invoke-FpcTarget 'tests/TestWindowLock.dpr' -CompilerFlags ($flags + '-dFREETYPE')
 # Window and API consumers must not require a game loop or a font renderer.
 $runtimeUnits=Get-ChildItem (Join-Path $outFull 'TestWindowLock') -Filter '*.ppu' |
   Where-Object { $_.Name -in 'Apus.Engine.Game.ppu','Apus.Engine.TextDraw.ppu' -or $_.Name -like '*freetype*' }
 if($runtimeUnits){ throw "Unexpected API dependencies: $($runtimeUnits.Name -join ', ')" }
 Invoke-FpcTarget 'tests/TestVirtualMouse.dpr'
 Invoke-FpcTarget 'tests/TestNinePatch.dpr'
-Invoke-FpcTarget 'tests/TestEngineTypes.dpr'
+# build.cfg resolves its unit paths relative to the engine directory.
+Push-Location $root
+try {
+  Invoke-FpcTarget 'tests/TestEngineTypes.dpr' -CompilerFlags @('-dHEADLESS','@build.cfg','-Cr','-Se1')
+} finally {
+  Pop-Location
+}
 # A static font import can survive smart linking through unit finalization.
 $unexpected=Get-ChildItem (Join-Path $outFull 'TestEngineTypes') -Filter '*.ppu' |
   Where-Object { ($_.Name -like 'Apus.Engine.*' -and $_.Name -ne 'Apus.Engine.Materials.ppu') -or $_.Name -like '*freetype*' }

@@ -66,6 +66,27 @@ executable. A copied IDE project can still point at its old location.
 Update the unit search path, output paths and project references together.
 See [ProjectTemplate](../demo/1-start/ProjectTemplate/README.md#build-options).
 
+### Desktop console targets
+
+For a server or converter, pass `-dHEADLESS` **before** `@build.cfg` to skip
+the default `OPENGL` and `FREETYPE` defines. Create a separate directory for
+compiled units. Switching defines alone can leave FPC using the previous
+target's PPUs.
+
+```text
+fpc -dHEADLESS "@build.cfg" "-Fu../MyTool" "-FU../MyTool/server-units" "-FE../MyTool/bin" ../MyTool/Server.dpr
+```
+
+For engine tests, `build.cmd tests\TestEngineTypes.dpr -dHEADLESS` and
+`./build.sh tests/TestEngineTypes.dpr -dHEADLESS` put units in
+`_fpc/headless`. The usual build still uses `_fpc`.
+
+Choose imports according to the data you need. [Materials](../Apus.Engine.Materials.pas)
+defines material values, [ModelData](../Apus.Engine.ModelData.pas) adds
+meshes, bones and levels of detail, and [AEMLoader](../Apus.Engine.AEMLoader.pas)
+reads them from files. All three work without graphics. Importing
+`Apus.Engine.API` also compiles window and UI code, even in a console build.
+
 ### Find the implementation
 
 - [Base](../Base/README.md) contains `Apus.*` units. `Apus.Core` defines

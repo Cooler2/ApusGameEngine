@@ -54,7 +54,7 @@
   {$DEFINE OPENGL}
 {$ENDIF}
 
-{$IF (Defined(MSWINDOWS) or Defined(LINUX) or Defined(DARWIN)) and not Defined(GLES)}
+{$IF (Defined(MSWINDOWS) or Defined(LINUX) or Defined(DARWIN)) and not Defined(GLES) and not Defined(HEADLESS)}
   // Desktop OpenGL loader path (unit dglOpenGL + InitOpenGL/extension handling).
   // Not defined when GLES is active (macOS desktop stays GLDESKTOP; iOS/Android define GLES above).
   {$DEFINE GLDESKTOP}

@@ -1,6 +1,12 @@
 // Keep this consumer independent of the renderer, even with FREETYPE defined.
 {$APPTYPE CONSOLE}
 program TestEngineTypes;
+{$IFDEF HEADLESS}
+  {$I ..\defines.inc}
+  {$IF Defined(OPENGL) or Defined(GLDESKTOP) or Defined(FREETYPE)}
+    {$ERROR Unexpected graphics defines in the headless build}
+  {$ENDIF}
+{$ENDIF}
 uses
   SysUtils, Apus.Core, Apus.Geom3D, Apus.Engine.Materials;
 

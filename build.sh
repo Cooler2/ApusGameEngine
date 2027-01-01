@@ -50,10 +50,23 @@ else
 fi
 dir="$(dirname "$dpr")"
 
-opts=("@$ROOT/build.cfg")
+# Keep the profile before @build.cfg and its units out of the graphical cache.
+opts=()
+extra=()
+cache="$dir/_fpc"
+for arg in "$@"; do
+  if [[ "$arg" == -dHEADLESS ]]; then
+    opts+=("$arg")
+    cache="$dir/_fpc/headless"
+  else
+    extra+=("$arg")
+  fi
+done
+opts+=("@$ROOT/build.cfg")
 if [ -f "$dir/build.cfg" ]; then opts+=("@$dir/build.cfg"); fi
-mkdir -p "$dir/_fpc"
+mkdir -p "$cache"
 
 cd "$ROOT" # build.cfg paths are relative to the repository root
 echo "Building $dpr"
-fpc "${opts[@]}" -Fu"$dir" -FU"$dir/_fpc" "$@" "$dpr"
+extra+=("$dpr")
+fpc "${opts[@]}" -Fu"$dir" -FU"$cache" "${extra[@]}"

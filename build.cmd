@@ -21,11 +21,19 @@ set "ROOT=%ROOT:~0,-1%"
 set "TARGET=%~1"
 
 rem collect extra options (everything after the first argument)
+rem HEADLESS must precede @build.cfg. FPC does not invalidate PPUs on a define change.
+set "PROFILE="
+set "CACHE=_fpc"
 set "EXTRA="
 shift
 :nextarg
 if "%~1"=="" goto argsdone
-set "EXTRA=!EXTRA! %1"
+if /I "%~1"=="-dHEADLESS" (
+  set "PROFILE=-dHEADLESS"
+  set "CACHE=_fpc\headless"
+) else (
+  set "EXTRA=!EXTRA! %1"
+)
 shift
 goto nextarg
 :argsdone
@@ -69,12 +77,12 @@ for /f %%C in ('fpc -iTP') do if /I "%%C"=="i386" set "BIN=bin"
 
 set "OPTS=@"%ROOT%\build.cfg""
 if exist "%DIR%\build.cfg" set "OPTS=%OPTS% @"%DIR%\build.cfg""
-if not exist "%DIR%\_fpc" mkdir "%DIR%\_fpc"
+if not exist "%DIR%\%CACHE%" mkdir "%DIR%\%CACHE%"
 
 rem build.cfg paths are relative to the repository root
 pushd "%ROOT%"
 echo Building %DPR%
-fpc %OPTS% -Fu"%DIR%" -FU"%DIR%\_fpc" -FE"%ROOT%\%BIN%" %EXTRA% "%DPR%"
+fpc %PROFILE% %OPTS% -Fu"%DIR%" -FU"%DIR%\%CACHE%" -FE"%ROOT%\%BIN%" %EXTRA% "%DPR%"
 set "ERR=%ERRORLEVEL%"
 popd
 if not "%ERR%"=="0" (
